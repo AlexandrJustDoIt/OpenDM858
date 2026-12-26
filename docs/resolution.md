@@ -49,7 +49,7 @@ that is depends on how long one takes, which the register row the function write
 | 2WR, 4WR | 25.78 ms; Slow 200.78 ms (over 16384, chopped) | 1, 3, 1 |
 | Continuity | 1.5625 ms (over 256, the chip's fastest) | 16 (fixed Fast) |
 | Diode | 50.78 ms (over 4096, chopped) | 1 (fixed Fast) |
-| ACV, ACI | 13.3 ms, 53.3 ms (the RMS converter's results) | in quadrature, as many as fit |
+| ACV, ACI | 53.3 ms (the RMS converter's results) | 1, 1, 7 (in quadrature) |
 
 The HY3131 itself is a 50,000-count front end (its datasheet, `docs/datasheet/HYCON_HY3131_Datasheet_V10_EN.pdf`):
 AD1's linearity is +/-(0.01 % + 2 counts) of 50,000 after calibration, its zero drifts +/-0.03 counts per degree, its
@@ -237,6 +237,9 @@ What it says:
 
 - **5.5 digits at Slow hold** on DCV (0.37-0.52 counts: the last digit moves by about one), DCI up to 100 mA
   (0.53-0.73), ACV (0.16-0.37) and ACI (0.11-0.42).
+- **ACV's rows are the RMS converter's short filter's** (R29 `E0h`, a result every 13.3 ms). With `F0h`, and 0 V from a
+  generator in place of the short (2026-12-26), 10 V and 100 V scatter as much: 0.04 and 0.03 counts at Fast and Medium,
+  0.17 at Slow.
 - **Not on the ohm ranges at Slow:** 2WR and 4WR from 100 Ohm to 1 MOhm scatter 1.0-2.7 counts - the last digit is
   noise. A Slow ohm reading averages two conversions of 200.78 ms, 400 ms as DCV's 64 of 6.25 ms; the ohm
   measurement is noisier over the same time, and an honest last digit would take 4 to 30 times the window

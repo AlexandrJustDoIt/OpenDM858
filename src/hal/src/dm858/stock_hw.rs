@@ -22,10 +22,12 @@ use std::time::Duration;
 
 use super::cap;
 use super::counter::{self, Fit, Gate, Next, Start, AD2_TOP, CTSTA};
+use super::drain::Drain;
 use super::frontend::{
     spidev, Config, FrontEnd, FrontEndError, PowerBlock, PowerScales, RawReading, SenseScale, WireFunction, WireRate,
 };
 use super::model;
+use super::power;
 use super::range;
 use super::stock_config::{self, StockConfig, T52710, T52744_EXT};
 use super::timing;
@@ -713,6 +715,8 @@ pub struct StockFrontEnd<R: Shift595 = Noop595> {
     /// DC volts on 100 mV: the side the comparator's latch is armed for (true: positive peaks), None before the
     /// first conversion of a configuration (peaks_seen)
     cmp_armed: Option<bool>,
+    /// AC volts: the input's DC while it drains (`drain.rs`).
+    drain: Drain,
     /// The R20 (counter/enable bits) the chip last ran with, when HY3131 was actuated.
     last_r20: Option<u8>,
     /// The counter (`counter.rs`): when its gate was started - frequency's, period's or that of capacitance's
@@ -799,6 +803,7 @@ impl<R: Shift595> StockFrontEnd<R> {
             power_fault: None,
             last_r22: None,
             cmp_armed: None,
+            drain: Drain::default(),
             last_r20: None,
             counter_at: None,
             input: counter::Input::new(0),
@@ -1236,6 +1241,7 @@ impl<R: Shift595> StockFrontEnd<R> {
             duty_pct: None,
             internal_temp_c: None,
             peaks_over: false,
+            unsteady: false,
             extrapolated: false,
             under,
             count: None,
@@ -1368,6 +1374,7 @@ impl<R: Shift595> StockFrontEnd<R> {
             duty_pct: None,
             internal_temp_c: cj,
             peaks_over: false,
+            unsteady: false,
             extrapolated: false,
             under: false,
             count: None,
@@ -1419,6 +1426,7 @@ impl<R: Shift595> StockFrontEnd<R> {
                     duty_pct: None,
                     internal_temp_c: None,
                     peaks_over,
+                    unsteady: false,
                     extrapolated,
                     under: false,
                     // (the count every DC decode takes through its points)
@@ -1481,7 +1489,13 @@ impl<R: Shift595> StockFrontEnd<R> {
             | ((s[11] as u64) << 16)
             | ((s[12] as u64) << 24)
             | (((s[13] & 0x1F) as u64) << 32);
-        let sq = (rms_raw as f64).sqrt();
+        let root = (rms_raw as f64).sqrt();
+        // AC volts: without what the input's DC adds while it drains
+        let mean = f64::from(decode_lpf_count_raw(&ad).unwrap_or(0));
+        let (sq, steady) = match self.config.function {
+            WireFunction::Acv => self.drain.take(root, mean, at, timing::ticks_ns(timing::period_ticks(&self.config))),
+            _ => (root, true),
+        };
         let ad2 = decode_ad2_count_raw(&ad).unwrap_or(0);
         let ad1 = decode_ad1_count_raw(&ad).unwrap_or(0);
         let fs = range::full_scale(self.config.function, self.config.range);
@@ -1492,11 +1506,12 @@ impl<R: Shift595> StockFrontEnd<R> {
             ad.as_slice()
         );
 
-        // AC volts: the peak hold of AD2's samples since the last result - at the rail, the input clipped
+        // AC volts: the peak hold of AD2's samples since the last result - at the rail, the input clipped. With the
+        // input's DC past the range all of them are, a little short of it, and the high-pass filter leaves nothing
         let peaks_over = if self.config.function == WireFunction::Acv {
             let pk = self.take_peaks()?;
             dbg.push_str(&format!("pk={pk:02x?} "));
-            peaks_at_rail(&pk)
+            peaks_at_rail(&pk) || mean.abs() >= power::MEAN_RAIL
         } else {
             false
         };
@@ -1531,6 +1546,11 @@ impl<R: Shift595> StockFrontEnd<R> {
             overload = true;
         }
         dbg.push_str(&format!("ov={overload} peaks={peaks_over}"));
+        if super::trace() {
+            let peaks = if peaks_over { ", peaks over" } else { "" };
+            let drains = if steady { "" } else { ", unsteady" };
+            debug!("rms {rms_raw} at {at} ns: {value} mean {mean}{peaks}{drains}");
+        }
         self.last_error = None;
         self.last_debug = Some(dbg);
         Ok(RawReading {
@@ -1543,6 +1563,7 @@ impl<R: Shift595> StockFrontEnd<R> {
             duty_pct: None,
             internal_temp_c: None,
             peaks_over,
+            unsteady: !steady,
             extrapolated: false,
             under: false,
             count: cal_count.filter(|_| value.is_finite()),
@@ -1564,7 +1585,7 @@ fn settle_ms(rate: WireRate) -> u64 {
 
 /// The same for frequency and period, whatever the rate, coming from `was`: 100 ms, which with the RMS result under way
 /// then is 107 ms (`read_counter`). From a function that lets DC through, 500 ms for the input's coupling capacitor to
-/// charge, as AC volts takes.
+/// charge.
 fn counter_settle_ms(was: WireFunction) -> u64 {
     match was {
         WireFunction::Acv | WireFunction::Freq | WireFunction::Period => 100,
@@ -1580,6 +1601,7 @@ impl<R: Shift595> FrontEnd for StockFrontEnd<R> {
         }
         let was = std::mem::replace(&mut self.config, config);
         self.cmp_armed = None;
+        self.drain = Drain::default();
         match self.compute_for(config) {
             Ok(stock) => {
                 self.last_stock = Some(stock.clone());

@@ -529,6 +529,11 @@ fn dc_volts_says_why_peaks_over_the_range_are_ol() {
     r.status.insert(Status::PEAKS_OVER | Status::OVERLOAD);
     app.last = Some(r);
     assert_eq!(app.input_line(), Some((String::new(), Some("Peaks over range"))));
+    // ... and an input that does not stay where it is
+    let mut r = Reading::new(0.5, Function::Acv, Range::Index(1), true, 0);
+    r.status.insert(Status::UNSTEADY | Status::OVERLOAD);
+    app.last = Some(r);
+    assert_eq!(app.spec().text(), "Unsteady input | it changes below 20 Hz");
 }
 
 /// The counters' range is the input's volts, their reading hertz or seconds: one that is OL for its input says so, and

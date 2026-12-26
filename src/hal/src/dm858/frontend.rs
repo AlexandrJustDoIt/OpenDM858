@@ -147,6 +147,8 @@ pub struct RawReading {
     pub internal_temp_c: Option<f64>,
     /// DC volts on 100 mV: the input's peaks reached where the range's amplifier clips (ConvFlags::PEAKS_OVER).
     pub peaks_over: bool,
+    /// AC volts: the input's DC moves too much under the signal for a value (ConvFlags::UNSTEADY).
+    pub unsteady: bool,
     /// The count lies past the range's outermost calibration points: the value extends their outer segment.
     pub extrapolated: bool,
     /// The input lies below what the range measures, the value says nothing (ConvFlags::UNDERRANGE): a capacitor too
@@ -170,6 +172,7 @@ impl RawReading {
             duty_pct: None,
             internal_temp_c: None,
             peaks_over: false,
+            unsteady: false,
             extrapolated: false,
             under: false,
             count: None,
@@ -435,7 +438,8 @@ impl ConvFlags {
     /// clips - the HY3131's comparator on its output saw them (stock_hw::peaks_seen) - so the value may be wrong.
     pub const PEAKS_OVER: ConvFlags = ConvFlags(1 << 6);
     /// Power: the load changes in a way the converters' filters hide - at 6 to 12 Hz for DC power, its DC level
-    /// moving for AC power - so the value may be more than about 1 % off.
+    /// moving for AC power - so the value may be more than about 1 % off. AC volts: the input's DC still drains after
+    /// a step or an overload, or keeps moving, and what that adds to the value is too much to take off (`drain.rs`).
     pub const UNSTEADY: ConvFlags = ConvFlags(1 << 7);
     /// The input lies below what the range measures (a capacitor too small for a charge ramp): no value, and a smaller
     /// range is the one to take.

@@ -101,6 +101,9 @@ pub(super) fn convert(cfg: &Config, raw: &RawReading) -> (f64, ConvFlags, Option
     if raw.peaks_over {
         flags.insert(ConvFlags::PEAKS_OVER);
     }
+    if raw.unsteady {
+        flags.insert(ConvFlags::UNSTEADY);
+    }
     if raw.extrapolated {
         flags.insert(ConvFlags::EXTRAPOLATED);
     }
@@ -284,6 +287,7 @@ impl FrontEnd for Fixed {
             duty_pct: None,
             internal_temp_c: None,
             peaks_over: false,
+            unsteady: false,
             extrapolated: false,
             under: false,
             count,

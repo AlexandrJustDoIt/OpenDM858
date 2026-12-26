@@ -57,6 +57,20 @@ The same points re-measured on OpenDM858 (our firmware, FEL boot), compared to t
   - With a tenth of 11 kHz on it, 50 Hz of 2.4 V read 50.08 Hz once before it settled.
   - The limits of the 100 V and 750 V ranges are not tried with a signal.
   - Details: [dm858-hy3131.md](dm858-hy3131.md#how-each-function-is-measured).
+- [x] **ACV with a function generator (2026-12-26).** Its "1 V" is 0.9885 V, by DC volts on a 0.1 Hz sine. AC volts read
+  it, on AUTO:
+
+  | 20 Hz | 25 Hz | 30 Hz | 40 Hz | 45 Hz | 57 Hz | 60 Hz | 100 Hz | 400 Hz | 1 kHz | 5 kHz | 8 kHz |
+  |---|---|---|---|---|---|---|---|---|---|---|---|
+  | 0.9884 | 0.9884 | 0.9891 | 0.9896 | 0.9896 | 0.9905 | 0.9909 | 0.9923 | 0.9941 | 0.9939 | 0.9871 | 0.9839 |
+
+  - Single readings on the 1 V range lie within 0.11 % of their mean at Fast and Medium (45 to 60 Hz), 0.012 % at Slow.
+  - 10 mV to 7 V, squares, triangles, pulses of a 10 % duty cycle, and steps between levels read right within 1.3 s,
+    most of them within 0.5 s; a step from 0.05 to 7 V within 1.6 s.
+  - With DC under it (0.1 V on 5 V and 9 V, 1 V on 5 V and -5 V) the first reading comes 0.9 to 2.9 s after connecting,
+    on the 10 V range and within its tolerance.
+  - 100 V and 750 V are not tried with a signal.
+  - Details: [dm858-hy3131.md](dm858-hy3131.md#the-filters-of-the-rms-converter).
 - [x] **DCV — verified.** The stock's calibration is used directly and agrees with the Fluke.
 - [x] **DCI — verified.** Same calibration path as DCV.
 - [x] **2WR — verified.** The 39 Ω resistor reads 38.73 ±0.002 against the Fluke's 38.8–38.9;

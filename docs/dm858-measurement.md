@@ -34,8 +34,9 @@ used; Fast is not, and does not reject it. The converter's period per configurat
 stock writes and the datasheet's rate formulas (`src/hal/src/dm858/timing.rs`, held to the rows by a test; the digits
 each rate shows are in [resolution.md](resolution.md)): DCV converts every 6.25 ms (16 conversions a Medium reading),
 DCI every 25 ms, ohms 200 ms at Slow and 25 ms otherwise (the chopped rows: 25.8 ms measured), continuity every 1.56 ms
-(the chip's fastest, the stock's row: the beeper judges each conversion, so a short contact is heard), ACV every 13.3 ms
-and ACI every 53.3 ms (the RMS converter's results, as measured on the meter). Frequency and period take a reading from
+(the chip's fastest, the stock's row: the beeper judges each conversion, so a short contact is heard), ACV and ACI every
+53.3 ms (the RMS converter's results, as measured on the meter: one a reading at Fast and Medium, seven at Slow; why no
+faster: [dm858-hy3131.md](dm858-hy3131.md#the-filters-of-the-rms-converter)). Frequency and period take a reading from
 each gate of the counter, which is as long as the window and runs on to the end of the input's cycle. The gate is the
 counter's own (`Setup::gate`): Slow's from the front panel, whatever the rate, while SCPI's aperture sets the others
 until another function is chosen. Its ticks are the HY3131's crystal's, as timed against NTP
@@ -119,7 +120,17 @@ crest factor of 4 at half scale and 2 at full scale, then fall away - 16 % low a
 cleared with each RMS result): a sample at the rail marks the result PEAKS_OVER, an OL on a range set by hand and a
 step up in autorange as in DC volts - where the range over it reads the pulses right (0.995 V on 10 V) - and the box
 says "Peaks over range". An RMS shows no peaks, so autorange goes back by the readings' count alone, waiting longer
-each time it meets them again.
+each time it meets them again. DC past the range counts as peaks too: the converter then sits at its end and its RMS is
+0.
+
+**AC volts while the input's DC moves.** AC volts settle for 200 ms, which the relays, the amplifier and the RMS
+converter's filters take (measured). After a step of the DC under the signal, or an overload, the input's coupling
+capacitor drains for a second or so longer, and part of that is in the RMS. The front end takes it off, and marks a
+result UNSTEADY where that is not good to the data sheet's tolerance
+([dm858-hy3131.md](dm858-hy3131.md#the-filters-of-the-rms-converter)). Such a result makes no reading and moves no
+range: the core waits for the next. After 3 s of them, the time the data sheet asks for after connecting, it is no drain
+but the input itself, changing below 20 Hz: the reading is an OVERLOAD, UNSTEADY saying why, and the box says "Unsteady
+input".
 
 A conversion the front end could not hand over in time is lost: the front end's index jumps, the core counts it,
 drops the block it falls in, and marks the next reading LOST. The core runs on a thread of its own (real-time
@@ -203,7 +214,7 @@ up by the system missed is counted lost, never handed over twice. Frequency, per
 the driver's own reads, which gate them by themselves (`native/polled.rs`: a reading of the driver is a conversion,
 its overload on a ranged function the rail, 0 Hz no signal, a missing calibration flagged). With `OPEN_DM_NATIVE_STATS`
 set the reader writes a line every 2 s: its looks, the results found and taken, probes, skips, phases lost, the latest
-look and the period it measures. `OPEN_DM_FE_TRACE` logs the driver's every step (each gate of the counter, each
+look and the period it measures. `OPEN_DM_FE_TRACE` logs the driver's every step (each RMS result, each gate, each
 capacitance overload); without it the log, which lives in RAM, holds only what happens rarely and stays small over days
 of measuring. The simulator (`sim.rs`) has two profiles: Ideal (exact, settled at once, nothing lost; the UI
 scripts run on it) and DM858 (the converter's timing, settling, noise, mains hum, one result register that loses

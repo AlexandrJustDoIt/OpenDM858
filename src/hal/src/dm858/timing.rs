@@ -43,8 +43,8 @@ pub const fn ad1_ticks(r22: u8) -> u64 {
 
 /// The RMS converter's period in ticks for an R26 (ENAD2, ENCHOPAD2, AD2RG, SAD2CLK, AD2OSR\[2:0\]) and an R29 (ENRMS,
 /// ENLPF, LPFBW\[5:3\]): OSR2 = 32 x 2^AD2OSR (1024 at most) times OSR4 = 128 x 2^LPFBW SYSCLK ticks. Measured on the
-/// meter: the ACV rows (R26 = B0h, R29 = E0h) give a new RMS result 75 times a second, the ACI rows (80h, F0h) 18.75 -
-/// twice the rate the datasheet's formula gives for AD2 at SYSCLK / 2, and AD2's chopper (on in the ACV rows) does not
+/// meter: R29 = F0h gives a new RMS result 18.75 times a second, E0h 75 - twice the rate the datasheet's formula gives
+/// for AD2 at SYSCLK / 2 - and AD2's chopper, on in AC volts' rows (R26 = B0h) and off in AC current's (80h), does not
 /// halve it. Every stock AC row runs AD2 at SYSCLK / 2 (`SAD2CLK` = 0): / 4 is not measured.
 pub const fn rms_ticks(r26: u8, r29: u8) -> u64 {
     let code = if r26 & 0x07 > 5 { 5 } else { r26 & 0x07 };
@@ -88,9 +88,8 @@ pub fn period_ticks(cfg: &Config) -> u64 {
         return ad1_ticks(r22);
     }
     match cfg.function {
-        F::Acv => rms_ticks(0xb0, 0xe0),
         // power runs on AC current's row
-        F::Aci | F::DcPower | F::AcPower => rms_ticks(0x80, 0xf0),
+        F::Acv | F::Aci | F::DcPower | F::AcPower => rms_ticks(0x80, 0xf0),
         F::Cap if cap::is_ramp(cfg.range) => SYSCLK_HZ * 2 * cap::ramp_window_ms(cfg.range) / 1000,
         F::Cap => cap::GATE_TICKS,
         _ => gate_ticks(cfg.rate),
@@ -142,8 +141,10 @@ pub fn settle(cfg: &Config) -> (u64, u16) {
         },
         // continuity answers fast; its reading is a go/no-go
         F::Cont => (10 * MS, 2),
-        // the input's coupling capacitor and the RMS converter's filter
-        F::Acv | F::Aci => (500 * MS, 1),
+        // the relays, the amplifier and the RMS converter's filters: within 0.1 % after 200 ms (measured). What the
+        // input's coupling capacitor drains for longer the front end takes off (`drain.rs`)
+        F::Acv => (200 * MS, 1),
+        F::Aci => (500 * MS, 1),
         // the converters' start, their zero on AGND and the inputs' settling run in the front end (native::PowerWatch)
         // before its first conversion
         F::DcPower | F::AcPower => (0, 1),
@@ -312,8 +313,8 @@ mod tests {
         assert_eq!(running_period_ns(&cfg(WireFunction::Diode, WireRate::Medium)), 50_781_250);
         assert_eq!(running_period_ns(&cfg(WireFunction::Dcv, WireRate::Medium)), 6_250_000);
         assert_eq!(running_period_ns(&Config { chop: false, ..cfg(WireFunction::Ohm2, WireRate::Fast) }), 12_500_000);
-        // the RMS results as the meter gives them: 32 x 2048 ticks for ACV (75 a second), 32 x 8192 for ACI
-        assert_eq!(timing(&cfg(WireFunction::Acv, WireRate::Medium)).period_ns, 13_333_333);
+        // the RMS results as the meter gives them: 32 x 8192 ticks, 18.75 a second
+        assert_eq!(timing(&cfg(WireFunction::Acv, WireRate::Medium)).period_ns, 53_333_333);
         assert_eq!(timing(&cfg(WireFunction::Aci, WireRate::Medium)).period_ns, 53_333_333);
         assert_eq!(ad1_ticks(0x0e), ad1_ticks(0x06), "AD1CHOP = 01 does not chop");
         for (rate, gate) in [(WireRate::Fast, 25.0), (WireRate::Medium, 100.0), (WireRate::Slow, 400.0)] {
