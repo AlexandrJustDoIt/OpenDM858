@@ -94,6 +94,17 @@ The same set-up measures it: the chip's product is real power, and the volts' an
 firmware's AC power takes the amps' in windows of their own. Open: a reactive load, the high-voltage taps' phase,
 ranges for mains voltages ([components/DCPower.md](components/DCPower.md#ac-power)).
 
+### The duty cycle of strong fast inputs on AUTO
+
+AUTO counts an input between 4 and 40 V of its peak on the 10 V range, which has no duty cycle over 1 kHz: the 12 and
+24 V of a fan, a lamp or a motor drive. The 100 V range has it, set by hand
+([dm858-hy3131.md](dm858-hy3131.md#how-each-function-is-measured), the counter's duty cycle).
+
+- **It takes:** a rule that sends an input over 1 kHz from 10 V up and keeps it on 100 V, without the overload a range
+  set by hand shows for one sent up.
+- **Its price:** the 100 V range set by hand counts a sine of 7 V by 1 to 7 ppm from one reading to the next, from 1 kHz
+  up, where the 10 V range does by 0.3 to 2. A pulse it counts from 9 V peak to peak on, not always at 8 V.
+
 ### A peaks watch for the DC volt 1 V range
 
 The 1 V range clips a swing silently from about 1.8 V peaks, as the 100 mV range does from 185 mV

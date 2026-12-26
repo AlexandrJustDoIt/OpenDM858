@@ -107,6 +107,10 @@ const TURNS: usize = 7;
 const FADES: u8 = 60;
 /// The ticks AD2 needs to see all of a pulse's height, 40 us (it sees half of 10 us, a tenth of 2 us).
 const AD2_SEES: u32 = 197;
+/// The shortest cycle that has its duty cycle right to a point on 10 V, 0.92 ms, and on the ranges over it, 5 us: the
+/// tap of the 10 V range is slow, theirs is not.
+const SLOW_EDGES: u32 = 4_500;
+const FAST_EDGES: u32 = 25;
 /// The longest cycle the comparator's thresholds are tried on, 40 ms: a trial of slower inputs takes seconds, and AD2
 /// sees them well.
 const TRIED: u32 = 196_608;
@@ -182,8 +186,8 @@ const fn pin(range: i8) -> (f64, i32) {
     }
 }
 
-/// The comparator's levels, in 10 mV at the pin: codes 8 to Dh, the taps of the reference ladder either side of 0 V (the
-/// datasheet's section 12.1).
+/// The comparator's levels, in 10 mV at the pin: codes 8 to Dh, the taps of the reference ladder either side of 0 V
+/// (the datasheet's section 12.1).
 const LEVELS: [i32; 6] = [40, 20, 10, 6, 4, 2];
 
 /// The thresholds of a level (R21): on both sides; or on one, the other threshold 20 mV on that side too, or 0 V under
@@ -207,8 +211,8 @@ const fn tap(code: u8) -> i32 {
     }
 }
 
-/// The lowest level (in [`LEVELS`]) a range's noise allows a side: the 100 V range's amplifier passes 20 mV all the time
-/// and 40 mV now and then.
+/// The lowest level (in [`LEVELS`]) a range's noise allows a side: the 100 V range's amplifier passes 20 mV all the
+/// time and 40 mV now and then.
 const fn lowest(range: i8, side: Side) -> usize {
     match (range, side) {
         (3, Side::Both) => 3,
@@ -243,9 +247,9 @@ enum Phase {
     Ask { side: Side, below: bool },
 }
 
-/// The comparator's levels one after the other from the strongest, each on both sides and on either, by two short gates:
-/// the strongest thresholds that count the same twice have every cycle of the input once. (A pulse that overloads the
-/// amplifier comes back from there, by less than 400 mV, and lower thresholds count it twice.)
+/// The comparator's levels one after the other from the strongest, each on both sides and on either, by two short
+/// gates: the strongest thresholds that count the same twice have every cycle of the input once. (A pulse that
+/// overloads the amplifier comes back from there, by less than 400 mV, and lower thresholds count it twice.)
 #[derive(Clone, Debug)]
 struct Trial {
     /// the input's cycle, in ticks
@@ -285,8 +289,8 @@ pub struct Input {
     small: bool,
     over: bool,
     sent: bool,
-    /// the range over this one does not take this input: not asked for again until the input has changed; and the RMS of
-    /// an input that AD2 sees
+    /// the range over this one does not take this input: not asked for again until the input has changed; and the RMS
+    /// of an input that AD2 sees
     refused: bool,
     refused_rms: f64,
     /// at the last trial of the thresholds the pin had not settled, and the input was at the end of AD2's range
@@ -297,8 +301,8 @@ pub struct Input {
     steady: bool,
     /// the last count's cycles a tick, and how near the next one is if the input is the same
     last: Option<(f64, f64)>,
-    /// a count to be told once the input proves to be the same, with the looks of its gate; the counts dropped since one
-    /// was told
+    /// a count to be told once the input proves to be the same, with the looks of its gate; the counts dropped since
+    /// one was told
     held: Option<(Count, usize)>,
     dropped: u8,
     /// the input stood still during the held count's gate
@@ -412,12 +416,19 @@ impl Input {
         peak >= f64::from(tap(self.gate.r21 >> 4).max(tap(self.gate.r21 & 0xf)))
     }
 
-    /// The duty cycle of a count that was told, if it is the input's: not of a gate in which the input changed, nor of
-    /// short pulses on 10 V and over it, where an edge takes 5 us, nor over 50 kHz while the pin is off 0 V.
+    /// The duty cycle of a count that was told, if it is the input's: not of a gate in which the input changed; not on
+    /// 10 V, which has a pulse up to 8 us too long or too short, for a cycle under 1 ms or a pulse under 40 us; not on
+    /// the ranges over it above 200 kHz, nor of an input too small for 750 V; nor over 50 kHz while the pin is off 0 V.
     pub fn duty_pct(&self, count: &Count) -> Option<f64> {
-        let slow_edges = self.range >= 2 && count.part() < AD2_SEES && !count.even();
-        let blurred = count.ticks / count.cycles < 100 && self.is_off();
-        (self.steady && !slow_edges && !blurred).then(|| count.duty_pct())
+        let cycle = count.ticks / count.cycles;
+        let edges = match self.range {
+            2 => cycle < SLOW_EDGES || count.part() < AD2_SEES,
+            3 => cycle < FAST_EDGES,
+            4 => cycle < FAST_EDGES || self.small,
+            _ => false,
+        };
+        let blurred = cycle < 100 && self.is_off();
+        (self.steady && !edges && !blurred).then(|| count.duty_pct())
     }
 
     /// No look yet since the range was set.
@@ -1121,6 +1132,34 @@ mod tests {
                 None => assert!(range == 2 || lo > 3 || hi < -3, "{name}: no duty cycle"),
             }
         }
+    }
+
+    /// What the counter has of 20 V waves, as measured: on 10 V a duty cycle up to 26 points off from 2 kHz up, on
+    /// 100 V the input's within a point.
+    #[test]
+    fn a_duty_cycle_is_told_where_the_edges_leave_it_right() {
+        let told = |range, hz: u32, counted: f64| {
+            let mut input = Input::new(range);
+            input.steady = true;
+            let ticks = SYSCLK_HZ as u32;
+            input.duty_pct(&Count { cycles: hz, high: (f64::from(ticks) * counted / 100.0) as u32, ticks }).is_some()
+        };
+        for (hz, counted) in
+            [(300, 100.0), (800, 100.0), (2_000, 41.8), (20_000, 44.9), (30_000, 57.2), (500_000, 63.1)]
+        {
+            assert!(!told(2, hz, counted), "{hz} Hz, {counted} %");
+        }
+        for (range, hz, counted) in [
+            (2, 100, 30.0),
+            (2, 1_000, 59.2),
+            (2, 1_000, 10.3),
+            (3, 25_000, 5.0),
+            (3, 20_000, 80.0),
+            (3, 100_000, 59.5),
+        ] {
+            assert!(told(range, hz, counted), "{hz} Hz, {counted} % on range {range}");
+        }
+        assert!(!told(3, 500_000, 51.0) && told(1, 1_000_000, 47.5));
     }
 
     /// A signal at the input: its frequency, the part of a cycle it is high, its peaks from 0 V behind the coupling
