@@ -566,6 +566,40 @@ fn a_session_closing_in_a_read_aborts_it_and_the_last_hands_the_meter_back() {
     assert_ne!(r.meter.core.snapshot().trigger, TriggerState::Idle, "running free again");
 }
 
+/// A message received whole runs in its turn, even if its client is gone by then (`echo "CONF:VOLT" | nc`); a query that
+/// would wait has nobody to answer and ends, and what came after it still runs. The session ends after its last one.
+#[test]
+fn what_a_session_sent_before_it_closed_still_runs() {
+    let mut r = Rig::new(Language::Truevolt);
+    r.send(1, "CONF:RES 1000");
+    r.input(1, Input::Closed);
+    assert_eq!(r.meter.mode, RemoteMode::Remote, "still at work for it");
+    r.tick(1);
+    assert_eq!(r.meter.core.snapshot().setup.function, Function::Ohm2);
+    assert_eq!((r.exec.sessions(), r.meter.mode), (0, RemoteMode::Local));
+    // a READ? of a thousand readings in between
+    for m in ["SAMP:COUN 1000", "READ?", "CONF:CURR:DC 1"] {
+        r.send(2, m);
+    }
+    r.input(2, Input::Closed);
+    r.tick(1);
+    assert!(!r.exec.busy());
+    assert_eq!(r.meter.core.snapshot().setup.function, Function::Dci);
+    assert_eq!((r.exec.sessions(), r.meter.mode), (0, RemoteMode::Local));
+    // behind another session's READ?, which goes on
+    r.out.clear();
+    r.cmd("SAMP:COUN 20");
+    r.send(1, "READ?");
+    r.send(3, "CONF:DIOD");
+    r.input(3, Input::Closed);
+    r.tick(1);
+    assert_eq!(r.meter.core.snapshot().setup.function, Function::Dci, "in its turn");
+    r.run();
+    assert!(matches!(r.take(1), Some(Output::Done { response: Some(_), .. })), "session 1 got its readings");
+    assert_eq!(r.meter.core.snapshot().setup.function, Function::Diode);
+    assert_eq!(r.exec.sessions(), 1);
+}
+
 #[test]
 fn remote_and_local() {
     let mut r = Rig::new(Language::Truevolt);
