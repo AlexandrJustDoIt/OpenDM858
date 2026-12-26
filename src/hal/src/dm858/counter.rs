@@ -118,6 +118,8 @@ const TRIED: u32 = 196_608;
 const TRIAL_TICKS: u64 = 24_576;
 /// Two counts nearer than this are of the same input: the data sheet's accuracy.
 const SAME: f64 = 1e-4;
+/// ... of one next to the noise of the 100 V and 750 V ranges, or a cycle more or less.
+const ALIKE: f64 = 3e-4;
 
 /// One look at the input beside the counter, over an RMS result: AD2's lowest and highest sample and the RMS root.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -221,6 +223,16 @@ const fn lowest(range: i8, side: Side) -> usize {
     }
 }
 
+/// The level a trial has a side at. An input too small for the 100 V range is next to its noise: any but the lowest
+/// thresholds lose cycles of it, at times as many twice.
+const fn tried(range: i8, level: usize, side: Side) -> usize {
+    if range == 3 && level > 0 {
+        lowest(range, side)
+    } else {
+        level
+    }
+}
+
 /// The level an input that AD2 sees is counted at: one side's pulses at the one over 20 mV, their other threshold.
 const fn usual(range: i8, side: Side) -> usize {
     match (range, side) {
@@ -263,6 +275,8 @@ struct Trial {
     counts: [Option<Count>; 3],
     /// the strongest thresholds that count the input, while the next lower ones are tried
     top: Option<(Side, Count)>,
+    /// the input's width has just changed, and with it its level at the pin
+    moved: bool,
 }
 
 /// The input of a counter's range, as the comparator counts it and AD2 sees it, and what follows from that: the
@@ -296,9 +310,10 @@ pub struct Input {
     /// at the last trial of the thresholds the pin had not settled, and the input was at the end of AD2's range
     unsure: bool,
     ended: bool,
-    /// the last count's duty cycle, and whether the one before it had the same
+    /// the last count's duty cycle, whether the one before it had the same, and the one its thresholds were tried for
     duty: f64,
     steady: bool,
+    width: f64,
     /// the last count's cycles a tick, and how near the next one is if the input is the same
     last: Option<(f64, f64)>,
     /// a count to be told once the input proves to be the same, with the looks of its gate; the counts dropped since
@@ -307,6 +322,9 @@ pub struct Input {
     dropped: u8,
     /// the input stood still during the held count's gate
     stood: bool,
+    /// the level that a trial found, and whether a gate for a reading has counted since
+    level: usize,
+    long: bool,
 }
 
 impl Count {
@@ -359,11 +377,14 @@ impl Input {
             ended: false,
             duty: 0.0,
             steady: false,
+            width: 0.0,
             refused_rms: f64::MAX,
             last: None,
             held: None,
             dropped: 0,
             stood: false,
+            level: 0,
+            long: false,
         }
     }
 
@@ -514,10 +535,26 @@ impl Input {
         self.count()
     }
 
+    /// Too small for the 100 V or the 750 V range, and AD2 does not see it pass its thresholds: it does by its edges or
+    /// with the noise only. Then a count may have lost cycles or be the beat of the two, the same in every gate.
+    fn weak(&self) -> bool {
+        self.range >= 3 && self.small && !self.sees_it_pass(r21(self.level, self.side))
+    }
+
+    /// The level beside the one that a trial found: the next lower one, or of 20 mV the next stronger. A weak input's
+    /// count is right if it is the same at both.
+    fn beside(&self) -> usize {
+        if self.level + 1 < LEVELS.len() {
+            self.level + 1
+        } else {
+            self.level - 1
+        }
+    }
+
     /// The gate for a reading.
     fn count(&self) -> Next {
         match self.phase {
-            Phase::Count { tried: true } => Next { start: Some(Start { ticks: None, ..self.gate }), tell: None },
+            Phase::Count { tried: true } => self.start(self.level, self.side, None),
             _ => self.start(self.level(self.side), self.side, None),
         }
     }
@@ -537,6 +574,7 @@ impl Input {
             again: false,
             counts: [None; 3],
             top: None,
+            moved: false,
         });
         self.try_next()
     }
@@ -544,13 +582,14 @@ impl Input {
     fn try_next(&self) -> Next {
         let Phase::Try(t) = &self.phase else { return Next::default() };
         let ticks = TRIAL_TICKS.max((2 * t.cycle).next_multiple_of(256));
-        self.start(t.level, SIDES[t.side], Some(ticks))
+        let level = if t.top.is_some() { t.level } else { tried(self.range, t.level, SIDES[t.side]) };
+        self.start(level, SIDES[t.side], Some(ticks))
     }
 
     /// A trial's gate.
     fn trial(&mut self, gate: Gate, since: u64, length: u64) -> Next {
         let (range, refused, small, off) = (self.range, self.refused, self.small, self.is_off());
-        let passes = self.sees_it_pass();
+        let passes = self.sees_it_pass(self.gate.r21);
         // (as AD2 sees it, it passes these thresholds only while the pin is off)
         let small_swing = off && self.swing() < 4 * self.unit;
         let Phase::Try(t) = &mut self.phase else { return Next::default() };
@@ -586,8 +625,9 @@ impl Input {
             return self.settled(level, side, count.filter(|c| c.same(&top)).unwrap_or(top));
         }
         t.counts[t.side] = count;
-        // (an even input that passes both sides is one of both)
-        let even = t.side == 0 && count.is_some_and(|c| c.even());
+        let last = tried(range, t.level, Side::Both) != t.level;
+        // (an even input that passes both sides is one of both, but for one that has lost cycles to the noise)
+        let even = t.side == 0 && !last && count.is_some_and(|c| c.even());
         t.side += 1;
         while !even && t.side < 3 && t.level > lowest(range, SIDES[t.side]) {
             t.side += 1;
@@ -604,7 +644,7 @@ impl Input {
         let widest = (0..3).filter_map(|k| Some((k, full[k]?))).max_by_key(|(k, c)| (c.part(), Reverse(*k)));
         let Some((side, count)) = widest else {
             (t.level, t.side) = (t.level + 1, 0);
-            if t.level > lowest(range, Side::Both) {
+            if last || t.level > lowest(range, Side::Both) {
                 // (an interference fills this range: it is a tenth as strong against the thresholds of the one over it)
                 if self.ends() {
                     return self.over();
@@ -615,7 +655,8 @@ impl Input {
             return self.try_next();
         };
         let strong = t.level == 0;
-        let fit = match Self::fit(range, LEVELS[t.level], both, off, &count) {
+        let level = tried(range, t.level, SIDES[side]);
+        let fit = match Self::fit(range, LEVELS[t.level], both, off || t.moved, &count) {
             Fit::Here if small_swing && (range == 1 || range == 2) && count.part() >= AD2_SEES => Fit::Under,
             fit => fit,
         };
@@ -623,20 +664,19 @@ impl Input {
             Fit::Over if !refused => return self.over(),
             // (said once: a range set by hand stays and counts it)
             Fit::Under if !small => {
-                let level = t.level;
                 (self.small, self.held) = (true, None);
                 return Next { tell: Some((None, Fit::Under)), ..self.settled(level, SIDES[side], count) };
             }
             _ => {}
         }
-        // (an input that is not at this range's end any more has changed)
+        // (an input that is not at this range's end any more has changed, as has one that fits 100 V or 750 V now)
         self.refused &= strong;
+        self.small &= range < 3 || fit == Fit::Under;
         let Phase::Try(t) = &mut self.phase else { return Next::default() };
-        if t.level < lowest(range, SIDES[side]) {
+        if !last && t.level < lowest(range, SIDES[side]) {
             (t.top, t.level, t.side) = (Some((SIDES[side], count)), t.level + 1, side);
             return self.try_next();
         }
-        let level = t.level;
         self.settled(level, SIDES[side], count)
     }
 
@@ -659,8 +699,12 @@ impl Input {
 
     /// The thresholds are found: they count for the readings from here on.
     fn settled(&mut self, level: usize, side: Side, count: Count) -> Next {
-        self.side = side;
-        self.gate = Start { r21: r21(level, side), ticks: None };
+        let moved = matches!(&self.phase, Phase::Try(t) if t.moved);
+        // (a width that changes all the time, as an inverter's: the long count has its mean)
+        if !moved {
+            self.width = count.duty_pct();
+        }
+        (self.level, self.side) = (level, side);
         self.phase = Phase::Count { tried: true };
         self.unsure = self.is_off();
         self.ended = self.looks.iter().filter(|l| self.at_end(l)).count() >= 2;
@@ -670,9 +714,14 @@ impl Input {
             Some((held, _)) if self.sure(self.stood, (held.rate() / count.rate() - 1.0).abs() < 0.01) => Some(held),
             _ => None,
         };
+        let near = SAME.max(0.3 / f64::from(count.cycles));
+        // (still the input of the last long count, only its width is another one)
+        let kept = moved && self.last.is_some_and(|(rate, _)| (rate / count.rate() - 1.0).abs() < near);
+        self.long &= kept;
         self.last = match tell {
             Some(held) => Some((held.rate(), SAME)),
-            None => Some((count.rate(), SAME.max(0.3 / f64::from(count.cycles)))),
+            None if kept => self.last,
+            None => Some((count.rate(), near)),
         };
         Next { tell: tell.map(|held| (Some(held), Fit::Here)), ..self.count() }
     }
@@ -689,20 +738,41 @@ impl Input {
         match gate {
             Gate::Done(count) => {
                 self.compare(&count);
-                let rate = count.rate();
-                let (was, near) = self.last.replace((rate, SAME)).unwrap_or((rate, SAME));
+                let (rate, weak) = (count.rate(), self.weak());
+                let same = if weak { ALIKE.max(0.3 / f64::from(count.cycles)) } else { SAME };
+                let (was, near) = self.last.replace((rate, same)).unwrap_or((rate, same));
+                let long = std::mem::replace(&mut self.long, true);
                 let (off, cycle) = ((rate / was - 1.0).abs(), count.ticks / count.cycles);
                 self.stood = self.still(self.since + 1);
                 if off >= near && cycle >= TRIED {
                     return self.found(count);
                 }
                 if off >= near || self.unsure && !self.is_off() {
+                    if weak {
+                        return Next { tell: (off >= near).then_some((None, Fit::Under)), ..self.try_all(cycle) };
+                    }
                     self.held = Some((count, 0));
                     return self.try_all(cycle);
                 }
+                if weak && !long {
+                    return self.start(self.beside(), self.side, None);
+                }
                 // (the trial's own count is a short one)
-                let tell = self.sure(self.stood || near <= SAME, true);
-                Next { tell: tell.then_some((Some(count), Fit::Here)), ..self.count() }
+                let near = long || near <= SAME;
+                let tell = self.sure(self.stood || near, true);
+                // pulses of another width may need other thresholds: those they had can have a part of one only
+                let (part, apart) = (self.width.min(100.0 - self.width), (count.duty_pct() - self.width).abs());
+                let next = if near && apart > 1f64.max(part / 5.0) {
+                    self.width = count.duty_pct();
+                    let next = self.try_all(cycle);
+                    if let Phase::Try(t) = &mut self.phase {
+                        t.moved = true;
+                    }
+                    next
+                } else {
+                    self.count()
+                };
+                Next { tell: tell.then_some((Some(count), Fit::Here)), ..next }
             }
             Gate::Void => self.count(),
             Gate::Waiting if since > 2 * LOOK_NS => self.look_for(Side::Both),
@@ -890,9 +960,9 @@ impl Input {
         usize::from(code) - 8
     }
 
-    /// AD2 saw the input pass both thresholds of the gate that runs, in the last look.
-    fn sees_it_pass(&self) -> bool {
-        let (high, low) = (tap(self.gate.r21 >> 4) * self.unit, tap(self.gate.r21 & 0xf) * self.unit);
+    /// AD2 saw the input pass both thresholds of `r21` in the last look.
+    fn sees_it_pass(&self, r21: u8) -> bool {
+        let (high, low) = (tap(r21 >> 4) * self.unit, tap(r21 & 0xf) * self.unit);
         self.looks.back().is_some_and(|l| l.hi >= high && l.lo <= -low)
     }
 
@@ -1344,6 +1414,63 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// What is told of a 1 kHz wave next to the noise of `range`, of which each pair of thresholds counts its share of
+    /// the cycles, the same in every gate.
+    fn beside_noise(range: i8, share: impl Fn(u8) -> f64) -> Vec<Option<f64>> {
+        let (mut input, mut start, mut told) = (Input::new(range), None::<Start>, Vec::new());
+        for _ in 0..200 {
+            let gate = start.map_or(Gate::Void, |s| {
+                let ms = s.ticks.map_or(400, |t| (t / 4_915) as u32);
+                let (cycles, ticks) = ((f64::from(ms) * share(s.r21)).round() as u32, ms * 49_152 / 10);
+                if cycles == 0 {
+                    Gate::Waiting
+                } else {
+                    Gate::Done(Count { cycles, high: ticks / 2, ticks })
+                }
+            });
+            let since = if gate == Gate::Waiting { 200_000_000 } else { 0 };
+            let next = input.step(gate, since, 0, Some(Look { lo: -1_600, hi: 1_600, root: 1_600.0 }));
+            start = next.start.or(start);
+            told.extend(next.tell.map(|(count, _)| count.map(|c| c.hz(SYSCLK_HZ as f64).round())));
+        }
+        told
+    }
+
+    /// As the meter counted them on the 100 V range: 7 V has a cycle in nine at 100 mV and every one from 60 mV down,
+    /// 5 V loses more than half at 60 mV, always the same. And 12 V on 750 V, whose edges ring over 20 mV.
+    #[test]
+    fn beside_the_noise_a_count_is_told_that_two_pairs_of_thresholds_have() {
+        let told = beside_noise(3, |r21| [0.0, 0.0, 0.111, 1.0, 1.0][usize::from((r21 >> 4).min(r21 & 0xf)) - 8]);
+        assert!(told.iter().flatten().count() > 50 && told.iter().flatten().all(|&hz| hz == 1000.0), "{told:?}");
+        for (range, share) in [(3, [0.0, 0.0, 0.0, 0.446, 1.0, 1.0]), (4, [0.0, 0.0, 0.0, 0.0, 0.3, 2.0])] {
+            let told = beside_noise(range, |r21| share[usize::from((r21 >> 4).min(r21 & 0xf)) - 8]);
+            assert!(!told.is_empty() && told.iter().all(Option::is_none), "{range}: {told:?}");
+        }
+    }
+
+    /// Pulses of another width at the same frequency: the thresholds they had may have a part of one only, and all are
+    /// tried again. The frequency is told all the time, the duty cycle after that.
+    #[test]
+    fn another_width_tries_the_thresholds_again() {
+        let mut input = Input::new(1);
+        auto(&mut input, wave(25e3, 0.2, 3.0, 0.3), 3.0);
+        // (25 kHz: 125 cycles in 5 ms)
+        let count = |ticks: u32, duty: f64| {
+            Gate::Done(Count { cycles: ticks / 24_576 * 125, high: (f64::from(ticks) * duty) as u32, ticks })
+        };
+        let gate = |input: &mut Input, duty: f64| {
+            let next = input.step(count(491_520, duty), 100_000_000, 100_000_000, None);
+            let told = next.tell.and_then(|(count, _)| count).expect("a frequency");
+            (input.duty_pct(&told).map(f64::round), matches!(input.phase, Phase::Try(_)))
+        };
+        assert_eq!(gate(&mut input, 0.2), (Some(20.0), false));
+        assert_eq!(gate(&mut input, 0.8), (None, true));
+        while matches!(input.phase, Phase::Try(_)) {
+            input.step(count(24_576, 0.8), 0, 0, None);
+        }
+        assert_eq!(gate(&mut input, 0.8), (Some(80.0), false));
     }
 
     /// A range set by hand that is large for its input says so once and counts it all the same.
