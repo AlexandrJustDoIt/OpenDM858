@@ -28,6 +28,7 @@ pub mod calibration;
 mod clock;
 mod files;
 pub mod help;
+mod large_current;
 pub mod limit_sound;
 mod limit_test;
 mod logger;
@@ -313,6 +314,8 @@ pub struct App {
     overlays: Vec<Overlay>,
     /// The limit test: its limits, verdict, sound, parts and tunes ([`limit_test::LimitTest`]).
     pub limit: limit_test::LimitTest,
+    /// The time the current has been over 7 A, where Rigol limits it (large_current.rs).
+    large_current: large_current::LargeCurrent,
     /// How often the read-out's digits change (smooth.rs): at most every refresh period.
     display: smooth::Throttle,
     /// The face the big value is drawn in: one of `value_faces`.
@@ -502,6 +505,7 @@ impl App {
             theme_id: ThemeId::default(),
             theme: Theme::default(),
             limit: limit_test::LimitTest::new(),
+            large_current: large_current::LargeCurrent::default(),
             brightness: 100,
             settings_last: SettingsSection::default(),
             dim_after: 0,

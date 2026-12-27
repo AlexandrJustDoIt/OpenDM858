@@ -61,6 +61,11 @@ impl Status {
     /// Within the limit test's limits: its PASS. Only while the test is on, so a reading the test never judged says
     /// nothing either way.
     pub const LIMIT_PASS: Status = Status(1 << 17);
+    /// Current and power on a range set by hand with too much current for it: measured on a range that takes it, the
+    /// range's own shunt out of its way (`Acquisition::watch_current`). The reading is an OVERLOAD too, of the range
+    /// set, and PEAKS_OVER where only the current's peaks are too much for it; its value, or the amps of its parts, is
+    /// the current that flows.
+    pub const OFF_RANGE: Status = Status(1 << 18);
 
     pub const fn bits(self) -> u32 {
         self.0

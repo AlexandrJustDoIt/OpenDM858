@@ -83,6 +83,7 @@ impl App {
             // one that keeps failing is one line of the list, with how often
             self.note(super::Severity::Error, format!("Front end: {}", self.toast), None);
         }
+        self.large_current.tick(snap.amps, now);
         self.watch_warmup();
         self.cal_pop_tick();
         self.us_pop_tick();

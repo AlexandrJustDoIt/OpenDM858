@@ -108,13 +108,17 @@ impl App {
     /// off. Over it in DC and AC volts and AC current, why the newest reading is an overload when its peaks were rather
     /// than its value (DC: mains hum on a high-impedance source, a ripple, past where the 100 mV range's amplifier
     /// clips; AC: a wave whose crest AD2 clips), and in frequency and period, whose range is the input's volts, that
-    /// the input is over it. None in the other functions (power says why in its column), nor in these but DC volts
-    /// without the warning.
-    pub fn input_line(&self) -> Option<(String, Option<&'static str>)> {
+    /// the input is over it; in DC and AC current, the current that is too much for the range set by hand, and the time
+    /// left over 7 A. None in the other functions (power says why in its column), nor in these but DC volts without the
+    /// warning.
+    pub fn input_line(&self) -> Option<(String, Option<String>)> {
         use opendm858_dmm::InputZ;
         let s = self.meter.settings();
-        let over = self.last.as_ref().or(self.newest.as_ref()).is_some_and(|r| r.status.contains(Status::PEAKS_OVER));
-        let warn = over.then_some("Peaks over range");
+        let newest = self.last.as_ref().or(self.newest.as_ref());
+        let over = newest.filter(|r| r.status.contains(Status::PEAKS_OVER)).map(|_| "Peaks over range".to_string());
+        let much = newest.filter(|r| r.status.contains(Status::OFF_RANGE) && r.function == s.function);
+        let much = || much.map(|r| format!("Too much current: {}", amps_flowing(r.raw)));
+        let warn = self.large_current.warning().or(over).or_else(much);
         match s.function {
             Function::Dcv => {
                 let z = match (self.meter.snapshot().range, s.input_z) {
@@ -124,7 +128,9 @@ impl App {
                 };
                 Some((format!("Input {z}"), warn))
             }
-            Function::Acv | Function::Aci | Function::Freq | Function::Period => warn.map(|w| (String::new(), Some(w))),
+            Function::Acv | Function::Dci | Function::Aci | Function::Freq | Function::Period => {
+                warn.map(|w| (String::new(), Some(w)))
+            }
             _ => None,
         }
     }
@@ -503,8 +509,8 @@ pub struct PowerText {
     /// AC power's power factor and apparent power, while the reading has a number
     pub pf: String,
     pub va: String,
-    /// why the reading has no number, in a word, and what it means, a line each
-    pub why: &'static str,
+    /// why the reading has no number, in a word, and what it means, a line each; or the time left over 7 A
+    pub why: String,
     pub means: Vec<String>,
 }
 
@@ -712,8 +718,17 @@ impl App {
             return None;
         }
         let r = self.last.as_ref().or(self.newest.as_ref()).filter(|r| r.function == s.function);
-        Some(r.map_or_else(PowerText::default, |r| power_text(r, s.rate)))
+        let mut t = r.map_or_else(PowerText::default, |r| power_text(r, s.rate));
+        if let Some(w) = self.large_current.warning() {
+            (t.why, t.means) = (w, Vec::new());
+        }
+        Some(t)
     }
+}
+
+/// A current that is only to be known, in three digits: `150 mA`, `1.50 A`.
+fn amps_flowing(amps: f64) -> String {
+    join(in_places(amps.abs(), counter_places(amps, 5, None), "A")).trim_start().to_string()
 }
 
 /// See [`App::power_text`]. The amps in their range's places, as DC current's read-out writes them; the volts in those
@@ -777,12 +792,13 @@ pub fn power_text(r: &Reading, rate: Rate) -> PowerText {
         }
     }
     let amount = |x: f64| format!("{} {prefix}A", (x / factor * 1e6).round() / 1e6);
-    (t.why, t.means) = if unsteady {
+    let (why, means) = if unsteady {
         ("Unsteady load", vec!["it changes at 7 to 12 Hz".into()])
     } else if sense_open {
         ("Sense HI open", vec!["wire it to the load's".into(), "minus, or SENSE off".into()])
     } else if amps_past {
-        ("Overload", vec![format!("amps over {}", amount(limit))])
+        let now = r.status.contains(Status::OFF_RANGE).then(|| format!("now {}", amps_flowing(a)));
+        ("Overload", [format!("amps over {}", amount(limit))].into_iter().chain(now).collect())
     } else if volts_past {
         ("Overload", vec![format!("volts over {volts} V")])
     } else if amps_over {
@@ -792,6 +808,8 @@ pub fn power_text(r: &Reading, rate: Rate) -> PowerText {
     } else {
         ("", Vec::new())
     };
+    t.why = why.to_string();
+    t.means = means;
     t
 }
 
@@ -1060,7 +1078,7 @@ mod power_tests {
         let t = power_text(&reading(Function::DcPower, 3, 0.4247, DC, Status::NONE), Rate::Medium);
         assert_eq!((t.volts, t.amps), (("5.02".into(), "V".into()), ("84.60".into(), "mA".into())));
         assert_eq!(t.shape, "-120.00", "the widest: 120 mA with its sign");
-        assert_eq!((t.pf.as_str(), t.va.as_str(), t.why), ("", "", ""), "DC power: no power factor");
+        assert_eq!((t.pf.as_str(), t.va.as_str(), t.why.as_str()), ("", "", ""), "DC power: no power factor");
         // Slow: a digit more
         let t = power_text(&reading(Function::DcPower, 3, 0.4247, DC, Status::NONE), Rate::Slow);
         assert_eq!((t.volts.0.as_str(), t.amps.0.as_str()), ("5.020", "84.600"));
@@ -1090,32 +1108,37 @@ mod power_tests {
         // a load the rebuild cannot follow: DC keeps its means, AC loses its RMS and the power factor
         let flags = Status::OVERLOAD | Status::UNSTEADY;
         let t = power_text(&reading(Function::DcPower, 3, 0.43, DC, flags), Rate::Medium);
-        assert_eq!((t.volts.0.as_str(), t.amps.0.as_str(), t.why), ("5.02", "84.60", "Unsteady load"));
+        assert_eq!((t.volts.0.as_str(), t.amps.0.as_str(), t.why.as_str()), ("5.02", "84.60", "Unsteady load"));
         assert_eq!(t.means, ["it changes at 7 to 12 Hz"]);
         let t = power_text(&reading(Function::AcPower, 3, 0.47, AC, flags), Rate::Medium);
         assert_eq!((t.volts.0.as_str(), t.amps.0.as_str(), t.pf.as_str(), t.va.as_str()), ("---", "---", "", ""));
         // the amps past their range's limit
         let over = PowerParts { amps: 0.15, ..DC };
         let t = power_text(&reading(Function::DcPower, 3, f64::NAN, over, Status::OVERLOAD), Rate::Medium);
-        assert_eq!((t.volts.0.as_str(), t.amps.0.as_str(), t.why), ("5.02", "OL", "Overload"));
+        assert_eq!((t.volts.0.as_str(), t.amps.0.as_str(), t.why.as_str()), ("5.02", "OL", "Overload"));
         assert_eq!(t.means, ["amps over 120 mA"]);
         let t = power_text(&reading(Function::DcPower, 2, f64::NAN, over, Status::OVERLOAD), Rate::Medium);
         assert_eq!(t.means, ["amps over 12 mA"]);
+        // set by hand, once the front end is off it: what flows
+        let off = Status::OVERLOAD | Status::OFF_RANGE;
+        let t = power_text(&reading(Function::DcPower, 3, 0.75, over, off), Rate::Medium);
+        assert_eq!((t.volts.0.as_str(), t.amps.0.as_str(), t.why.as_str()), ("5.02", "OL", "Overload"));
+        assert_eq!(t.means, ["amps over 120 mA", "now 150 mA"]);
         // the volts past the path's 40 V
         let high = PowerParts { volts: 41.0, ..DC };
         let flags = Status::OVERLOAD | Status::SATURATED;
         let t = power_text(&reading(Function::DcPower, 3, f64::NAN, high, flags), Rate::Medium);
-        assert_eq!((t.volts.0.as_str(), t.why), ("OL", "Overload"));
+        assert_eq!((t.volts.0.as_str(), t.why.as_str()), ("OL", "Overload"));
         assert_eq!(t.means, ["volts over 40 V"]);
         // peaks past the converter, the values within: a load that draws pulses, a ripple on the volts
         for (index, line) in [(3, "peaks over 250 mA"), (4, "peaks over 7.5 A")] {
             let flags = Status::OVERLOAD | Status::PEAKS_OVER;
             let t = power_text(&reading(Function::DcPower, index, 0.43, DC, flags), Rate::Medium);
-            assert_eq!((t.volts.0.as_str(), t.amps.0.as_str(), t.why), ("5.02", "OL", "Overload"));
+            assert_eq!((t.volts.0.as_str(), t.amps.0.as_str(), t.why.as_str()), ("5.02", "OL", "Overload"));
             assert_eq!(t.means, [line]);
         }
         let t = power_text(&reading(Function::DcPower, 3, 0.43, DC, Status::OVERLOAD), Rate::Medium);
-        assert_eq!((t.volts.0.as_str(), t.amps.0.as_str(), t.why), ("OL", "84.60", "Overload"));
+        assert_eq!((t.volts.0.as_str(), t.amps.0.as_str(), t.why.as_str()), ("OL", "84.60", "Overload"));
         assert_eq!(t.means, ["peaks over 40 V"]);
     }
 }

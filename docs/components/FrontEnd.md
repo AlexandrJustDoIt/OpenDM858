@@ -80,6 +80,27 @@ RL4 (Q6) is pulled in throughout - the 10 MOhm is on the input - but on 100 mV a
   rows (their AD1 inputs and OP1's against the 2-wire rows'); no relay and no divider - 10 V on Sense HI puts AD1 at
   its rail. DC power's volts at the load read Sense HI ([DCPower.md](DCPower.md#the-volts-at-the-load)).
 
+## Too much current
+
+On a range up to 100 mA the current goes through the small shunts, and what is over about 0.4 A through the diode
+bridge across them. Rigol gives them 15 minutes over 1 A, then they have to cool. Autorange leaves them in 0.15 s a
+range. On a range set by hand, in HOLD and between a program's triggers nothing would, so the core watches the current
+in every settled conversion (`Acquisition::watch_current`): after 2 s of too much - the value past what the range
+shows, or its peaks past the converter - the front end goes to 10 A, with R21 straight across the jack, and finds the
+range for the current from there.
+
+The range set by hand stays the one on show, and its reading an overload with the current that flows: "Too much
+current: 150 mA", or "Peaks over range" where only the peaks are too much. The front end goes back to the range set once
+the current is under 95 % of its overload point. The time without too much current counts back, so a load that starts,
+or draws a pulse now and then, moves nothing. 1 A and 3 A by hand do the same with no relay moving.
+
+R21 takes far less of the circuit's volts than the small shunts. A source with little more than those volts - a single
+cell straight across the jack - so gives more current once R21 is in, as it does when autorange goes up.
+
+R21 takes the jack's 10 A, but not for good: over 7 A Rigol gives it 30 s on and 30 s off. The meter cannot switch the
+current off, only choose the shunt it goes through. So it counts the 30 s down beside the reading ("Over 7 A: switch
+off in 24 s"), and back up while the current is under 7 A (`src/meter/src/app/large_current.rs`).
+
 ## When the program is gone
 
 The 595 holds its byte for as long as it has power, whatever becomes of the program that wrote it. On a range up to
@@ -101,8 +122,8 @@ nothing for 10 s, the guard writes the last byte with Q3 at 0: the current is on
 - An update being written holds the guard off: cut off in the middle it would leave no system to start.
 - A guard that is gone holds up nothing: the program measures on without it. `OPEN_DM_NO_GUARD=1` leaves it out, for a
   debugger that stops the program.
-- It is no limit on the current. Set by hand, a range up to 100 mA keeps its shunts in with too much current on them:
-  the reading is OL, and only the fuse ends it. A system that stands still as a whole takes the guard with it.
+- It is no limit on the current; that is the program's ([above](#too-much-current)). A system that stands still as a
+  whole takes the guard with it.
 
 ## What is not traced
 

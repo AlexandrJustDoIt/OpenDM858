@@ -144,9 +144,11 @@ pub struct Snapshot {
     pub stats: Stats,
     /// the power functions' energy since its reset
     pub energy: Energy,
-    /// the range running, and where the acquisition is
+    /// the range running (`Acquisition::range`), and where the acquisition is
     pub range: u8,
     pub phase: Phase,
+    /// the current that flows, in the current functions and power: in HOLD too (`Acquisition::amps`)
+    pub amps: Option<f64>,
     /// when the input's path moved (a function, a range) with no reading on it since (`Acquisition::path_moved`)
     pub path_moved: Option<u64>,
     pub timing: Timing,
@@ -593,6 +595,7 @@ impl<C: Converter> Instrument<C> {
             energy: self.energy,
             range: self.acq.range(),
             phase: self.acq.phase(),
+            amps: self.acq.amps(),
             path_moved: self.acq.path_moved(),
             timing: self.acq.timing(),
             block: self.acq.block_len(),
