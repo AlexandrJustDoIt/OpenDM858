@@ -461,8 +461,9 @@ registers over one: AD3 left on by a run that ended in power puts DC current's z
 up to 4 %. Die probes are skipped while power runs: a probe stops both converters and would cost a start.
 
 **Every update** is read in the gap between two, timed by the RMS converter's flag: AD3's side with `SDO23` on (Y's
-mean and its sum of squares), AD2's with it off (X's mean and the upper chain), and the peak hold - which follows AD2's
-words whatever `SDO23` says. A missed update starts the rebuild again.
+mean and its sum of squares), AD2's with it off (X's mean and the upper chain), and the peak hold, whose samples are
+those of the side `SDO23` shows: it stays off between the reads, on the amps, but for AC power's every second update,
+which watches the volts. A missed update starts the rebuild again.
 
 **The rebuild from the means alone.** A window's mean product is the chain's output and the mean over its two halves
 of `b h + a g - a b`: only the halves of X and Y take part, not the chain's. So the upper chain switches between X times
@@ -501,14 +502,37 @@ the readings say UNCAL and read on the nominal scales: 6223 counts a volt, and f
   is what a 3 mA offset makes of a gain: the 3 A range's zero had moved 10 counts since it was taken
   ([Still open](#still-open)). So the ratio waits for zeros at most 15 minutes old.
 
-**What the display can trust.** A conversion is SATURATED with AD2's peak hold or either mean at the rail, OVERLOAD
-with the volts past 40 V (AD3 clips at 42 V), UNSTEADY when content near half the update rate could put it off: the
+**What the display can trust.** A conversion is SATURATED with the amps' mean at the rail, PEAKS_OVER with a clipped
+sample of theirs in its windows ([The amps' peaks](#the-amps-peaks)), OVERLOAD with the volts past 40 V (AD3 clips at
+42 V) by their value or their peaks, UNSTEADY when content near half the update rate could put it off: the
 rebuilt halves' signed second differences, a mean over 4 of them, their spread over 64 halves (3.4 s), the product of
 x's and y's against the power of the last 256 conversions - over 0.055, both over 40 counts of noise. The core shows
 an UNSTEADY reading as an overload with its reason. The spread, not the RMS: an alternation that stays - the start's,
 and the jumps model errors give the recursion while content near 9.4 Hz lasts - kept the flag up for 27 s after a
 10 Hz load stopped; as a spread it went in 3 s. Content within about 0.3 Hz of 9.4 Hz looks like a start and is not
 seen.
+
+#### The amps' peaks
+
+A load that draws pulses has a small mean and a large peak. Where a peak passes what AD2 takes, the mean, the RMS and
+the watts come out low, and look sound: pulses from 10 mA to 0.5 A, a tenth of the time, read 37 mA of their 59 mA on
+100 mA. So every conversion watches the peak hold:
+
+| Range | AD2 clips at | A quiet input's samples, at most from their mean |
+|---|---|---|
+| 100 uA, 1 mA | 256 uA, 2.6 mA | 38 uA (hum) |
+| 10 mA, 100 mA | 25.6 mA, 256 mA | 0.4 mA |
+| 1 A | 8.2 A | 8 mA |
+| 3 A, 10 A | 78 A | 85 mA |
+
+- **A clipped sample** makes the conversions PEAKS_OVER whose windows hold it: 4 updates of DC power, 28 of AC power,
+  until its RMS is taken anew. On a range set by hand they are an overload, and the column says "peaks over 250 mA";
+  autorange goes one range up.
+- **Autorange goes down** to a range only when the peaks stay under 80 % of its end. Each conversion says how far from
+  zero the amps went in the last second, their mean and their peaks together, less the noise above
+  (`Conversion::peak`, `range::peak_to`, `range::peak_doubt`).
+- **The volts' peaks** past AD3's end are an overload, and no reason for another range of the amps. AC power sees them
+  in the peak hold; DC power takes them from the volts' mean and RMS, as a sine's.
 
 **One current jack, two shunt paths.** The meter has one current jack: 100 uA to 100 mA take the small shunts behind
 the power relay, 1 A to 10 A the 9 mOhm shunt (R21) straight across the input ([FrontEnd.md](FrontEnd.md)). RL3 stays

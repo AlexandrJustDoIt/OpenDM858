@@ -147,6 +147,8 @@ pub struct RawReading {
     pub internal_temp_c: Option<f64>,
     /// DC volts on 100 mV: the input's peaks reached where the range's amplifier clips (ConvFlags::PEAKS_OVER).
     pub peaks_over: bool,
+    /// AC current: how far from zero it went ([`Conversion::peak`]).
+    pub peak: Option<f64>,
     /// AC volts: the input's DC moves too much under the signal for a value (ConvFlags::UNSTEADY).
     pub unsteady: bool,
     /// The count lies past the range's outermost calibration points: the value extends their outer segment.
@@ -172,6 +174,7 @@ impl RawReading {
             duty_pct: None,
             internal_temp_c: None,
             peaks_over: false,
+            peak: None,
             unsteady: false,
             extrapolated: false,
             under: false,
@@ -435,7 +438,8 @@ impl ConvFlags {
     /// The same code as the conversion before: a steady input, or a new conversion a phase tracker could not tell.
     pub const SAME_CODE: ConvFlags = ConvFlags(1 << 5);
     /// DC volts on 100 mV: since the conversion before, the input's peaks reached where the range's x10 amplifier
-    /// clips - the HY3131's comparator on its output saw them (stock_hw::peaks_seen) - so the value may be wrong.
+    /// clips - the HY3131's comparator on its output saw them (stock_hw::peaks_seen) - so the value may be wrong. AC
+    /// volts, AC current and power's amps: AD2's samples reached its rail.
     pub const PEAKS_OVER: ConvFlags = ConvFlags(1 << 6);
     /// Power: the load changes in a way the converters' filters hide - at 6 to 12 Hz for DC power, its DC level
     /// moving for AC power - so the value may be more than about 1 % off. AC volts: the input's DC still drains after
@@ -500,6 +504,9 @@ pub struct Conversion {
     pub aux: Option<f32>,
     /// The power functions' parts: the volts and the amps the watts came from.
     pub power: Option<PowerParts>,
+    /// AC current and power: how far from zero the current went since the conversion before, amps, its DC and its
+    /// peaks together - at least that, what the converter's own offset and noise may add taken off.
+    pub peak: Option<f64>,
     /// The count the calibration's points decoded into `value` ([`RawReading::count`]).
     pub count: Option<f64>,
     /// From a simulator only.
@@ -555,8 +562,9 @@ pub struct PowerBlock {
     pub yy: i64,
     /// The upper chain held X times Y (`SVXI`), not X squared.
     pub xy: bool,
-    /// The peak hold's lowest and highest sample of AD2 (the amps) since the last block.
+    /// The peak hold's lowest and highest sample since the last block: AD2's (the amps), or AD3's (the volts).
     pub peak: (i32, i32),
+    pub volts_peaks: bool,
     /// DC power with its volts at the load: AD1's latest count on Sense HI against COM.
     pub sense: Option<i32>,
 }
@@ -574,6 +582,8 @@ pub struct PowerScales {
     pub rail: f64,
     /// The largest volts the path takes.
     pub volts_limit: f64,
+    /// How far the amps' samples stray from their mean by themselves (`range::peak_doubt`).
+    pub amps_noise: f64,
     /// Both zeros and the volts' scale are the unit's own (the power calibration); otherwise nominal.
     pub calibrated: bool,
     /// DC power with its volts at the load: how AD1 reads Sense HI.

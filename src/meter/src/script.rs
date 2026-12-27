@@ -52,7 +52,8 @@
 //!                       meter goes to GitHub)
 //!   install PATH        the question "Install this update?" on a file that is on the meter
 //!   input VALUE         simulated input, in display units (volts, amps, ohms, farads, hertz, degrees), both meters
-//!   input VOLTS AMPS    the power functions' input: volts on the V jack, amps through the current jack
+//!   input VOLTS AMPS    the power functions' input: volts on the V jack, amps through the current jack, DC as AC
+//!   input VOLTS DC AC   the same with so much DC and so much AC in the current; AC power reads the RMS of both
 //!   noise F             simulated noise: each conversion off by F of the range's full scale, rms (dm858 profile)
 //!   sim profile P       the simulated meter: ideal (exact, settled at once; the default) or dm858 (its timing,
 //!                       settling, noise, lost conversions); starts the meter afresh, so it goes first
@@ -503,10 +504,12 @@ fn command(app: &mut App, view: &mut dyn View, line: &str) -> Result<(), String>
         }
         "input" => {
             let v: f64 = arg(1)?.parse().map_err(|_| "input is not a number")?;
-            match w.get(2) {
+            let amps = |i: usize| w.get(i).map(|a| a.parse().map_err(|_| "input: the amps are not a number"));
+            match (amps(2).transpose()?, amps(3).transpose()?) {
                 // the power functions' volts and amps
-                Some(a) => app.set_power_input(v, a.parse().map_err(|_| "input: the amps are not a number")?),
-                None => app.set_input(v),
+                (Some(dc), Some(ac)) => app.set_power_currents(v, dc, ac),
+                (Some(amps), None) => app.set_power_input(v, amps),
+                _ => app.set_input(v),
             }
             app.measure();
         }

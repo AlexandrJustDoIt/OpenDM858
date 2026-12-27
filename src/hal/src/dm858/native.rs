@@ -491,6 +491,7 @@ impl Watch {
             flags,
             aux,
             power: None,
+            peak: raw.peak,
             count: raw.count,
             truth: None,
         })
@@ -733,6 +734,7 @@ impl<F: FrontEnd> Converter for Native<F> {
                         flags: o.flags,
                         aux: None,
                         power: Some(o.parts),
+                        peak: Some(o.peak),
                         count: None,
                         truth: None,
                     }),

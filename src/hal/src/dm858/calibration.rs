@@ -793,9 +793,15 @@ pub fn power_volts_scale(cal: &UserCal) -> Option<(f64, f64)> {
 /// AD1: 12446 at AD3's input gain 2, so half that at its 1).
 pub const POWER_VOLTS_COUNTS: f64 = 6_223.0;
 
-/// Power's amps a count on `range`, as the stock front end reads them: AC current's scale for the range - its
-/// calibration's, else its nominal 100 000 counts at full scale - and from 1 A up, where power runs AD2's reference at
-/// 1 and AC current's row a third, times the reference's ratio: the unit's own, else the datasheet's.
+/// AC current's amps a count of AD2 on `range`: its calibration's, else its nominal 100 000 counts at full scale.
+pub fn aci_amps_per_count(range: i8, m: Model, cal: &UserCal) -> f64 {
+    power_cal(range, m, cal)
+        .map_or(super::range::full_scale(WireFunction::Aci, range) / 100_000.0, |c| c.amps_per_count)
+}
+
+/// Power's amps a count on `range`, as the stock front end reads them: AC current's scale for the range
+/// ([`aci_amps_per_count`]) and from 1 A up, where power runs AD2's reference at 1 and AC current's row a third, times
+/// the reference's ratio: the unit's own, else the datasheet's.
 pub fn power_amps_per_count(range: i8, m: Model, cal: &UserCal) -> f64 {
     let pc = power_cal(range, m, cal);
     let ratio = if super::stock_config::power_drops_ad2rg(range) {
@@ -803,7 +809,7 @@ pub fn power_amps_per_count(range: i8, m: Model, cal: &UserCal) -> f64 {
     } else {
         1.0
     };
-    ratio * pc.map_or(super::range::full_scale(WireFunction::Aci, range) / 100_000.0, |c| c.amps_per_count)
+    ratio * aci_amps_per_count(range, m, cal)
 }
 
 /// Power's volts a count, as the stock front end reads them: the unit's own scale, else [`POWER_VOLTS_COUNTS`].

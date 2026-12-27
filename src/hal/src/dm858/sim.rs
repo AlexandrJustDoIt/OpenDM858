@@ -268,6 +268,8 @@ pub struct SimConverter {
     noise: f64,
     /// every this many conversions one is PEAKS_OVER (0: none)
     peaks_every: u64,
+    /// how far from zero the current goes, where told ([`Self::set_current`])
+    peak: Option<f64>,
     /// the converter chip's temperature a die probe reads (none: no die sensor), and a probe's result with the time it
     /// is there
     die: Option<f64>,
@@ -317,6 +319,7 @@ impl SimConverter {
             hum: None,
             noise: 0.0,
             peaks_every: 0,
+            peak: None,
             die: None,
             die_found: None,
             sense_open: false,
@@ -351,20 +354,34 @@ impl SimConverter {
     pub fn set_input(&mut self, function: WireFunction, value: f64, now_ns: u64) {
         self.advance(now_ns);
         self.inputs[function as usize] = value;
+        if matches!(function, WireFunction::Dci | WireFunction::Aci) {
+            self.peak = None;
+        }
         if self.feeds(function) {
             self.retarget();
         }
     }
 
-    /// The power functions' volts and amps: DC power the DC volts' and current's inputs, AC power the AC ones' (their
-    /// RMS, in phase).
+    /// The current from `now_ns` on, whole: its DC `mean`, the RMS of its AC part `ac` and the `peak` it reaches from
+    /// zero. DC current and DC power read the mean, AC current the AC part, AC power both; the conversions of AC
+    /// current and power carry the peak, PEAKS_OVER where the range's converter does not take it (`range::peak_to`).
+    pub fn set_current(&mut self, mean: f64, ac: f64, peak: f64, now_ns: u64) {
+        self.set_input(WireFunction::Dci, mean, now_ns);
+        self.set_input(WireFunction::Aci, ac, now_ns);
+        self.peak = Some(peak);
+    }
+
+    /// The power functions' volts and amps: DC power the DC volts' and current's inputs, AC power the AC volts' and
+    /// the RMS of both currents' (in phase).
     fn power_inputs(&self) -> Option<(f64, f64)> {
         let (v, i) = match self.cfg.function {
             WireFunction::DcPower => (WireFunction::Dcv, WireFunction::Dci),
             WireFunction::AcPower => (WireFunction::Acv, WireFunction::Aci),
             _ => return None,
         };
-        Some((self.inputs[v as usize], self.inputs[i as usize]))
+        let amps = self.inputs[i as usize];
+        let dc = if i == WireFunction::Aci { self.inputs[WireFunction::Dci as usize] } else { 0.0 };
+        Some((self.inputs[v as usize], if dc == 0.0 { amps } else { amps.hypot(dc) }))
     }
 
     /// The power functions' counts as the stock front end's watch gives them (`Debug::PowerCounts`): the inputs over
@@ -392,7 +409,7 @@ impl SimConverter {
         f == self.cfg.function
             || match self.cfg.function {
                 WireFunction::DcPower => matches!(f, WireFunction::Dcv | WireFunction::Dci),
-                WireFunction::AcPower => matches!(f, WireFunction::Acv | WireFunction::Aci),
+                WireFunction::AcPower => matches!(f, WireFunction::Acv | WireFunction::Aci | WireFunction::Dci),
                 _ => false,
             }
     }
@@ -564,6 +581,13 @@ impl SimConverter {
         if self.peaks_every > 0 && self.index.is_multiple_of(self.peaks_every) {
             flags.insert(ConvFlags::PEAKS_OVER);
         }
+        let takes = range::peak_to(self.cfg.function, self.cfg.range);
+        // (what the meter's conversions say of it: at least that, the converter's doubts off)
+        let (offset, noise) = range::peak_doubt(self.cfg.range);
+        let offset = if self.cfg.function == WireFunction::Aci { offset } else { 0.0 };
+        let mean = self.inputs[WireFunction::Dci as usize].abs();
+        let peak = self.peak.filter(|_| takes.is_finite());
+        let seen = peak.map(|p| (mean - offset).max(0.0) + (p - mean - noise).max(0.0));
         let rail = self.rail();
         let power = self.power_inputs().map(|(volts, amps)| {
             // the watts with their noise, the amps carrying it
@@ -587,6 +611,10 @@ impl SimConverter {
             v = rail.copysign(v);
             flags.insert(ConvFlags::SATURATED);
         }
+        // (a current whose mean is over already says so)
+        if peak.is_some_and(|p| p > takes) && !flags.contains(ConvFlags::SATURATED) {
+            flags.insert(ConvFlags::PEAKS_OVER);
+        }
         match self.cfg.function {
             WireFunction::Cont if v > 1200.0 => flags.insert(ConvFlags::OVERLOAD),
             WireFunction::Diode if v > 2.4 => flags.insert(ConvFlags::OVERLOAD),
@@ -604,6 +632,7 @@ impl SimConverter {
             flags,
             aux,
             power,
+            peak: seen,
             count: self.count_of(v),
             truth: Some(truth),
         }
@@ -733,6 +762,7 @@ impl SimConverter {
                     flags,
                     aux: g.hz.map(|_| self.duty as f32),
                     power: None,
+                    peak: None,
                     count: self.count_of(g.value),
                     truth: Some(Truth { value: g.truth, settled: g.end.saturating_sub(g.aperture) >= self.t_settled }),
                 };

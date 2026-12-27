@@ -23,7 +23,8 @@ changed once made, and it carries:
   RANGE_SET (the first reading on a range that was set by hand, at once or by the search autorange starts with:
   the trend's scale starts over there; a range autorange takes while it measures marks nothing), PEAKS_OVER (with
   OVERLOAD, why it is one: the input's peaks within the reading reached where DC volts' 100 mV range comes near
-  clipping, ran AC volts' converter to its rail, or are over the range a frequency or a period is counted on; below);
+  clipping, ran the converter of AC volts, AC current or power's amps to its rail, or are over the range a frequency
+  or a period is counted on; below);
 - `aux`: a thermocouple's cold junction, a counter's duty cycle.
 
 ## The rate: an averaging window
@@ -125,6 +126,13 @@ step up in autorange as in DC volts - where the range over it reads the pulses r
 says "Peaks over range". An RMS shows no peaks, so autorange goes back by the readings' count alone, waiting longer
 each time it meets them again. DC past the range counts as peaks too: the converter then sits at its end and its RMS is
 0.
+
+**AC current** has the same converter and the same watch: AD2's samples reach their rail at 2.6 times a range's full
+scale, the DC under the AC included. Pulses from 10 mA to 0.5 A, a tenth of the time, 147 mA RMS, are an OL on 100 mA,
+where the clipped wave would read 73 mA. Autorange reads them on 1 A, within 0.1 %. A current's conversions say how far
+from zero it went, so autorange goes down only to a range whose rail is over that by a quarter, without trying. What
+the converter's offset and noise may add to the peaks is taken off first (`range::peak_doubt`): 0.24 A on 1 A, 0.4 A
+on 3 A and 10 A. DC within that is found by the range under it, whose peaks watch sends autorange up again.
 
 **AC volts while the input's DC moves.** AC volts settle for 200 ms, which the relays, the amplifier and the RMS
 converter's filters take (measured). After a step of the DC under the signal, or an overload, the input's coupling

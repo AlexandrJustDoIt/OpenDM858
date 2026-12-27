@@ -102,10 +102,11 @@ impl App {
 
     /// The input line at the box's foot. DC volts: the input impedance in effect on the range running - the divider's
     /// about 10 MOhm on 100 mV and 1 V (11.2 MOhm from 10 V up, which always have it), or more than 10 GOhm with it
-    /// off. Over it in DC and AC volts, why the newest reading is an overload when its peaks were rather than its value
-    /// (DC: mains hum on a high-impedance source, a ripple, past where the 100 mV range's amplifier clips; AC: a wave
-    /// whose crest AD2 clips), and in frequency and period, whose range is the input's volts, that the input is over
-    /// it. None in the other functions, nor in these but DC volts without the warning.
+    /// off. Over it in DC and AC volts and AC current, why the newest reading is an overload when its peaks were rather
+    /// than its value (DC: mains hum on a high-impedance source, a ripple, past where the 100 mV range's amplifier
+    /// clips; AC: a wave whose crest AD2 clips), and in frequency and period, whose range is the input's volts, that
+    /// the input is over it. None in the other functions (power says why in its column), nor in these but DC volts
+    /// without the warning.
     pub fn input_line(&self) -> Option<(String, Option<&'static str>)> {
         use opendm858_dmm::InputZ;
         let s = self.meter.settings();
@@ -120,7 +121,7 @@ impl App {
                 };
                 Some((format!("Input {z}"), warn))
             }
-            Function::Acv | Function::Freq | Function::Period => warn.map(|w| (String::new(), Some(w))),
+            Function::Acv | Function::Aci | Function::Freq | Function::Period => warn.map(|w| (String::new(), Some(w))),
             _ => None,
         }
     }
@@ -746,8 +747,11 @@ pub fn power_text(r: &Reading, rate: Rate) -> PowerText {
     let unsteady = r.status.contains(Status::UNSTEADY);
     // DC power with its volts at the load and Sense HI unwired: the volts not known
     let sense_open = r.status.contains(Status::SENSE_OPEN);
-    let volts_over = !v.is_finite() || v.abs() > volts || sense_open;
-    let amps_over = !a.is_finite() || a.abs() > limit;
+    let number = r.raw.is_finite() && !r.overload;
+    let (amps_past, volts_past) = (!a.is_finite() || a.abs() > limit, !v.is_finite() || v.abs() > volts);
+    let amps_over = amps_past || r.status.contains(Status::PEAKS_OVER);
+    // (an overload that is nothing else's: the volts' peaks)
+    let volts_over = volts_past || sense_open || !(number || amps_over || unsteady);
     let lost = ac && unsteady;
     let part = |over: bool, at: &Places, x: f64| {
         if over {
@@ -760,7 +764,6 @@ pub fn power_text(r: &Reading, rate: Rate) -> PowerText {
     };
     t.volts = (part(volts_over, &volts_at, v), "V".into());
     t.amps = (part(amps_over, &amps_at, a), amps_unit);
-    let number = r.raw.is_finite() && !r.overload;
     if ac && number && !unsteady {
         let s = v * a;
         if s.is_finite() && s > 0.0 {
@@ -775,12 +778,14 @@ pub fn power_text(r: &Reading, rate: Rate) -> PowerText {
         ("Unsteady load", vec!["it changes at 7 to 12 Hz".into()])
     } else if sense_open {
         ("Sense HI open", vec!["wire it to the load's".into(), "minus, or SENSE off".into()])
-    } else if amps_over {
+    } else if amps_past {
         ("Overload", vec![format!("amps over {}", amount(limit))])
-    } else if volts_over {
+    } else if volts_past {
         ("Overload", vec![format!("volts over {volts} V")])
-    } else if !number {
-        ("Overload", Vec::new())
+    } else if amps_over {
+        ("Overload", vec![format!("peaks over {}", amount(range::peak_to(wire, index as i8)))])
+    } else if volts_over {
+        ("Overload", vec![format!("peaks over {volts} V")])
     } else {
         ("", Vec::new())
     };
@@ -1099,5 +1104,15 @@ mod power_tests {
         let t = power_text(&reading(Function::DcPower, 3, f64::NAN, high, flags), Rate::Medium);
         assert_eq!((t.volts.0.as_str(), t.why), ("OL", "Overload"));
         assert_eq!(t.means, ["volts over 40 V"]);
+        // peaks past the converter, the values within: a load that draws pulses, a ripple on the volts
+        for (index, line) in [(3, "peaks over 250 mA"), (4, "peaks over 7.5 A")] {
+            let flags = Status::OVERLOAD | Status::PEAKS_OVER;
+            let t = power_text(&reading(Function::DcPower, index, 0.43, DC, flags), Rate::Medium);
+            assert_eq!((t.volts.0.as_str(), t.amps.0.as_str(), t.why), ("5.02", "OL", "Overload"));
+            assert_eq!(t.means, [line]);
+        }
+        let t = power_text(&reading(Function::DcPower, 3, 0.43, DC, Status::OVERLOAD), Rate::Medium);
+        assert_eq!((t.volts.0.as_str(), t.amps.0.as_str(), t.why), ("OL", "84.60", "Overload"));
+        assert_eq!(t.means, ["peaks over 40 V"]);
     }
 }

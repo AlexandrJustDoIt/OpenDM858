@@ -196,8 +196,8 @@ pub struct Acquisition<C> {
     last: Option<Reading>,
     /// the conversion the last step took into a block
     taken: Option<Conversion>,
-    /// DC volts with autorange: the lowest range it may take while the input's peaks pass the one under it (set when
-    /// they sent it up); the readings in a row since whose peaks look like fitting that one; how many times in a row
+    /// autorange: the lowest range it may take while the input's peaks pass the one under it (set when they sent it
+    /// up); the readings in a row since whose peaks look like fitting that one; how many times in a row
     /// going back under the floor met the peaks again at once (each doubles the readings it takes), and the readings
     /// since it last went back
     peaks_floor: Option<u8>,
@@ -232,10 +232,10 @@ pub struct Acquisition<C> {
 /// nothing watches that point, so autorange goes back under the floor when the peaks look like fitting with room to
 /// spare: from the conversions, their middle and this many times half their swing - a conversion's filter averages
 /// much of a mains swing away (half the conversions' swing measured 0.51 of a 50 Hz sine's peak, 0.39 of a 60 Hz
-/// one's, about 0.36 at an unlucky phase) - under FLOOR_ROOM of that point for FLOOR_READINGS readings in a row.
+/// one's, about 0.36 at an unlucky phase) - under `ranges::PEAK_ROOM` of that point for FLOOR_READINGS readings in a
+/// row.
 const WATCH_SHARE: f64 = 1.62;
 const PEAK_MARGIN: f64 = 2.8;
-const FLOOR_ROOM: f64 = 0.8;
 const FLOOR_READINGS: u32 = 5;
 /// A swing the conversions do not show at all (one their filter averages away) looks like fitting at once: each
 /// time going back meets the peaks again within this many readings, the readings it takes double, up to MAX_RETRIES
@@ -256,6 +256,11 @@ pub(super) fn judged_of(value: f64, power: Option<PowerParts>) -> f64 {
 /// The peaks of an input whose conversions ran from `lo` to `hi` (see PEAK_MARGIN).
 fn peaks(lo: f64, hi: f64) -> f64 {
     ((hi + lo) / 2.0).abs() + PEAK_MARGIN * (hi - lo) / 2.0
+}
+
+/// How far from zero a current went during a block, where its conversions say.
+fn peak_of(block: &[Conversion]) -> Option<f64> {
+    block.iter().filter_map(|c| c.peak).reduce(f64::max)
 }
 
 /// The filter the readings of `setup` on range `range` go through: the user's, or Auto's choice for them - a sensor
@@ -493,6 +498,17 @@ impl<C: Converter> Acquisition<C> {
     /// Autorange runs: a ranged function set to Auto.
     fn auto(&self) -> bool {
         self.setup.range == Range::Auto && self.count() > 1
+    }
+
+    /// The range autorange moves to from a value on the running one: down no further than the floor peaks over a range
+    /// set, and no further than the range whose converter takes a current's `peak`.
+    fn next_range(&self, judged: f64, saturated: bool, peak: Option<f64>) -> u8 {
+        let f = self.hw();
+        let t = ranges::autorange(f, self.range, judged, saturated);
+        if t >= self.range {
+            return t;
+        }
+        t.max(self.peaks_floor.unwrap_or(0)).max(ranges::takes(f, peak)).min(self.range)
     }
 
     /// The range a setup starts on: a fixed one as set (the top if beyond). With autorange the running range when the
@@ -754,8 +770,8 @@ impl<C: Converter> Acquisition<C> {
             self.unsteady_since = None;
         }
         if self.phase == Phase::Search && !unsteady {
-            // the search decides on one conversion: never under the floor peaks over a range set
-            let t = ranges::autorange(f, self.range, judged, saturated).max(self.peaks_floor.unwrap_or(0));
+            // the search decides on one conversion
+            let t = self.next_range(judged, saturated, c.peak);
             if t != self.range {
                 self.counters.discarded += 1;
                 self.configure(t, now)?;
@@ -804,7 +820,7 @@ impl<C: Converter> Acquisition<C> {
             self.moved_at = None;
         }
         if self.auto() && judged.is_finite() && reading.is_none_or(|r| r.is_measurement()) {
-            let t = ranges::autorange(f, self.range, judged, false).max(self.peaks_floor.unwrap_or(0));
+            let t = self.next_range(judged, false, peak_of(&self.last_block));
             if t < self.range {
                 self.configure(t, now)?;
             }
@@ -860,14 +876,19 @@ impl<C: Converter> Acquisition<C> {
             }
         }
         if let Some(floor) = self.peaks_floor {
-            // the floor goes once the input looks like fitting the range under it again: DC volts, its conversions'
-            // peaks under 80 % of that range's watch point; AC volts show no peaks in an RMS - the readings' count
-            // alone, going back to meet the peaks again (and waiting longer each time it meets them)
-            let fits = if s.function == Function::Dcv && convs.len() > 1 {
+            // the floor goes once the input looks like fitting the range under it again: a current by the peaks its
+            // conversions carry; DC volts, its conversions' peaks under 80 % of that range's watch point; AC volts
+            // show no peaks in an RMS - the readings' count alone, going back to meet the peaks again (and waiting
+            // longer each time it meets them)
+            let peak = peak_of(&convs);
+            let fits = if peak.is_some() {
+                ranges::takes(self.hw(), peak) < floor
+            } else if s.function == Function::Dcv && convs.len() > 1 {
                 let (lo, hi) = convs
                     .iter()
                     .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), c| (lo.min(c.value), hi.max(c.value)));
-                peaks(lo, hi) < FLOOR_ROOM * WATCH_SHARE * ranges::full_scale(s.function, floor.saturating_sub(1))
+                peaks(lo, hi)
+                    < ranges::PEAK_ROOM * WATCH_SHARE * ranges::full_scale(s.function, floor.saturating_sub(1))
             } else {
                 true
             };

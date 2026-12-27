@@ -111,6 +111,31 @@ pub fn ceiling(function: WireFunction, range: i8) -> f64 {
     }
 }
 
+/// The largest sample AD2 takes on a range of AC current or power, in amps, its mean and its peaks together: the data
+/// word ends at 2.6 times AC current's full scale, the 3 A range runs the 10 A one's row, and power's ranges from 1 A
+/// up count a third of AC current's. Infinite for the other functions.
+pub fn peak_to(function: WireFunction, range: i8) -> f64 {
+    let fs = 2.5 * full_scale(function, if range == 5 { 6 } else { range });
+    match function {
+        WireFunction::Aci => fs,
+        WireFunction::DcPower | WireFunction::AcPower if range >= 4 => 3.0 * fs,
+        WireFunction::DcPower | WireFunction::AcPower => fs,
+        _ => f64::INFINITY,
+    }
+}
+
+/// What AD2's peaks of a current may owe to the converter and not to the current, amps, by the shunt (330 Ohm, 3.3 Ohm,
+/// 9 mOhm): the offsets - OP1's 2 mV at most, the converter's own - and how far the samples of a quiet input stray from
+/// their mean: hum on the high shunt, noise on the others (docs/components/DCPower.md, The amps' peaks).
+pub fn peak_doubt(range: i8) -> (f64, f64) {
+    match range {
+        ..=1 => (7e-6, 40e-6),
+        2 | 3 => (0.7e-3, 0.4e-3),
+        4 => (0.23, 0.01),
+        _ => (0.3, 0.1),
+    }
+}
+
 /// What a range set by hand shows, as a share of its full scale: where its converter is measured linear past the
 /// overrange (docs/dm858-measurement.md), else the overrange or the converter's ceiling. The DC volt 100 mV and 1 V
 /// ranges are to 140 % - within 0.1 mV of a straight line there, their converter's counts ending just past it (at

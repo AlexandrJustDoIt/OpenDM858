@@ -492,6 +492,47 @@ fn ac_volts_overrange_and_peaks() {
     assert!(r.status.contains(Status::PEAKS_OVER | Status::OVERLOAD), "set by hand: OL, and why - {r:?}");
 }
 
+/// A current whose peaks pass a range that its value fits - pulses. AC current and power on autorange take the range
+/// whose converter carries them, by the peaks the conversions give, and stay there: no try back that would clip them
+/// again. Smaller peaks let it down. On the range set by hand they are an overload, with its reason.
+#[test]
+fn a_currents_peaks_choose_its_range() {
+    for f in [Function::Aci, Function::DcPower, Function::AcPower] {
+        let setup = Setup { function: f, range: Range::Auto, rate: Rate::Medium, ..Setup::default() };
+        let mut rig = Rig::new(Profile::Dm858, 1, setup);
+        let current = |rig: &mut Rig, mean: f64, ac: f64, peak: f64| {
+            let now = rig.now;
+            rig.sim().set_current(mean, ac, peak, now);
+        };
+        let ran = |rig: &Rig| {
+            let mut e: Vec<_> = rig.acq.front_end().epochs.iter().map(|(epoch, c)| (*epoch, c.range)).collect();
+            e.sort();
+            e.into_iter().map(|(_, r)| r).collect::<Vec<_>>()
+        };
+        rig.input(Function::Dcv, 10.0);
+        rig.input(Function::Acv, 10.0);
+        // 0.5 A for 3 % of the time over 10 mA
+        current(&mut rig, 0.0247, 0.0836, 0.5);
+        rig.run(20 * S, 0, 0);
+        check(&rig);
+        assert!(ran(&rig).iter().all(|r| *r >= 4), "{f:?}: never on 100 mA, {:?}", ran(&rig));
+        assert_eq!(rig.acq.range(), 4, "{f:?}");
+        assert!(rig.readings().iter().all(|r| r.is_measurement()), "{f:?}");
+        current(&mut rig, 0.02, 0.05, 0.1);
+        rig.run(rig.now + 10 * S, 0, 0);
+        assert_eq!(rig.acq.range(), 3, "{f:?}: 0.1 A at most, the 100 mA range");
+        let (from, moves) = (rig.readings().len(), ran(&rig).len());
+        current(&mut rig, 0.0216, 0.0568, 0.3);
+        rig.run(rig.now + 60 * S, 0, 0);
+        assert_eq!((rig.acq.range(), ran(&rig).len()), (4, moves + 1), "{f:?}: up once, and there");
+        assert!(rig.readings()[from..].iter().all(|r| r.is_measurement()), "{f:?}: no OL on the way");
+        rig.set(Setup { range: Range::Index(3), ..setup });
+        rig.run(rig.now + 5 * S, 0, 0);
+        let r = *rig.readings().last().unwrap();
+        assert!(r.status.contains(Status::PEAKS_OVER | Status::OVERLOAD), "{f:?}: by hand {r:?}");
+    }
+}
+
 /// AC volts while the input's DC drains (UNSTEADY): no reading, the last one marked as the input's before, and no range
 /// down on it - but one up, at once. An input that stays unsteady is a reading without a value after 3 s, with its
 /// reason; one whose peaks are over a range set by hand is an overload right away.
@@ -1103,6 +1144,7 @@ fn the_combinations_weigh_by_aperture() {
         aux: None,
         power: None,
         count: None,
+        peak: None,
         truth: None,
     };
     assert_eq!(combine(Combine::Mean, &[c(1.0, 1), c(3.0, 3)]), 2.5);
@@ -1208,6 +1250,7 @@ fn power_reads_watts_and_ranges_on_the_amps() {
     assert!(r.status.contains(Status::OVERLOAD), "150 mA on 100 mA: {r:?}");
     // AC power: the RMS
     rig.set(Setup { function: Function::AcPower, range: Range::Auto, ..setup });
+    rig.input(Function::Dci, 0.0);
     rig.input(Function::Acv, 2.0);
     rig.input(Function::Aci, 0.05);
     let until = rig.now + 4 * S;

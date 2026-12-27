@@ -534,9 +534,9 @@ pub fn row_for(cfg: &super::frontend::Config) -> Result<StockConfig, StockError>
         set_reg_bits(&mut stock.hy3131, 0x20, 0xff, CMP_ON_OP1O);
         set_reg_bits(&mut stock.hy3131, 0x21, 0xff, 0x00);
     }
-    // AC volts, and the counters on its row: the peak hold keeps AD2's highest and lowest sample (stock_hw's AC peaks
-    // watch, counter::Input)
-    if matches!(ui.func, 1 | 9 | 10) {
+    // AC volts and AC current, and the counters on AC volts' row: the peak hold keeps AD2's highest and lowest sample
+    // (stock_hw's AC peaks watch, counter::Input)
+    if matches!(ui.func, 1 | 3 | 9 | 10) {
         set_reg_bits(&mut stock.hy3131, 0x29, ENPKH | PKHSEL_MASK, ENPKH);
     }
     // the counters' comparator starts at the closest thresholds over the range's noise
@@ -658,9 +658,10 @@ pub const POWER_R36: u8 = 0x06;
 /// R33's ENOSC: the crystal oscillator.
 pub const ENOSC: u8 = 0x20;
 
-/// Power's R34 for the upper chain on X times Y (`xy`) or X squared.
-pub const fn power_r34(xy: bool) -> u8 {
-    ENAD3 | AD3RG | SDO23 | if xy { SVXI } else { 0 }
+/// Power's R34 for the upper chain on X times Y (`xy`) or X squared, the registers and the peak hold showing AD3 (the
+/// volts, `volts`) or AD2 (the amps).
+pub const fn power_r34(xy: bool, volts: bool) -> u8 {
+    ENAD3 | AD3RG | if volts { SDO23 } else { 0 } | if xy { SVXI } else { 0 }
 }
 
 /// The writes that start AD2 and AD3 - and AD1, which reads Sense HI for DC power - on one clock edge
@@ -680,7 +681,7 @@ pub fn power_start_writes(r23: u8, r26: u8, r33: u8, agnd: bool, xy: bool) -> [(
         (0x33, r33 & !ENOSC),
         (0x23, r23),
         (0x26, r26),
-        (0x34, power_r34(xy)),
+        (0x34, power_r34(xy, false)),
         (0x33, r33 | ENOSC),
     ]
 }
@@ -1145,10 +1146,10 @@ mod tests {
         }
     }
 
-    /// AC volts and the counters keep AD2's peaks (the peak hold on its samples), the RMS converter and its filter as
-    /// the stock's rows have them; nothing else has the peak hold.
+    /// AC volts, AC current and the counters keep AD2's peaks (the peak hold on its samples), the RMS converter and its
+    /// filter as the stock's rows have them; nothing else has the peak hold.
     #[test]
-    fn ac_volts_hold_their_peaks() {
+    fn the_ac_functions_hold_their_peaks() {
         use super::super::frontend::{Config, DcvInput, WireFunction, WireRate};
         use super::super::sensor::SensorType;
         let reg = |s: &StockConfig, r: u8| (0..26).find(|i| s.hy3131[2 * i] == r).map(|i| s.hy3131[2 * i + 1]).unwrap();
@@ -1174,7 +1175,9 @@ mod tests {
             assert_eq!(rows.each_ref().map(|r| reg(r, 0x20) & 0xf0), [0xf0; 5]);
             assert_eq!(rows.each_ref().map(|r| reg(r, 0x21)), [0xdd, 0xdd, 0xdd, 0xbb, 0xdd]);
         }
-        assert_eq!(reg(&row(WireFunction::Aci, 0), 0x29) & ENPKH, 0, "AC current: not measured, no peaks watch");
+        for range in 0..=6 {
+            assert_ne!(reg(&row(WireFunction::Aci, range), 0x29) & ENPKH, 0, "AC current's, range {range}");
+        }
         assert_eq!(reg(&row(WireFunction::Dcv, 0), 0x29) & ENPKH, 0);
     }
 

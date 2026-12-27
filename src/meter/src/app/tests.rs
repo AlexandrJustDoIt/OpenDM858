@@ -521,14 +521,16 @@ fn dc_volts_says_why_peaks_over_the_range_are_ol() {
     app.last = Some(r);
     assert_eq!(app.input_line().and_then(|(_, w)| w), Some("Peaks over range"));
     assert_eq!(app.spec().text(), "Overload");
-    // AC volts: a crest AD2 clips - the warning alone, no impedance line
-    press(&mut app, Action::Function(Function::Acv));
-    app.last = Some(Reading::new(0.5, Function::Acv, Range::Index(1), false, 0));
-    assert_eq!(app.input_line(), None);
-    let mut r = Reading::new(0.5, Function::Acv, Range::Index(1), true, 0);
-    r.status.insert(Status::PEAKS_OVER | Status::OVERLOAD);
-    app.last = Some(r);
-    assert_eq!(app.input_line(), Some((String::new(), Some("Peaks over range"))));
+    // AC volts and AC current: a crest AD2 clips - the warning alone, no impedance line
+    for f in [Function::Aci, Function::Acv] {
+        press(&mut app, Action::Function(f));
+        app.last = Some(Reading::new(0.05, f, Range::Index(1), false, 0));
+        assert_eq!(app.input_line(), None);
+        let mut r = Reading::new(0.05, f, Range::Index(1), true, 0);
+        r.status.insert(Status::PEAKS_OVER | Status::OVERLOAD);
+        app.last = Some(r);
+        assert_eq!(app.input_line(), Some((String::new(), Some("Peaks over range"))));
+    }
     // ... and an input that does not stay where it is
     let mut r = Reading::new(0.5, Function::Acv, Range::Index(1), true, 0);
     r.status.insert(Status::UNSTEADY | Status::OVERLOAD);

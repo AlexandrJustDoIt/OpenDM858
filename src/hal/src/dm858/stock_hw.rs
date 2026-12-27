@@ -128,6 +128,13 @@ fn peaks_at_rail(pk: &[u8; 6]) -> bool {
     hi >= AD2_TOP || lo < -AD2_TOP
 }
 
+/// How far from zero a current went, amps, by AD2's `mean` and how far its samples went from it, `swing`, on AC
+/// current's `range`: at least that, what the converter's offset and noise may add taken off (`range::peak_doubt`).
+fn current_peak(mean: f64, swing: f64, amps_per_count: f64, range: i8) -> f64 {
+    let (offset, noise) = range::peak_doubt(range);
+    (mean.abs() * amps_per_count - offset).max(0.0) + (swing * amps_per_count - noise).max(0.0)
+}
+
 /// The points a file reads by now (`calibration::in_use_by`: the factory's, with the user's in them while they are on),
 /// as the decode takes them, its path, and the factory's largest reference - the range's full scale in the file's unit,
 /// which maps a reference to the reading whatever points the user added past it.
@@ -712,6 +719,10 @@ pub struct StockFrontEnd<R: Shift595 = Noop595> {
     /// times Y.
     ad3_on: bool,
     power_xy: bool,
+    /// power: the peak hold watches the volts in this update, not the amps
+    volts_peaks: bool,
+    /// AC current's samples against their mean
+    swing: power::Swing,
     /// Debug: a register written wrong at the next switch to the inputs, before the read-back or after it
     /// (`power_fault`).
     power_fault: Option<(u8, u8, bool)>,
@@ -805,6 +816,8 @@ impl<R: Shift595> StockFrontEnd<R> {
             patched_from: Vec::new(),
             ad3_on: true,
             power_xy: true,
+            volts_peaks: false,
+            swing: power::Swing::default(),
             power_fault: None,
             last_r22: None,
             cmp_armed: None,
@@ -1024,12 +1037,16 @@ impl<R: Shift595> StockFrontEnd<R> {
     fn take_peaks(&mut self) -> Result<[u8; 6], FrontEndError> {
         let mut pk = [0u8; 6];
         self.spi.read_data(PKHMIN, &mut pk)?;
-        let r29 = self.last_stock.as_ref().and_then(|s| stock_config::reg_of(&s.hy3131, 0x29));
-        if let Some(r29) = r29 {
-            self.spi.write(&[0x29 << 1, r29 & !stock_config::ENPKH])?;
-            self.spi.write(&[0x29 << 1, r29 | stock_config::ENPKH])?;
-        }
+        self.hold_peaks(false)?;
+        self.hold_peaks(true)?;
         Ok(pk)
+    }
+
+    /// The peak hold off, which clears it, or on.
+    fn hold_peaks(&mut self, on: bool) -> Result<(), FrontEndError> {
+        let r29 = self.last_stock.as_ref().and_then(|s| stock_config::reg_of(&s.hy3131, 0x29));
+        let Some(r29) = r29.map(|v| v & !stock_config::ENPKH) else { return Ok(()) };
+        self.spi.write(&[0x29 << 1, if on { r29 | stock_config::ENPKH } else { r29 }])
     }
 
     /// A look at the counters' input, at an RMS result: AD2's peaks since the last one, and the RMS root.
@@ -1245,6 +1262,7 @@ impl<R: Shift595> StockFrontEnd<R> {
             duty_pct: None,
             internal_temp_c: None,
             peaks_over: false,
+            peak: None,
             unsteady: false,
             extrapolated: false,
             under,
@@ -1377,6 +1395,7 @@ impl<R: Shift595> StockFrontEnd<R> {
             duty_pct: None,
             internal_temp_c: cj,
             peaks_over: false,
+            peak: None,
             unsteady: false,
             extrapolated: false,
             under: false,
@@ -1429,6 +1448,7 @@ impl<R: Shift595> StockFrontEnd<R> {
                     duty_pct: None,
                     internal_temp_c: None,
                     peaks_over,
+                    peak: None,
                     unsteady: false,
                     extrapolated,
                     under: false,
@@ -1509,15 +1529,16 @@ impl<R: Shift595> StockFrontEnd<R> {
             ad.as_slice()
         );
 
-        // AC volts: the peak hold of AD2's samples since the last result - at the rail, the input clipped. With the
-        // input's DC past the range all of them are, a little short of it, and the high-pass filter leaves nothing
-        let peaks_over = if self.config.function == WireFunction::Acv {
-            let pk = self.take_peaks()?;
-            dbg.push_str(&format!("pk={pk:02x?} "));
-            peaks_at_rail(&pk) || mean.abs() >= power::MEAN_RAIL
-        } else {
-            false
-        };
+        // the peak hold of AD2's samples since the last result - at the rail, the input clipped. With the input's DC
+        // past the range all of them are, a little short of it, and the high-pass filter leaves nothing
+        let pk = self.take_peaks()?;
+        dbg.push_str(&format!("pk={pk:02x?} "));
+        let peaks_over = peaks_at_rail(&pk) || mean.abs() >= power::MEAN_RAIL;
+        let peak = (self.config.function == WireFunction::Aci).then(|| {
+            let (r, user) = (self.config.range, self.cal.user());
+            let scale = super::calibration::aci_amps_per_count(r, model::model(), &user);
+            current_peak(mean, self.swing.take(mean, peak_samples(&pk)), scale, r)
+        });
 
         // Map sqrt(RMS) to cali ADC space: 131072 (2^17) is the full scale of the uncalibrated scale only - AD2 runs
         // to its rail on a sine of about 147 % (range::ceiling); the value says when it is over the range
@@ -1552,7 +1573,7 @@ impl<R: Shift595> StockFrontEnd<R> {
         if super::trace() {
             let peaks = if peaks_over { ", peaks over" } else { "" };
             let drains = if steady { "" } else { ", unsteady" };
-            debug!("rms {rms_raw} at {at} ns: {value} mean {mean}{peaks}{drains}");
+            debug!("rms {rms_raw} at {at} ns: {value} mean {mean} {:?}{peaks}{drains}", peak_samples(&pk));
         }
         self.last_error = None;
         self.last_debug = Some(dbg);
@@ -1566,6 +1587,7 @@ impl<R: Shift595> StockFrontEnd<R> {
             duty_pct: None,
             internal_temp_c: None,
             peaks_over,
+            peak,
             unsteady: !steady,
             extrapolated: false,
             under: false,
@@ -1605,6 +1627,7 @@ impl<R: Shift595> FrontEnd for StockFrontEnd<R> {
         let was = std::mem::replace(&mut self.config, config);
         self.cmp_armed = None;
         self.drain = Drain::default();
+        self.swing = power::Swing::default();
         match self.compute_for(config) {
             Ok(stock) => {
                 self.last_stock = Some(stock.clone());
@@ -1771,6 +1794,7 @@ impl<R: Shift595> FrontEnd for StockFrontEnd<R> {
         }
         self.ad3_on = true;
         self.power_xy = true;
+        self.volts_peaks = false;
         Ok(())
     }
 
@@ -1807,25 +1831,32 @@ impl<R: Shift595> FrontEnd for StockFrontEnd<R> {
         if !self.ad3_on {
             return Err(FrontEndError::Invalid);
         }
-        self.spi.write(&[0x34 << 1, stock_config::power_r34(xy)])?;
+        self.spi.write(&[0x34 << 1, stock_config::power_r34(xy, self.volts_peaks)])?;
         self.power_xy = xy;
         Ok(())
     }
 
-    /// AD3's side first (SDO23 stays on between reads), then AD2's with SDO23 off for the read; the peak hold - AD2's
-    /// samples, whatever SDO23 says (measured) - read and started again.
+    /// The peaks first, then AD3's side with SDO23 on and AD2's with it off. The peak hold keeps what the registers
+    /// show, so it stands still meanwhile, and watches one converter in an update: the amps' - and in AC power, whose
+    /// volts reach their peaks in every one, the volts' in every second.
     fn read_power(&mut self) -> Result<PowerBlock, FrontEndError> {
         if !self.ad3_on {
             return Err(FrontEndError::Invalid);
         }
-        let r34 = stock_config::power_r34(self.power_xy);
+        let mut pk = [0u8; 6];
+        self.spi.read_data(PKHMIN, &mut pk)?;
+        self.hold_peaks(false)?;
+        let volts_peaks = self.volts_peaks;
         let (mut y, mut x) = ([0u8; 8], [0u8; 8]);
+        self.spi.write(&[0x34 << 1, stock_config::power_r34(self.power_xy, true)])?;
         self.spi.read_data(0x06, &mut y)?;
-        self.spi.write(&[0x34 << 1, r34 & !stock_config::SDO23])?;
-        let xr = self.spi.read_data(0x06, &mut x);
-        self.spi.write(&[0x34 << 1, r34])?;
-        xr?;
-        let pk = self.take_peaks()?;
+        self.spi.write(&[0x34 << 1, stock_config::power_r34(self.power_xy, false)])?;
+        self.spi.read_data(0x06, &mut x)?;
+        self.volts_peaks = self.config.function == WireFunction::AcPower && !volts_peaks;
+        if self.volts_peaks {
+            self.spi.write(&[0x34 << 1, stock_config::power_r34(self.power_xy, true)])?;
+        }
+        self.hold_peaks(true)?;
         // DC power with its volts at the load: AD1's latest count on Sense HI
         let sense = if self.config.function == WireFunction::DcPower && self.config.power_sense {
             let mut d = [0u8; 3];
@@ -1842,6 +1873,7 @@ impl<R: Shift595> FrontEnd for StockFrontEnd<R> {
             yy: s40(&y[3..8]),
             xy: self.power_xy,
             peak: (w19(&pk[0..3]), w19(&pk[3..6])),
+            volts_peaks,
             sense,
         })
     }
@@ -1864,6 +1896,7 @@ impl<R: Shift595> FrontEnd for StockFrontEnd<R> {
             volts_offset: cal.and_then(|c| c.volts_offset).unwrap_or(0.0),
             rail: f64::from(AD2_TOP),
             volts_limit: range::POWER_VOLTS,
+            amps_noise: range::peak_doubt(range).1,
             sense: (self.config.function == WireFunction::DcPower && self.config.power_sense)
                 .then(|| sense_scale(range, m, cal.and_then(|c| c.sense_zero), &user)),
             calibrated: cal.is_some_and(|c| {
