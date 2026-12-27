@@ -97,12 +97,12 @@ on OP1 as a follower its thresholds sit off by some 0.3 V, and AD2 moves the rea
 
 ### The tops of the 10 V ranges
 
-The DC volt 10 V range carries a swing to the generator's +-10 V and is not measured past 10 V (it stays at the data
-sheet's 120 %); AC volts 10 V has AD2's counts of 1 V but its front end is not measured past 7 V RMS.
+AC volts 10 V has AD2's counts of 1 V but its front end is not measured past 7 V RMS: set by hand it stays at the data
+sheet's 120 %, where 100 mV and 1 V show 140 %. The DC volt 10 V range shows 140 % by its steady readings
+([dm858-measurement.md](dm858-measurement.md)); where a swing on it clips past 10 V peaks is not known.
 
-- **To find out:** with a supply over 10 V (and the generator on it for a swing): DC 10 V's linear end and where a
-  swing clips; AC 10 V to 14 V RMS.
-- **Then:** the 10 V ranges set by hand to their measured end, as 100 mV and 1 V.
+- **To find out:** AC 10 V to 14 V RMS, and DC 10 V with a swing past 10 V, from a source of more than 10 V peaks.
+- **Then:** the AC 10 V range set by hand to its measured end.
 
 ### DC current's pulses on the small shunts
 

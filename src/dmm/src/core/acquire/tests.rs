@@ -605,10 +605,10 @@ fn peaks_over_a_fixed_range_are_an_overload() {
     assert!(!r.status.contains(Status::OVERLOAD) && (r.value - 0.05).abs() < 1e-9, "gone: the value again, {r:?}");
 }
 
-/// The DC volt 100 mV and 1 V ranges set by hand show to 140 %, where their converter is measured linear
+/// The DC volt 100 mV, 1 V and 10 V ranges set by hand show to 140 %, where their converter is measured linear
 /// (ranges::shown_to); autorange keeps to the data sheet's 120 % and moves up past it.
 #[test]
-fn a_fixed_100mv_range_shows_past_its_overload_point() {
+fn a_fixed_dc_volt_range_shows_past_its_overload_point() {
     let mut rig = Rig::new(Profile::Ideal, 1, Setup { range: Range::Index(0), ..Setup::default() });
     let last = |rig: &mut Rig, v: f64| {
         rig.input(Function::Dcv, v);
@@ -625,16 +625,22 @@ fn a_fixed_100mv_range_shows_past_its_overload_point() {
     assert!(!r.status.contains(Status::OVERLOAD) && (r.value - 1.38).abs() < 1e-9, "1 V range, 1.38 V: a value, {r:?}");
     assert!(last(&mut rig, 1.45).status.contains(Status::OVERLOAD), "1.45 V: past what it shows");
     rig.set(Setup { range: Range::Index(2), ..Setup::default() });
-    assert!(
-        last(&mut rig, 12.5).status.contains(Status::OVERLOAD),
-        "10 V range: not measured past 120 %, 12.5 V is OL"
-    );
+    let r = last(&mut rig, 13.8);
+    assert!(!r.status.contains(Status::OVERLOAD) && (r.value - 13.8).abs() < 1e-9, "10 V range, 13.8 V: {r:?}");
+    assert!(last(&mut rig, -14.5).status.contains(Status::OVERLOAD), "-14.5 V: past what it shows");
+    rig.set(Setup { range: Range::Index(3), ..Setup::default() });
+    assert!(last(&mut rig, 125.0).status.contains(Status::OVERLOAD), "100 V: the data sheet's 120 %");
     rig.set(Setup { range: Range::Index(0), ..Setup::default() });
     let mut rig = Rig::new(Profile::Ideal, 1, Setup::default());
     last(&mut rig, 0.05);
     assert_eq!(rig.acq.range(), 0);
     last(&mut rig, 0.13);
     assert_eq!(rig.acq.range(), 1, "autorange: past 120 mV, the 1 V range");
+    last(&mut rig, 9.0);
+    last(&mut rig, 11.8);
+    assert_eq!(rig.acq.range(), 2, "the 10 V range up to 12 V");
+    last(&mut rig, 12.5);
+    assert_eq!(rig.acq.range(), 3, "past it, the 100 V range");
 }
 
 #[test]

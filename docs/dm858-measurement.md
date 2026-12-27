@@ -112,8 +112,10 @@ shows to 140 % as 100 mV does (`range::shown_to`). It clips a swing the same way
 range's 185 mV is the same 1.85 V or so at the converter's input), and no watch for it is built yet: the comparator on
 PB<0> trips on a steady +1.6 V or -1.7 V but misses a 50 Hz peak of 2 V; on OP1 made a follower of PB<0> it catches
 the swings but trips at +1.3 V and only from -1.7 V; AD2 with its peak hold would see the peaks but running it moves
-the 1 V reading by 0.6 % ([todo.md](todo.md)). The 10 V range carries a 50 Hz swing to +-10 V peaks (the generator's
-most) as the 100 V range reads it, within 1.5 mV; past 10 V it is not measured and stays at the data sheet's 120 %.
+the 1 V reading by 0.6 % ([todo.md](todo.md)). The 10 V range reads a steady voltage within 0.7 mV of the 100 V range
+up to 14.2 V (from a supply, so positive only), 1.2 mV low at 14.6 V, and is at its rail by 15 V: set by hand it shows
+to 140 % too, where Rigol's software reads OL from 12 V. It carries a 50 Hz swing to +-10 V peaks (the generator's most)
+as the 100 V range reads it, within 1.5 mV; a swing past 10 V is not measured.
 
 **AC volts.** The 100 mV and 1 V ranges are linear to 140 % on a 1 kHz sine, within 0.02 % against the range over
 them, and set by hand show that far; autorange keeps the data sheet's 120 %. AD2's samples reach their rail
