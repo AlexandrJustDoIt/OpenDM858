@@ -569,30 +569,29 @@ fn power_row(cfg: &super::frontend::Config) -> Result<StockConfig, StockError> {
     // zero landed on one of two levels (docs/components/DCPower.md, AD2's reference). The amps read fewer counts there
     // by the reference's ratio (`power_drops_ad2rg`).
     set_reg_bits(&mut stock.hy3131, 0x26, AD2RG, 0);
-    // DC power: AD1 on Sense HI (PB<2>) against COM (PB<3>), set up as on DC volts' 1 V range - its rate, reference,
-    // input gain and pre-filter - so that range's calibration reads the drop with the volts at the load. It runs with
-    // them at the jacks too: running, it moves AD2's zero some 30 counts, which the amps' zeros then hold either way.
-    // Its filter then stays on COM: an open Sense HI may float to AD1's rail
-    if cfg.function == super::frontend::WireFunction::DcPower {
-        let dcv = row_for(&super::frontend::Config {
-            function: super::frontend::WireFunction::Dcv,
-            range: 1,
-            dcv_input: DcvInput::Divider,
-            power_sense: false,
-            ..*cfg
-        })?;
-        let dcv_reg = |r: u8| reg_of(&dcv.hy3131, r);
-        for r in [0x22, 0x23, 0x28] {
-            if let Some(v) = dcv_reg(r) {
-                set_reg_bits(&mut stock.hy3131, r, 0xff, v);
-            }
+    // AD1 beside them, set up as on DC volts' 1 V range - its rate, reference, input gain and pre-filter: with the volts
+    // at the load, DC power's, it reads the drop on Sense HI (PB<2>) against COM (PB<3>) by that range's calibration.
+    // It runs in all of power: running, it moves AD2's zero some 30 counts and AD3's as many, and the zeros are taken
+    // once, in DC power. Without a drop to read its filter stays on COM: an open Sense HI may float to AD1's rail
+    let dcv = row_for(&super::frontend::Config {
+        function: super::frontend::WireFunction::Dcv,
+        range: 1,
+        dcv_input: DcvInput::Divider,
+        power_sense: false,
+        ..*cfg
+    })?;
+    let dcv_reg = |r: u8| reg_of(&dcv.hy3131, r);
+    for r in [0x22, 0x23, 0x28] {
+        if let Some(v) = dcv_reg(r) {
+            set_reg_bits(&mut stock.hy3131, r, 0xff, v);
         }
-        let filter = if cfg.power_sense { SENSE_AD1_INPUTS } else { FILTER_ON_COM };
-        set_reg_bits(&mut stock.hy3131, 0x24, SAD1F_MASK, filter);
-        for (r, mask) in [(0x25, AD1IG_MASK), (0x33, SFT1_SAD1I_MASK)] {
-            if let Some(v) = dcv_reg(r) {
-                set_reg_bits(&mut stock.hy3131, r, mask, v);
-            }
+    }
+    let at_load = cfg.function == super::frontend::WireFunction::DcPower && cfg.power_sense;
+    let filter = if at_load { SENSE_AD1_INPUTS } else { FILTER_ON_COM };
+    set_reg_bits(&mut stock.hy3131, 0x24, SAD1F_MASK, filter);
+    for (r, mask) in [(0x25, AD1IG_MASK), (0x33, SFT1_SAD1I_MASK)] {
+        if let Some(v) = dcv_reg(r) {
+            set_reg_bits(&mut stock.hy3131, r, mask, v);
         }
     }
     Ok(stock)
@@ -664,7 +663,7 @@ pub const fn power_r34(xy: bool) -> u8 {
     ENAD3 | AD3RG | SDO23 | if xy { SVXI } else { 0 }
 }
 
-/// The writes that start AD2 and AD3 - and AD1, which DC power runs on Sense HI - on one clock edge
+/// The writes that start AD2 and AD3 - and AD1, which reads Sense HI for DC power - on one clock edge
 /// (docs/components/DCPower.md, Starting the converters): all off, SPHACAL and AD3's input set, the crystal stopped,
 /// all enabled, the crystal started - the first edge clocks them all. Without it they start at random against each
 /// other: AD2 and AD3 pair the samples of different instants, and AD1's phase against them moves its own zero and
@@ -866,7 +865,8 @@ mod tests {
                 let Ok(row) = row_for(&cfg) else { continue };
                 let r = |reg| reg_of(&row.hy3131, reg).unwrap();
                 let filter = r(0x24) & SAD1F_MASK;
-                let at_rest = r(0x23) & ENAD1 == 0 || function == WireFunction::DcPower;
+                let power = matches!(function, WireFunction::DcPower | WireFunction::AcPower);
+                let at_rest = r(0x23) & ENAD1 == 0 || power;
                 assert_eq!(
                     at_rest,
                     [FILTER_ON_COM, FILTER_ON_SENSE].contains(&filter),
@@ -878,11 +878,11 @@ mod tests {
         assert!(on_com > 30, "AC volts, the counters, capacitance, AC current and power: {on_com}");
     }
 
-    /// DC power runs AD1 as DC volts' 1 V range runs it - its rate, reference, input gain and pre-filter - and leaves
-    /// the rest of AC current's row and the relays. With the volts at the load it is on Sense HI against COM, without
-    /// them on COM alone; AC power has none.
+    /// Power runs AD1 as DC volts' 1 V range runs it - its rate, reference, input gain and pre-filter - on COM alone, and
+    /// DC power with the volts at the load on Sense HI against COM. All else is the same in both functions, and so are
+    /// their zeros.
     #[test]
-    fn dc_power_at_the_load_runs_ad1_on_sense_hi() {
+    fn power_runs_ad1_and_reads_sense_hi_at_the_load() {
         use super::super::frontend::{Config, WireFunction, WireRate};
         use super::super::sensor::SensorType;
         let cfg = |function, range, power_sense| Config {
@@ -898,31 +898,28 @@ mod tests {
         let dcv = row_for(&cfg(WireFunction::Dcv, 1, false)).unwrap().hy3131;
         assert!(r(&dcv, 0x23) & 0x80 != 0, "AD1 on in DC volts' row");
         for range in 0..=6 {
-            let plain = row_for(&cfg(WireFunction::AcPower, range, false)).unwrap();
+            let amps = row_for(&cfg(WireFunction::Aci, range, false)).unwrap().hy3131;
             let sense = row_for(&cfg(WireFunction::DcPower, range, true)).unwrap();
             let mut at_jacks = row_for(&cfg(WireFunction::DcPower, range, false)).unwrap();
+            for power_sense in [false, true] {
+                let ac = row_for(&cfg(WireFunction::AcPower, range, power_sense)).unwrap();
+                assert_eq!(ac, at_jacks, "range {range}: AC power as DC power at the jacks, the zeros taken there fit");
+            }
             assert_eq!(r(&at_jacks.hy3131, 0x24) & SAD1F_MASK, FILTER_ON_COM, "range {range}");
             set_reg_bits(&mut at_jacks.hy3131, 0x24, SAD1F_MASK, SENSE_AD1_INPUTS);
             assert_eq!(at_jacks, sense, "range {range}: the rest either way");
-            let (p, s) = (&plain.hy3131, &sense.hy3131);
+            let s = &sense.hy3131;
             for reg in [0x22, 0x23, 0x28] {
                 assert_eq!(r(s, reg), r(&dcv, reg), "range {range} R{reg:02x}");
             }
-            assert_eq!(r(s, 0x24), SENSE_AD1_INPUTS | (r(p, 0x24) & !SAD1F_MASK), "range {range}: SDIO kept");
-            assert_eq!(r(s, 0x25), (r(p, 0x25) & !AD1IG_MASK) | (r(&dcv, 0x25) & AD1IG_MASK), "range {range}");
+            assert_eq!(r(s, 0x24) & SAD1F_MASK, SENSE_AD1_INPUTS, "range {range}");
+            assert_eq!(r(s, 0x25) & AD1IG_MASK, r(&dcv, 0x25) & AD1IG_MASK, "range {range}");
+            assert_eq!(r(s, 0x33) & SFT1_SAD1I_MASK, r(&dcv, 0x33) & SFT1_SAD1I_MASK, "range {range}");
             assert_eq!(
-                r(s, 0x33),
-                (r(p, 0x33) & !SFT1_SAD1I_MASK) | (r(&dcv, 0x33) & SFT1_SAD1I_MASK),
-                "range {range}"
+                r(s, 0x33) & !SFT1_SAD1I_MASK,
+                r(&amps, 0x33) & !SFT1_SAD1I_MASK,
+                "range {range}: OP1 as the amps'"
             );
-            for (a, b) in p.as_chunks::<2>().0.iter().zip(s.as_chunks::<2>().0) {
-                if ![0x22, 0x23, 0x24, 0x25, 0x28, 0x33].contains(&a[0]) {
-                    assert_eq!(a, b, "range {range}: the rest as without");
-                }
-            }
-            assert_eq!(sense.m595, plain.m595, "range {range}: the relays");
-            let ac = |power_sense| row_for(&cfg(WireFunction::AcPower, range, power_sense)).unwrap();
-            assert_eq!(ac(true), ac(false), "range {range}: AC power has none");
         }
     }
 
