@@ -176,17 +176,17 @@
     },
     {
       "function": "DC current",
-      "range": "1 A",
+      "range": "1 A and 3 A",
       "byte": "04",
       "stock_byte": "06",
       "stock": "SEL_5314E[4]"
     },
     {
       "function": "DC current",
-      "range": "3 A and 10 A",
-      "byte": "00",
-      "stock_byte": "02",
-      "stock": "SEL_5314E[6]"
+      "range": "10 A",
+      "byte": "04",
+      "stock_byte": "06",
+      "stock": "SEL_5314E[5]"
     },
     {
       "function": "AC current",
@@ -197,8 +197,8 @@
     {
       "function": "AC current",
       "range": "3 A and 10 A",
-      "byte": "02",
-      "stock": "SEL_5314E[6]"
+      "byte": "06",
+      "stock": "SEL_5314E[5]"
     },
     {
       "function": "resistance, capacitance, continuity, diode",

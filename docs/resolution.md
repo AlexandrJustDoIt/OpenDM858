@@ -196,7 +196,8 @@ SoC at 52-54 degrees). Our firmware through SCPI (`CONF`, `RATE`, `SAMP:COUN`, `
 on DCV and 4WR, 100 (Slow 50) elsewhere, the first 5 of each set dropped. The table gives the readings' standard
 deviation in counts of the rate's rating - 4.5 digits at Fast and Medium, 5.5 at Slow - and at Slow also in counts of
 6.5 digits; the offset is the mean at Slow in 5.5-digit counts. A digit is honest while the scatter stays within half
-a count of it.
+a count of it. DCI 3 A's row is from 2026-12-27, with a load and a supply on the current jack, both switched off: 1 A
+and 10 A scattered 2.2 counts at Slow there.
 
 | Function | Range | Fast, 4.5 | Medium, 4.5 | Slow, 5.5 | Slow, 6.5 | Offset at Slow, 5.5 |
 |---|---|---|---|---|---|---|
@@ -224,7 +225,7 @@ a count of it.
 | DCI | 10 mA | 0.18 | 0.10 | 0.56 | 5.60 | -2.4 |
 | DCI | 100 mA | 0.15 | 0.11 | 0.55 | 5.47 | -0.3 |
 | DCI | 1 A | 0.61 | 0.38 | 1.59 | 15.93 | -6.1 |
-| DCI | 3 A | 0.50 | 0.35 | 1.92 | 19.22 | -3.1 |
+| DCI | 3 A | 0.06 | 0.04 | 0.20 | 2.01 | -0.6 |
 | DCI | 10 A | 0.52 | 0.35 | 1.65 | 16.47 | -3.0 |
 | ACV | 100 mV | 0.82 | 0.06 | 0.33 | 3.32 | +1.5 |
 | ACV | 1 V | 0.17 | 0.07 | 0.37 | 3.74 | +39.7 |
@@ -242,7 +243,7 @@ a count of it.
 What it says:
 
 - **5.5 digits at Slow hold** on DCV (0.37-0.52 counts: the last digit moves by about one), DCI up to 100 mA
-  (0.53-0.73), ACV (0.16-0.37) and ACI (0.11-0.42).
+  (0.53-0.73) and on 3 A (0.20), ACV (0.16-0.37) and ACI (0.11-0.42).
 - **ACV's rows are the RMS converter's short filter's** (R29 `E0h`, a result every 13.3 ms). With `F0h`, and 0 V from a
   generator in place of the short (2026-12-26), 10 V and 100 V scatter as much: 0.04 and 0.03 counts at Fast and Medium,
   0.17 at Slow.
@@ -251,8 +252,9 @@ What it says:
   measurement is noisier over the same time, and an honest last digit would take 4 to 30 times the window
   (a window of four conversions cuts the scatter by the square root of two only). 10 and 50 MOhm hold (0.2).
   Auto's 16 readings at Slow bring the 4-wire ranges to 0.25-0.56 ([At Slow with Auto](#at-slow-with-auto)).
-- **Nor on DCI's 1 A, 3 A and 10 A at Slow** (1.6-1.9 counts): 3 A and 10 A read the 10 A circuit's coarse row,
-  some 188 converter counts a milliampere.
+- **Nor on DCI's 1 A and 10 A at Slow** (1.6 counts): all three top ranges read the 9 mOhm shunt, 10 A by the coarse
+  row, some 188 converter counts a milliampere, 1 A and 3 A with ten times that. 1 A's noise, some 20 uA, is two of its
+  counts and a fifth of one of 3 A's.
 - **These ranges keep 5.5 digits at Slow,** as the stock shows them (decided 2026-12-11): what scatter Auto leaves
   in their last place, the statistics column shows as SDEV.
 - **4.5 digits at Medium hold everywhere** (0.03-0.54 counts); at Fast the 100 kOhm and 1 MOhm ohm ranges (0.5-0.9),
@@ -261,9 +263,8 @@ What it says:
   root of the conversions averaged, so a tenth of it takes a hundred times the window - some 40 s a reading.
 - **Offsets:** DCV within 3 counts (2.7 uV on 100 mV), the 4-wire ohms within 1; 2WR shows the short's leads (some
   44 mOhm on 100 Ohm). DCI 1 A reads -6.1 counts with nothing connected (-61 uA): the meter's own - the stock reads
-  -63 uA there. 3 A and 10 A read -0.31 and -0.29 mA, the stock -0.24 mA on its 10 A range (a DM858's stock has no
-  3 A). The AC offsets are the RMS converter's floor on a shorted input (ACV 1 V 0.4 mV, ACI 1 mA about 1 uA,
-  3 A and 10 A 0.6 mA).
+  -63 uA there - and 3 A, the same circuit, as much. 10 A reads -0.29 mA, the stock -0.24 mA. The AC offsets are the
+  RMS converter's floor on a shorted input (ACV 1 V 0.4 mV, ACI 1 mA about 1 uA, 3 A and 10 A 0.6 mA).
 
 ### Current's last digit at Medium and Fast
 
@@ -272,12 +273,13 @@ The table above in counts of the 5.5 digits a current shows at every rate:
 | Function | Ranges | Fast | Medium |
 |---|---|---|---|
 | DCI | 100 uA to 100 mA | 1.5-1.8 | 1.0-1.3 |
-| DCI | 1 A to 10 A | 5.0-6.1 | 3.5-3.8 |
+| DCI | 1 A and 10 A | 5.2-6.1 | 3.5-3.8 |
+| DCI | 3 A | 0.6 | 0.4 |
 | ACI | 100 uA to 100 mA | 0.4-0.6 | 0.3-0.5 |
 | ACI | 1 A to 10 A | 0.7-1.1 | 0.6-0.8 |
 
-- **Only AC current's small ranges stay at about the half count** asked for above. The digit is shown all the same
-  (decided 2026-12-27): a change too small for the digit before it shows there.
+- **Only 3 A and AC current's small ranges stay at about the half count** asked for above. The digit is shown all the
+  same (decided 2026-12-27): a change too small for the digit before it shows there.
 - **With a current flowing** it is no worse: 5 A through an electronic load scattered 3.4 counts at Medium on 10 A
   (2026-12-27).
 - **A steady last digit** takes Slow or an averaging filter.
@@ -335,7 +337,7 @@ stock's one rate stands under Slow.
 | DCI | 10 mA | 0.18 / 0.16 | 0.10 / 0.05 | 0.56 / 0.35 |
 | DCI | 100 mA | 0.15 / 0.15 | 0.11 / 0.05 | 0.55 / 0.31 |
 | DCI | 1 A | 0.61 / 0.46 | 0.38 / 0.15 | 1.59 / 1.35 |
-| DCI | 3 A | 0.50 / - | 0.35 / - | 1.92 / - |
+| DCI | 3 A | 0.06 / - | 0.04 / - | 0.20 / - |
 | DCI | 10 A | 0.52 / 0.53 | 0.35 / 0.14 | 1.65 / 1.13 |
 | ACV | 100 mV | 0.82 / - | 0.06 / - | 0.33 / 2.05 |
 | ACV | 1 V | 0.17 / - | 0.07 / - | 0.37 / 1.42 |
@@ -398,13 +400,13 @@ and the stock's:
 | DCI | 10 mA | 0.56 | 0.49 | 0.35 |
 | DCI | 100 mA | 0.55 | 0.23 | 0.31 |
 | DCI | 1 A | 1.59 | 0.82 | 1.35 |
-| DCI | 3 A | 1.92 | 0.67 | - |
+| DCI | 3 A | 0.20 | 0.07 | - |
 | DCI | 10 A | 1.65 | 0.76 | 1.13 |
 
 - **The 4-wire ohms** from 100 Ohm to 1 MOhm fall from 1.0-2.6 counts to 0.25-0.56, by the square root of 16 as
   white noise does, but stay about twice the stock's on 1 kOhm to 1 MOhm (0.13-0.27), though the stock averages no
   longer (some 4 s on 1 kOhm): its conversion is quieter, not its average. **2WR** is level with the stock or calmer.
-- **DCI** scatters 0.20-0.82 counts against the stock's 0.31-1.35: calmer except on 100 uA (level) and 10 mA (0.49
+- **DCI** scatters 0.07-0.82 counts against the stock's 0.31-1.35: calmer except on 100 uA (level) and 10 mA (0.49
   against 0.35), whose scatter hardly fell with the average (from 0.56) - a wander over seconds rather than white
   noise: its readings correlate at 0.95 0.4 s apart, more than an 8-reading average's 0.875.
 - **A step shows at once:** a reading more than ten counts off the average starts it over, where the stock's readings

@@ -355,13 +355,9 @@ impl Keyboard {
             // range reads both ways
             KbTarget::PopValue | KbTarget::PopRef => {
                 let at = app.cal.pop.as_ref().map(|p| p.value.at);
-                let (f, fs, two) = at.map_or((Function::Dcv, 1.0, true), |a| (a.function, a.file_fs(), a.two_way()));
-                KbKind::Si {
-                    units: units_of(f.unit()),
-                    min: if two { -1.5 * fs } else { 0.0 },
-                    max: 1.5 * fs,
-                    negative: two,
-                }
+                let (f, fs, two) = at.map_or((Function::Dcv, 1.0, true), |a| (a.function, a.end(), a.two_way()));
+                let max = super::app::calibration::MOST * fs;
+                KbKind::Si { units: units_of(f.unit()), min: if two { -max } else { 0.0 }, max, negative: two }
             }
             KbTarget::LimitLo | KbTarget::LimitHi => {
                 let f = app.meter.settings().function;

@@ -26,7 +26,6 @@ use super::drain::Drain;
 use super::frontend::{
     spidev, Config, FrontEnd, FrontEndError, PowerBlock, PowerScales, RawReading, SenseScale, WireFunction, WireRate,
 };
-use super::model;
 use super::power;
 use super::range;
 use super::stock_config::{self, StockConfig, T52710, T52744_EXT};
@@ -167,10 +166,10 @@ fn cal_file_of(cfg: &Config) -> Option<(u8, u8)> {
     super::calibration::file_of(cfg.function, cfg.range)
 }
 
-/// The full scale the configuration's calibration file writes its references for (the decodes rescale by it): its
-/// range's, but the top ohm range's and the top current file's ([`super::calibration::file_full_scale`]).
-fn cal_full_scale(cfg: &Config, m: model::Model) -> f64 {
-    super::calibration::file_full_scale(cfg.function, cfg.range, m)
+/// The full scale the configuration's calibration file writes its references for (the decodes rescale by it:
+/// [`super::calibration::file_full_scale`]).
+fn cal_full_scale(cfg: &Config) -> f64 {
+    super::calibration::file_full_scale(cfg.function, cfg.range)
 }
 
 /// A calibration's id: a checksum of its points, never 0.
@@ -228,8 +227,8 @@ fn s40(b: &[u8]) -> i64 {
 /// without it; the power calibration's `zero`, taken with the power converters running, before either. And what the
 /// current path drops an amp on `range`: its shunt at the least, at the most with room for the fuses, the current lead
 /// and their contacts.
-fn sense_scale(range: i8, m: model::Model, zero: Option<f64>, user: &UserCal) -> SenseScale {
-    let at = |v: f64| super::calibration::count_for(WireFunction::Dcv, 1, v, m, user);
+fn sense_scale(range: i8, zero: Option<f64>, user: &UserCal) -> SenseScale {
+    let at = |v: f64| super::calibration::count_for(WireFunction::Dcv, 1, v, user);
     let (dcv_zero, volts_per_count) = match (at(0.0), at(0.5)) {
         (Some(c0), Some(c1)) if c1 != c0 => (c0, 0.5 / (c1 - c0)),
         _ => (0.0, 1.0 / SENSE_COUNTS_NOMINAL),
@@ -350,7 +349,7 @@ fn decode_resistance(config: Config, count: f64, user: &UserCal, dbg: &mut Strin
             (config.function as u8, r as u8, fs)
         }
     };
-    let file_fs = cal_full_scale(&config, model::model());
+    let file_fs = cal_full_scale(&config);
 
     // Prefer stock per-range calibration (cali_{func}_{range}.cal) if present.
     if let Some((pts, path, max_ref)) = load_cal_points(func, range, user) {
@@ -408,18 +407,16 @@ fn decode_cal(config: Config, count: f64, user: &UserCal, dbg: &mut String) -> O
     }
     let (file_func, file) = cal_file_of(&config)?;
     let (pts, path, full) = load_cal_points(file_func, file, user)?;
-    decode_points_as(config, count, &pts, full, &path, dbg, model::model())
+    decode_points_as(config, count, &pts, full, &path, dbg)
 }
 
 /// A count through calibration points to the value as measured - nothing zeroed or clamped - and the overload.
 #[cfg(test)]
 fn decode_points(config: Config, count: f64, pts: &[CalPoint], path: &str, dbg: &mut String) -> Option<(f64, bool)> {
-    decode_points_as(config, count, pts, full_of(pts), path, dbg, model::model())
+    decode_points_as(config, count, pts, full_of(pts), path, dbg)
 }
 
-/// [`decode_points`] for model `m`.
-/// `max_ref`: the factory's largest reference, the range's full scale in the file's unit.
-#[allow(clippy::too_many_arguments)]
+/// [`decode_points`] with `max_ref`: the factory's largest reference, the range's full scale in the file's unit.
 fn decode_points_as(
     config: Config,
     count: f64,
@@ -427,11 +424,10 @@ fn decode_points_as(
     max_ref: f64,
     path: &str,
     dbg: &mut String,
-    m: model::Model,
 ) -> Option<(f64, bool)> {
     let fs = range::full_scale(config.function, config.range);
     let refv = interp_cal(count, pts)?;
-    let v = ref_to_ohms(cal_full_scale(&config, m), refv, max_ref)?;
+    let v = ref_to_ohms(cal_full_scale(&config), refv, max_ref)?;
     if !v.is_finite() {
         dbg.push_str(&format!("cal={path} ref={refv:.6} v=inf"));
         return Some((f64::INFINITY, true));
@@ -1541,7 +1537,7 @@ impl<R: Shift595> StockFrontEnd<R> {
         let peaks_over = peaks_at_rail(&pk) || mean.abs() >= power::MEAN_RAIL;
         let peak = (self.config.function == WireFunction::Aci).then(|| {
             let (r, user) = (self.config.range, self.cal.user());
-            let scale = super::calibration::aci_amps_per_count(r, model::model(), &user);
+            let scale = super::calibration::aci_amps_per_count(r, &user);
             current_peak(mean, self.swing.take(mean, peak_samples(&pk)), scale, r)
         });
 
@@ -1553,8 +1549,8 @@ impl<R: Shift595> StockFrontEnd<R> {
         let file = cal_file_of(&self.config).unwrap_or((self.config.function as u8, self.config.range.max(0) as u8));
         let mut cal_count = None;
         if let Some((pts, path, max_ref)) = load_cal_points(file.0, file.1, &self.cal.user()) {
-            // the full scale the file's references are written for: the model's top range for 3 A and 10 A
-            let file_fs = cal_full_scale(&self.config, model::model());
+            // the full scale the file's references are written for: 10 A for 3 A too
+            let file_fs = cal_full_scale(&self.config);
             // every range's root fills the same span, and the points are written in a hundred times it
             let scale = 100.0_f64;
             let count = sq * scale;
@@ -1887,13 +1883,12 @@ impl<R: Shift595> FrontEnd for StockFrontEnd<R> {
         if !self.config.function.is_power() {
             return None;
         }
-        let m = model::model();
         let range = self.config.range.max(0);
         let user = self.cal.user();
-        let cal = super::calibration::power_cal(range, m, &user);
+        let cal = super::calibration::power_cal(range, &user);
         let drops = stock_config::power_drops_ad2rg(range);
-        let amps_per_count = super::calibration::power_amps_per_count(range, m, &user);
-        let volts_per_count = super::calibration::power_volts_per_count(range, m, &user);
+        let amps_per_count = super::calibration::power_amps_per_count(range, &user);
+        let volts_per_count = super::calibration::power_volts_per_count(range, &user);
         Some(PowerScales {
             amps_per_count,
             volts_per_count,
@@ -1903,7 +1898,7 @@ impl<R: Shift595> FrontEnd for StockFrontEnd<R> {
             volts_limit: range::POWER_VOLTS,
             amps_noise: range::peak_doubt(range).1,
             sense: (self.config.function == WireFunction::DcPower && self.config.power_sense)
-                .then(|| sense_scale(range, m, cal.and_then(|c| c.sense_zero), &user)),
+                .then(|| sense_scale(range, cal.and_then(|c| c.sense_zero), &user)),
             calibrated: cal.is_some_and(|c| {
                 c.amps_offset.is_some()
                     && c.volts_offset.is_some()
@@ -2060,14 +2055,22 @@ mod tests {
         assert_eq!(pairs, [(0x34, 0x80)]);
     }
 
+    /// 3 A of DC current reads by 1 A's file, its line carried on, and 10 A by a file that goes to 10 A.
     #[test]
-    fn the_top_current_ranges_read_through_the_models_top_file() {
-        use super::model::Model;
-        // both read the stock's top file, index 5
-        assert_eq!(cal_file_of(&cfg(WireFunction::Dci, 5)), Some((2, 5)));
-        assert_eq!(cal_file_of(&cfg(WireFunction::Dci, 6)), Some((2, 5)));
-        assert_eq!(cal_file_of(&cfg(WireFunction::Aci, 6)), Some((3, 5)));
-        // a DM858's cali_2_5 (a unit's points): the coarse row calibrated to 10 A, some 187,700 counts an ampere
+    fn the_top_dc_current_ranges_read_through_their_files() {
+        let read = |range: i8, count: f64, pts: &[CalPoint]| {
+            decode_points(cfg(WireFunction::Dci, range), count, pts, "t", &mut String::new()).unwrap()
+        };
+        assert_eq!(cal_file_of(&cfg(WireFunction::Dci, 5)), Some((2, 4)));
+        let one_a = cal_fixture(2, 4);
+        let at =
+            |amps: f64| super::super::calibration::along(one_a.iter().map(|p| (p.ref_value, p.adc)), amps).unwrap();
+        for amps in [-2.9, -1.0, 0.0, 0.5, 1.0, 2.9] {
+            let (v, over) = read(5, at(amps), &one_a);
+            assert!((v - amps).abs() < 1e-9 && !over, "{v} A for {amps} A");
+        }
+        assert!(read(5, at(3.01), &one_a).1, "over the 3 A range");
+        // a DM858's cali_2_5 (a unit's points): straight to the converter, some 187,700 counts an ampere
         let pts: Vec<CalPoint> = [
             (225.0, 0.0),
             (563_168.0, 3.0),
@@ -2079,34 +2082,10 @@ mod tests {
         ]
         .map(|(adc, ref_value)| CalPoint { adc, ref_value })
         .to_vec();
-        let read = |range: i8, amps: f64| {
-            let count = 225.0 + amps * 187_727.7;
-            decode_points_as(
-                cfg(WireFunction::Dci, range),
-                count,
-                &pts,
-                full_of(&pts),
-                "t",
-                &mut String::new(),
-                Model::DM858,
-            )
-            .unwrap()
-        };
-        for range in [5, 6] {
-            let (v, over) = read(range, 1.0);
-            assert!((v - 1.0).abs() < 1e-3 && !over, "range {range}: {v} A for 1 A");
+        for amps in [1.0, 4.0] {
+            let (v, over) = read(6, 225.0 + amps * 187_727.7, &pts);
+            assert!((v / amps - 1.0).abs() < 1e-3 && !over, "{v} A for {amps} A");
         }
-        assert!(read(5, 4.0).1, "4 A is over the 3 A range");
-        assert!(!read(6, 4.0).1, "but not the 10 A one");
-        // a DM858E's cali_2_5 (the repository's): the fine row calibrated to 3 A, its 3 A range reads it as written
-        let file =
-            std::fs::read(format!("{}/../../kernel/sunxi/caldata/cali_2_5.cal", env!("CARGO_MANIFEST_DIR"))).unwrap();
-        let e = parse_cal_points(&file, 2, 5).unwrap();
-        let one = e.iter().find(|p| p.ref_value == 1.0).unwrap().adc;
-        let (v, _) =
-            decode_points_as(cfg(WireFunction::Dci, 5), one, &e, full_of(&e), "t", &mut String::new(), Model::DM858E)
-                .unwrap();
-        assert!((v - 1.0).abs() < 1e-9, "{v}");
     }
 
     /// The die sensor by HYCON's calculation: the two outputs' half difference; one known temperature gives the gain,
@@ -2137,23 +2116,14 @@ mod tests {
     /// largest reference stays the range's full scale.
     #[test]
     fn a_users_point_past_full_scale_rescales_nothing() {
-        use super::model::Model;
         let factory = cal_fixture(0, 0);
         let hundred = factory.iter().find(|p| p.ref_value == 100.0).unwrap().adc;
         let mut pts = factory.clone();
         pts.push(CalPoint { adc: 7_621_412.0, ref_value: 130.0021 });
         let read = |count| {
-            decode_points_as(
-                cfg(WireFunction::Dcv, 0),
-                count,
-                &pts,
-                full_of(&factory),
-                "t",
-                &mut String::new(),
-                Model::DM858,
-            )
-            .unwrap()
-            .0
+            decode_points_as(cfg(WireFunction::Dcv, 0), count, &pts, full_of(&factory), "t", &mut String::new())
+                .unwrap()
+                .0
         };
         assert!(
             (read(hundred) - 0.1).abs() < 1e-12,
@@ -2163,19 +2133,8 @@ mod tests {
         assert!((read(7_621_412.0) - 0.130_002_1).abs() < 1e-12, "the user's reads as its reference");
         assert!(read(6_744_565.0) > 0.115 && read(6_744_565.0) < 0.116, "between them: on the new segment");
         // below the factory's top point every reading is as it was, to the last bit
-        let factory_only = |count| {
-            decode_points_as(
-                cfg(WireFunction::Dcv, 0),
-                count,
-                &factory,
-                full_of(&factory),
-                "t",
-                &mut String::new(),
-                Model::DM858,
-            )
-            .unwrap()
-            .0
-        };
+        let factory_only =
+            |count| decode_points(cfg(WireFunction::Dcv, 0), count, &factory, "t", &mut String::new()).unwrap().0;
         for count in [2_900_000.0, -1_000_000.0, 18_382.0, 5_000_000.0] {
             assert_eq!(read(count).to_bits(), factory_only(count).to_bits(), "{count}");
         }
@@ -2254,7 +2213,7 @@ mod tests {
                 let pts = cal_fixture(func, range);
                 let full = full_of(&pts);
                 let top = pts.iter().find(|p| p.ref_value == full).unwrap();
-                top.adc / ref_to_ohms(cal_full_scale(&cfg(f, range as i8), model::Model::DM858), full, full).unwrap()
+                top.adc / ref_to_ohms(cal_full_scale(&cfg(f, range as i8)), full, full).unwrap()
             };
             let ratio = counts_an_ohm(5) / counts_an_ohm(6);
             assert!((9.5..10.5).contains(&ratio), "{f:?}: {ratio}");

@@ -158,8 +158,8 @@ pub fn settle(cfg: &Config) -> (u64, u16) {
 /// a thousandth of the step on the filter. On DC volts' divider ranges it takes the readings into the specification
 /// within about 2 s - measured from 1 V to 10 V on 1 V at Slow: +2.5 mV at 0.9 s, +0.8 mV at 1.7 s (the figure there),
 /// +0.5 mV at 2.1 s. The ranges straight to the converter settle within theirs. DC current's shunts give the filter
-/// 0.3 V at most, 27 mV on 3 A, so what DC volts had on it shows on every range: after 9 V, 3 A reads 0.2 % of the
-/// range high at first, 0.02 % after 1.2 s and 0.004 % after 2 s, the ranges up to 100 mA a tenth of it.
+/// 0.3 V at most, 27 mV at 3 A, so what DC volts had on it shows on every range: after 10 V, 10 A reads 0.15 % of the
+/// range high at first, 0.01 % after 1.2 s and 0.004 % after 2 s, 3 A a third of it, the ranges up to 100 mA a tenth.
 pub fn tail(cfg: &Config) -> u64 {
     match (cfg.function, cfg.range) {
         (WireFunction::Dcv, 2..=4) | (WireFunction::Dci, _) => 2000 * MS,

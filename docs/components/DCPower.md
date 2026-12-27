@@ -115,7 +115,7 @@ the V jack, the stock's rows and relay bytes read, in % of range:
 
 - **3 A and 10 A** pull RL3 in with the last byte of the stock's table, and RL3 joins the V jack to the input through
   the PTC. The stock's own top range has the byte before that one, RL3 released, and so have these two
-  (`top_current_row`). The shunt is the same, R21, and the current reads alike either way
+  (`range::stock_index`). The shunt is the same, R21, and the current reads alike either way
   ([dm858-595-map.md](../dm858-595-map.md)).
 - **The rest** comes through SENSE. The stock's rows open every tap of the divider, so the jack's volts stand on it
   undivided, beside the amplifier. The 10 kOhm tap divides them by 1000 (`TAP_10K`, the tap power reads the volts on).
@@ -129,7 +129,7 @@ jack. DC current less its zero against the load's own reading; AC current agains
 
 | | 1 A | 3 A | 10 A |
 |---|---|---|---|
-| DC current | 0.5 A +0.07 %, 1 A +0.03 % | 1 A +0.06 %, 2.9 A +0.04 % | 2 A and 5 A +0.04 % |
+| DC current | 0.5 A +0.07 %, 1 A +0.03 % | as 10 A, within 0.02 % at 2 A and 2.8 A | 2 A and 5 A +0.04 % |
 | AC current | 0.4 A 0.00 % | 1 A -0.42 % | 1.5 A -0.37 % |
 
 With the last byte of the stock's table AC current reads 6.5 mA there on 3 A and 10 A, whatever flows; with 1.5 V on

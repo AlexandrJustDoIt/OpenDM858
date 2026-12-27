@@ -866,7 +866,7 @@ impl App {
             Action::CalNew(v) => self.cal_pop_open(v, None, false),
             Action::CalAddValue(at) => {
                 // (a value nobody has yet: half the range, else a few others)
-                let (fs, taken) = (at.file_fs(), self.cal.values(at));
+                let (fs, taken) = (at.end(), self.cal.values(at));
                 let free = |x: &f64| !taken.iter().any(|v| (v.nominal - x).abs() < 0.02 * fs);
                 let nominal = [0.5, 0.15, 0.85, -0.5]
                     .map(|s| s * fs)

@@ -107,8 +107,7 @@ with the value as measured, before REL.
 **Where there is no figure**
 
 - A temperature: the sensor sets its accuracy, the sheet has no table.
-- A range the sheet does not list for the model: the firmware offers 3 A on the DM858 (the 10 A circuit), which
-  Rigol does not specify.
+- A range the sheet does not list for the model: the firmware offers 3 A on the DM858, which Rigol does not specify.
 - An AC voltage or current below 5 % of its range: the figures are for sine inputs above that.
 - A capacitance without REL, or below 10 % of its range: the figures are for REL and for 10 to 120 % of the range.
 - A frequency below 20 Hz or above 100 kHz.

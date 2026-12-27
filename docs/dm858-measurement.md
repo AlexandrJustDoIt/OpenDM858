@@ -59,7 +59,7 @@ filter's dielectric absorption, about a thousandth of the step on it: after 1 V 
 few millivolts high (3 mV at Medium, 2.5 mV at Slow), fading over a second or two. The readings begun within 2 s of a
 switch to one of these ranges - another function or range, not a rate - carry `SETTLING` (the tail in the timing table,
 `Timing::tail_ns`), and the specification block says Settling in place of the figure until then. DC current's readings
-carry it on every range: its shunts give the filter 0.3 V at most and 27 mV on 3 A, so what a voltage measured before
+carry it on every range: its shunts give the filter 0.3 V at most and 27 mV at 3 A, so what a voltage measured before
 left there shows. The functions that do not read through the filter leave nothing on it
 ([dm858-hy3131.md](dm858-hy3131.md#the-pre-filter-at-rest)).
 

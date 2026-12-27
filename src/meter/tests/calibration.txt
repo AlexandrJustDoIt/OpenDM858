@@ -13,7 +13,8 @@ press Calibration
 expect settings calibration
 shot target/test-shots/calibration-section.png
 
-# a category's page: DC volts' ranges, a tile each; resistance's 2-wire and 4-wire under their titles
+# a category's page: DC volts' ranges, a tile each; resistance's 2-wire and 4-wire under their titles; two ranges that
+# read by one file on one page
 press DC volts
 expect settings calibration/dcv
 shot target/test-shots/calibration-category.png
@@ -21,6 +22,12 @@ press Back
 press Resistance
 expect settings calibration/res
 shot target/test-shots/calibration-category-res.png
+press Back
+press DC current
+press DC current, 1 A and 3 A
+expect settings calibration/dci-5
+expect visible +1 A +
+press Back
 press Back
 press DC volts
 

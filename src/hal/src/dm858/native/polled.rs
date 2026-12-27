@@ -276,8 +276,7 @@ impl FrontEnd for Fixed {
         // or seconds, counted, never over its range (the range is the input's amplitude)
         let counted = matches!(f, WireFunction::Freq | WireFunction::Period);
         let overload = !counted && fs > 0.0 && self.input.abs() > fs * range::overrange(f, r);
-        let model = crate::dm858::model::model();
-        let count = crate::dm858::calibration::count_for(f, r, self.input, model, &Default::default());
+        let count = crate::dm858::calibration::count_for(f, r, self.input, &Default::default());
         Ok(Some(RawReading {
             function: f,
             range: r,

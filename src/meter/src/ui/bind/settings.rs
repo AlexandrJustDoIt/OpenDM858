@@ -171,7 +171,7 @@ impl Binding {
         // a range's page: its points on its scale
         let marks: Vec<CalMark> = match page.sub {
             Some(settings::Sub::CalRange(at)) => {
-                let fs = at.file_fs();
+                let fs = at.end();
                 let share = |v: f64| if at.two_way() { (v + 1.3 * fs) / (2.6 * fs) } else { v / (1.3 * fs) };
                 use crate::app::calibration::ValueKey;
                 use opendm858_hal::dm858::calibration::Choice;

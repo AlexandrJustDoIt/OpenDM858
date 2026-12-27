@@ -35,7 +35,7 @@ pub struct StockInput {
     pub range: i32,
     /// `structFuncConfig.cfg_type` (cfg+24), 0..10 selects TBH1/TBH2 paths.
     pub cfg_type: i32,
-    /// `structFuncConfig` +4, compared with range in type2/type3 index selection.
+    /// `structFuncConfig` +4, the function's top range, compared with range in type2/type3 index selection.
     pub cfg4: i32,
     /// `structFuncConfig` +16, index into patch tables for type2,4,5 paths.
     pub cfg16: i32,
@@ -45,7 +45,7 @@ pub struct StockInput {
     pub bmaincfg: bool,
     /// this+72: DC volts' input impedance (the stock's "10G"), on type0's ranges 0 and 1. Ours is set by [`row_for`].
     pub flag72: bool,
-    /// this+92: flag affecting type2/type3 index selection.
+    /// this+92: `m_Is858`, in type2/type3 index selection.
     pub flag92: bool,
     /// this+96: the board's configuration version (`CFG_VER` of productconfig.ini, `RIGOL_ADC_SetCfgVer`), not 0:
     /// the DC volt 100 mV and 1 V ranges take the T52954_EXT rows instead of T528EC's (they differ in R20, the
@@ -62,7 +62,8 @@ pub struct UiConfig {
     /// Stock function id / WireFunction as u8
     /// (0=DCV,1=ACV,2=DCI,3=ACI,4=Ohm2,5=Ohm4,6=Cap,7=Cont,8=Diode,9=Period,10=Freq,11=Sensor).
     pub func: u8,
-    /// Concrete range index (>=0). Autorange must be resolved to a concrete index before calling.
+    /// Concrete range index (>=0), the stock's (`range::stock_index`). Autorange must be resolved to a concrete index
+    /// before calling.
     pub range: u8,
     /// Rate 0=S,1=M,2=F (stock).
     pub rate: u8,
@@ -296,21 +297,11 @@ fn patch_byte(p: &[u8], idx: i32) -> u8 {
 /// Returns `Ok(StockConfig)` when a config buffer is produced. For the TBH2 default path (9b26c)
 /// stock logs and does not call ADCInitial nor update 595; we return `Err(NoConfig)`.
 pub fn compute(input: &StockInput) -> Result<StockConfig, StockError> {
-    compute_for(input, super::model::model())
-}
-
-/// [`compute`] on model `m` (the top current rows differ: `top_current_row`).
-pub fn compute_for(input: &StockInput, m: super::model::Model) -> Result<StockConfig, StockError> {
     if input.range < 0 {
         return Err(StockError::AutoRangeUnresolved);
     }
     let r = input.range as usize;
     let ct = input.cfg_type;
-
-    // The top current ranges are one circuit, the 10 A one: `top_current_row` says which row and which byte each takes
-    // (measured: docs/dm858-595-map.md)
-    let (byte_i, row_i) = top_current_row(ct, input.range, m).unwrap_or((r, r));
-    let r = byte_i;
 
     // TBH1: select 595 byte sl and dispatch
     let (sl, path): (u8, u8) = match ct {
@@ -373,9 +364,9 @@ pub fn compute_for(input: &StockInput, m: super::model::Model) -> Result<StockCo
         }
         2 => {
             // type2 9afee: block 52b5c with index
-            let mut idx = row_i;
+            let mut idx = r;
             if !input.flag92 && input.range == input.cfg4 {
-                idx = row_i + 1;
+                idx = r + 1;
             }
             buf = *T52B5C_EXT.get(idx).ok_or(StockError::RangeOutOfBounds)?;
             let p = patch_byte(&PATCH_528E4, input.cfg16);
@@ -389,9 +380,9 @@ pub fn compute_for(input: &StockInput, m: super::model::Model) -> Result<StockCo
         }
         3 => {
             // type3 9af5c: block 52cc8 with index, patch 528e9[cfg+20] on reg0x29
-            let mut idx = row_i;
+            let mut idx = r;
             if !input.flag92 && input.range == input.cfg4 {
-                idx = row_i + 1;
+                idx = r + 1;
             }
             buf = *T52CC8_EXT.get(idx).ok_or(StockError::RangeOutOfBounds)?;
             let p = patch_byte(&PATCH_528E9, input.cfg20);
@@ -492,7 +483,7 @@ pub fn row_for(cfg: &super::frontend::Config) -> Result<StockConfig, StockError>
     }
     let ui = UiConfig {
         func: cfg.function as u8,
-        range: cfg.range as u8,
+        range: super::range::stock_index(cfg.function, cfg.range),
         rate: cfg.rate as u8,
         autorange: false,
         bmaincfg: true,
@@ -698,20 +689,6 @@ const Q6_DIVIDER_OFF: u8 = 0x40;
 /// R20: the comparator's input on OP1's output (SCMPI = 010) and the comparator on (ENCMP).
 pub const CMP_ON_OP1O: u8 = 0x50;
 
-/// The 595 byte's and the HY3131 row's indices of the top current ranges on model `m`; `None` for any other
-/// configuration. DCI "3A" is the fine row on the DM858E - its stock's top range, calibrated there by `cali_2_5` - but
-/// on the DM858 the stock has no 3 A and calibrates the coarse row to 10 A: our 3 A there is that range, its row and
-/// its file, with a 3 A full scale. 10 A is the coarse row. ACI's 3 A and 10 A share one row, the file scales them.
-/// The byte is the stock's for its own top range, index 5; the table's last one pulls RL3 in, which joins the V jack
-/// to the input through the PTC.
-fn top_current_row(ct: i32, range: i32, m: super::model::Model) -> Option<(usize, usize)> {
-    match (ct, range) {
-        (2, 5) if m == super::model::Model::DM858E => Some((5, 6)),
-        (2, 5) | (2, 6) | (3, 5) | (3, 6) => Some((5, 5)),
-        _ => None,
-    }
-}
-
 /// R33's SFT1 (bits 3:2): the resistor of AD1's pre-filter - 100 kOhm (00), 10 kOhm (01), 0 or none.
 const SFT1_MASK: u8 = 0b11 << 2;
 /// Continuity's pre-filter: 10 kOhm, where the stock row has 100 kOhm. Ours: a contact's reading settles with a time
@@ -761,10 +738,9 @@ pub fn ui_to_stock(ui: &UiConfig) -> Option<StockInput> {
         m_e_dmm_func: func,
         range,
         cfg_type,
-        // cfg+4 is a funcconfig reference range; when it equals `range` (and this[+92]==0) the
-        // type2/type3 paths shift the row index by one (9afee: idx = range+1). The 52b5c block's
-        // 7 rows are the 7 ranges themselves — their pairing (A,A')(B,B')(B,B')B matches the
-        // SEL_5314E 595 pairing 1e 1e 2e 2e 06 06 02 — so the shift must not trigger here.
+        // cfg+4 is the function's top range (`s32RangeMax`); when it equals `range`, and the meter is no DM858
+        // (this[+92]==0), the type2/type3 paths take the row after it (9afee: idx = range+1), the stock's 3 A range.
+        // Every range has one row here, so the shift must not trigger.
         cfg4: -1,
         // type2's patch takes cfg+16 to R22: 0x00 leaves DCI unchopped (R22=0x03) and the shunt
         // amp's input offset showed up as ~+19 mA of real offset current through the loop; 0x10
@@ -792,15 +768,10 @@ pub fn ui_to_stock(ui: &UiConfig) -> Option<StockInput> {
 mod tests {
     use super::*;
 
-    /// A computed row with the scan rate applied.
+    /// A computed row of the stock's `range` with the scan rate applied.
     fn row(func: u8, range: u8, rate: u8) -> StockConfig {
-        row_on(func, range, rate, super::super::model::Model::DM858)
-    }
-
-    /// A row on model `m` (other tests set the global model now and then).
-    fn row_on(func: u8, range: u8, rate: u8, m: super::super::model::Model) -> StockConfig {
         let input = ui_to_stock(&UiConfig { func, range, rate, autorange: false, bmaincfg: true }).unwrap();
-        let mut s = compute_for(&input, m).unwrap();
+        let mut s = compute(&input).unwrap();
         apply_rate_r22(&mut s.hy3131, func, rate);
         s
     }
@@ -951,18 +922,30 @@ mod tests {
         assert!(!power_drops_ad2rg(3), "100 mA: it does not");
     }
 
+    /// The top current ranges: DC current's 3 A is 1 A's row, to the bit; 10 A, and AC current's 3 A, the stock's 10 A
+    /// row (index 5).
     #[test]
-    fn the_top_current_rows_follow_the_model() {
-        use super::super::model::Model;
-        // DCI 3 A: the fine row on the DM858E, the 10 A range's coarse row on the DM858; 10 A and ACI: the coarse
-        assert_eq!(top_current_row(2, 5, Model::DM858E), Some((5, 6)));
-        assert_eq!(top_current_row(2, 5, Model::DM858), Some((5, 5)));
-        assert_eq!(top_current_row(2, 6, Model::DM858), Some((5, 5)));
-        assert_eq!(top_current_row(3, 5, Model::DM858E), Some((5, 5)));
-        assert_eq!(top_current_row(3, 6, Model::DM858), Some((5, 5)));
-        assert_eq!(top_current_row(2, 4, Model::DM858), None);
-        // the two models' 3 A rows convert at the same rate: the timing table needs no model
-        assert_eq!(r22(&row_on(2, 5, 1, Model::DM858)), r22(&row_on(2, 5, 1, Model::DM858E)));
+    fn the_top_current_ranges_take_the_stock_s_rows() {
+        use super::super::frontend::{Config, WireFunction, WireRate};
+        use super::super::sensor::SensorType;
+        let ours = |function, range| {
+            let cfg = Config {
+                function,
+                range,
+                rate: WireRate::Medium,
+                sensor: SensorType::TcK,
+                chop: true,
+                dcv_input: Default::default(),
+                power_sense: false,
+            };
+            row_for(&cfg).unwrap()
+        };
+        let (dci, aci) = (WireFunction::Dci, WireFunction::Aci);
+        assert_eq!(ours(dci, 5), ours(dci, 4));
+        assert_eq!(ours(aci, 5), ours(aci, 6));
+        let reg = |function, range, r| reg_of(&ours(function, range).hy3131, r).unwrap();
+        assert_eq!([4, 5, 6].map(|range| reg(dci, range, 0x24)), [0x35, 0x35, 0x95]);
+        assert_eq!([4, 5, 6].map(|range| reg(aci, range, 0x25)), [0xd3, 0xd0, 0xd0]);
     }
 
     #[test]
@@ -1020,8 +1003,8 @@ mod tests {
         (0..26).map(|i| (s.hy3131[2 * i], s.hy3131[2 * i + 1])).find(|(r, _)| *r == 0x24).unwrap().1
     }
 
-    /// The DCI rows are the 52b5c block's own ranges; 3 A and 10 A are one circuit, whose row follows the model
-    /// (`top_current_row`). type2's `idx = range + 1` shift (for `range == cfg[+4]` and this[+92]==0) must not fire.
+    /// The DCI rows are the 52b5c block's own ranges, a shunt's two in turn through the amplifier (35h) and straight to
+    /// the converter (95h). type2's `idx = range + 1` shift (for `range == cfg[+4]` and this[+92]==0) must not fire.
     #[test]
     fn the_dci_rows_map_to_their_own_range() {
         assert_eq!(g24(&row(2, 0, 1)), 0x35); // DCI 100 µA: row A
@@ -1029,23 +1012,14 @@ mod tests {
         assert_eq!(g24(&row(2, 2, 1)), 0x35); // DCI 10 mA: row B
         assert_eq!(g24(&row(2, 3, 1)), 0x95); // DCI 100 mA: row B'
         assert_eq!(g24(&row(2, 4, 1)), 0x35); // DCI 1 A: row B
-        assert_eq!(g24(&row(2, 5, 1)), 0x95); // DCI 3 A on the DM858: the 10 A range's coarse row (stock index 5)
-        assert_eq!(g24(&row_on(2, 5, 1, super::super::model::Model::DM858E)), 0x35); // on the DM858E: the fine row
-        assert_eq!(g24(&row(2, 6, 1)), 0x95); // DCI 10 A: the coarse 10A row (stock index 5)
+        assert_eq!(g24(&row(2, 5, 1)), 0x95); // DCI 10 A, the stock's index 5: row B'
     }
 
-    /// ACI's 3A and 10A are one hardware range: the RMS path normalizes every range to one count
-    /// space (all cali_3_* adc points top near 10M), so both take stock row 5 and only the cal
-    /// file scales them (cali_3_5: to 3 A on the DM858E, to 10 A on the DM858).
+    /// The ACI rows are the 52cc8 block's own ranges: 1 A's and the stock's 10 A one differ.
     #[test]
-    fn the_aci_top_ranges_share_the_10a_row() {
-        let g25 = |func: u8, range: u8| {
-            let s = row(func, range, 1);
-            (0..26).map(|i| (s.hy3131[2 * i], s.hy3131[2 * i + 1])).find(|(r, _)| *r == 0x25).unwrap().1
-        };
-        assert_eq!(g25(3, 4), 0xd3); // ACI 1 A: row 4
-        assert_eq!(g25(3, 5), 0xd0); // ACI 3 A: row 5
-        assert_eq!(g25(3, 6), 0xd0); // ACI 10 A: the same row
+    fn the_aci_rows_map_to_their_own_range() {
+        assert_eq!(reg_of(&row(3, 4, 1).hy3131, 0x25), Some(0xd3)); // ACI 1 A
+        assert_eq!(reg_of(&row(3, 5, 1).hy3131, 0x25), Some(0xd0)); // ACI 10 A, the stock's index 5
     }
 
     #[test]
@@ -1199,14 +1173,12 @@ mod tests {
         assert_eq!(m595(2, 2), 0x2c); // DCI 10 mA: Q5, Q3, Q2
         assert_eq!(m595(2, 3), 0x2c); // DCI 100 mA
         assert_eq!(m595(2, 4), 0x04); // DCI 1 A: Q2
-        assert_eq!(m595(2, 5), 0x04); // DCI 3 A: the 10A circuit, 1 A's relays
-        assert_eq!(m595(2, 6), 0x04); // DCI 10 A
+        assert_eq!(m595(2, 5), 0x04); // DCI 10 A: 1 A's relays
         assert_eq!(m595(3, 0), 0x1e); // ACI: DC current's table with Q1
         assert_eq!(m595(3, 2), 0x2e);
         assert_eq!(m595(3, 0), 0x1e); // ACI 100 µA: the DCI shunt bytes (the same input path)
         assert_eq!(m595(3, 4), 0x06); // ACI 1 A
-        assert_eq!(m595(3, 5), 0x06); // ACI 3 A: the 10A circuit
-        assert_eq!(m595(3, 6), 0x06); // ACI 10 A
+        assert_eq!(m595(3, 5), 0x06); // ACI 10 A
         assert_eq!(m595(4, 3), 0x02); // Ω 2WR 100 kΩ: Q1
         assert_eq!(m595(6, 0), 0x02); // CAP: Q1
         assert_eq!(m595(7, 0), 0x02); // CONT: Q1
