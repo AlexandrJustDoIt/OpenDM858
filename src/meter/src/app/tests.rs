@@ -1403,6 +1403,12 @@ fn every_range_reads_to_its_resolution() {
     // 4.5 (Medium, Fast): a place less
     assert_eq!(read(F::Dcv, 0, -0.012_34, Rate::Medium), p("- 12.34", "mV"));
     assert_eq!(read(F::Acv, 4, 750.0, Rate::Fast), p(" 750.0", "V"));
+    // but a current's 5.5 at every rate
+    for rate in [Rate::Slow, Rate::Medium, Rate::Fast] {
+        assert_eq!(read(F::Dci, 3, -0.084_598_2, rate), p("- 84.598", "mA"));
+        assert_eq!(read(F::Dci, 6, 5.006_93, rate), p("  5.0069", "A"));
+        assert_eq!(read(F::Aci, 0, 50e-6, rate), p("  50.000", "\u{b5}A"));
+    }
     // the fixed ones: continuity, the diode and capacitance 4.5, the counters 5.5 in significant digits
     assert_eq!(read(F::Cont, 0, 1.3, Rate::Medium), p("    1.3", "\u{3a9}"));
     assert_eq!(read(F::Diode, 0, 0.6123, Rate::Slow), p(" 0.612", "V"));
@@ -1439,6 +1445,10 @@ fn the_spec_is_the_data_sheets_and_says_when_it_does_not_hold() {
         trust(&at(F::Dcv, 0, 0.06452), Rate::Fast, DM858E, W::Settled).text(),
         "\u{b1} 63 \u{b5}V | 0.06 % + 0.004 % | + 2 counts | 1 year"
     );
+    // a current shows a digit more than these rates' rating: the same allowance, in counts of what it shows
+    for (rate, counts) in [(Rate::Medium, "+ 10 counts"), (Rate::Fast, "+ 20 counts")] {
+        assert_eq!(trust(&at(F::Dci, 3, 0.05), rate, DM858, W::Settled).lines[1], counts);
+    }
     // above 500 V the sheet's extra term has its own line, shared with the counts where both apply
     assert_eq!(
         trust(&at(F::Dcv, 4, 800.0), Rate::Slow, DM858, W::Settled).text(),
@@ -1635,7 +1645,7 @@ fn the_range_label_belongs_to_the_reading_on_show() {
 }
 
 /// The range table of docs/resolution.md is what the read-out shows: every range of every ranged function, at each
-/// rating, so the guide and the code cannot drift apart.
+/// rate, so the guide and the code cannot drift apart.
 #[test]
 fn the_resolution_guide_matches_the_read_out() {
     use opendm858_dmm::{Function as F, Rate};

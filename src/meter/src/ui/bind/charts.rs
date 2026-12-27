@@ -751,7 +751,7 @@ pub(super) fn min_span(
         _ => 0,
     };
     let fs = opendm858_hal::dm858::range::reading_full_scale(function.wire(), index as i8);
-    let counts = if rate == Rate::Slow { 100_000.0 } else { 10_000.0 };
+    let counts = 10f64.powi(i32::from(rate.shown_halves(function) / 2));
     if fs > 0.0 {
         fs / counts
     } else {

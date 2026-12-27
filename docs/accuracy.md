@@ -120,11 +120,12 @@ either.
 
 **Medium and Fast: an allowance of our own.** The sheet's figures are for the slow mode only, and the meter starts
 at Medium. So that a reading at Medium or Fast still carries an honest figure, the firmware adds counts of that
-rate's 4.5-digit read-out to the sheet's figure: **one count at Medium, two at Fast**. This is not Rigol's guarantee.
+rate's 4.5 digits to the sheet's figure: **one count at Medium, two at Fast**. This is not Rigol's guarantee.
 It covers the coarser last place (half a count) and the scatter measured at those rates, up to 0.54 counts at Medium
 and 0.9 at Fast ([resolution.md](resolution.md)). The functions whose rate the manual fixes (continuity, diode,
 capacitance, frequency, period, sensor) add nothing. The read-out writes the counts out, as in
-`0.03 % + 0.004 % + 1 count`.
+`0.03 % + 0.004 % + 1 count`. A current shows a digit more than 4.5, so the same allowance reads `+ 10 counts` there at
+Medium and `+ 20 counts` at Fast.
 
 ## When the read-out shows it
 

@@ -336,7 +336,7 @@ fn places_after(r: &Reading, rate: Rate, held: Option<Places>) -> Option<Places>
     if matches!(r.calculation, Some("dB" | "dBm")) {
         return Some(Places { factor: 1.0, prefix: "", int: 3, dec: 3 });
     }
-    let halves = rate.resolution_halves(r.function);
+    let halves = rate.shown_halves(r.function);
     let index = match r.range {
         Range::Index(i) => i as i8,
         Range::Auto => -1,
@@ -732,8 +732,8 @@ fn amps_flowing(amps: f64) -> String {
     join(in_places(amps.abs(), counter_places(amps, 5, None), "A")).trim_start().to_string()
 }
 
-/// See [`App::power_text`]. The amps in their range's places, as DC current's read-out writes them; the volts in those
-/// of the path's 40 V. A reading the meter cannot stand behind shows no number derived from it: the part past its
+/// See [`App::power_text`]. The amps in their range's places at the rate's rating; the volts in those of the path's
+/// 40 V. A reading the meter cannot stand behind shows no number derived from it: the part past its
 /// limit reads OL; a load the rebuild cannot follow leaves DC's means, which the converters measure whatever the load
 /// does, and takes AC's RMS, which come from the same rebuild.
 pub fn power_text(r: &Reading, rate: Rate) -> PowerText {
