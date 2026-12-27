@@ -1,0 +1,64 @@
+# Settings > Measurement > Current fuses: where the ranges of current and power end. At 3 A at once, and a 10 A range in
+# use goes to AUTO; at 10 A only once the question is answered. Help and the calibration's pages end there too.
+key dci
+input 5
+press AUTO
+press 10 A
+expect range index 6
+settings measurement
+press Current fuses: 3 A
+expect overlays settings:measurement
+expect range auto
+drag 640 560 640 100
+frames 30
+shot target/test-shots/fuses-3a.png
+settings calibration
+press DC current
+shot target/test-shots/fuses-calibration.png
+settings help/dci
+drag 640 560 640 60
+frames 30
+shot target/test-shots/fuses-help.png
+settings about
+shot target/test-shots/fuses-about.png
+press Close
+
+# the ranges end at 3 A: over it an overload, on AUTO too
+frames 20
+expect range label AUTO 3 A
+expect display OL A
+input 2.5
+frames 20
+expect display 2.5000 A
+
+# 10 A asks first: CANCEL, or a touch beside the box, leaves 3 A
+settings measurement
+press Current fuses: 10 A
+expect overlays settings:measurement fuses
+shot target/test-shots/fuses-question.png
+press CANCEL
+expect overlays settings:measurement
+press Current fuses: 10 A
+tap 20 300
+expect overlays settings:measurement
+press Current fuses: 3 A
+press Current fuses: 10 A
+press YES, BOTH ARE
+expect overlays settings:measurement
+shot target/test-shots/fuses-10a.png
+press Close
+input 5
+frames 20
+expect range label AUTO 10 A
+expect display 5.0000 A
+
+# RESET puts back the fuses the model was sold with: this DM858's 10 A
+settings measurement
+press Current fuses: 3 A
+press System
+press Reset all settings
+press Reset all settings
+press Close
+key dci
+frames 20
+expect range label AUTO 10 A

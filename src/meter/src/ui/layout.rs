@@ -500,10 +500,7 @@ pub fn curtain_pane(app: &App, pane: Pane) -> PaneView {
         Pane::Accuracy => {
             let (state, warn) = app.accuracy_state();
             v.facts.push(("State".into(), state, warn));
-            let model = match opendm858_hal::dm858::model::model() {
-                opendm858_hal::dm858::model::Model::DM858 => "DM858",
-                opendm858_hal::dm858::model::Model::DM858E => "DM858E",
-            };
+            let model = opendm858_hal::dm858::model::model().name();
             v.facts.push(fact("Spec in use", format!("{model} data sheet, 1 year, 23 \u{b1} 5 \u{b0}C")));
             if let Some(t) = app.front_end_text() {
                 v.facts.push(fact("Front end", t));

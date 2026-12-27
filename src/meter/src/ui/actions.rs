@@ -180,6 +180,8 @@ pub(super) fn connect(ui: &MainWindow, tables: &Rc<RefCell<Tables>>, queue: &Rc<
     });
     g.on_update_later(fixed(Action::UpdateLater));
     g.on_update_download(fixed(Action::UpdateDownload));
+    g.on_fuses_cancel(fixed(Action::Back));
+    g.on_fuses_confirm(fixed(Action::FusesConfirm));
     g.on_power_down(fixed(Action::PowerMenuDown));
     g.on_power_restart(fixed(Action::PowerMenuRestart));
     g.on_power_cancel(fixed(Action::PowerMenuCancel));

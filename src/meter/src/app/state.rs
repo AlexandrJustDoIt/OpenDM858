@@ -316,6 +316,14 @@ impl App {
                         let v = v.trim().parse().ok().filter(|v| super::settings::CFG_VERS.contains(v));
                         self.set_cfg_ver(v);
                     }
+                    "fuse" => {
+                        // the fuses by hand, or "auto" for those the model was sold with
+                        self.set_fuses(match v.trim() {
+                            "3" => Some(false),
+                            "10" => Some(true),
+                            _ => None,
+                        });
+                    }
                     _ => {
                         self.network.config.apply_kv(k.trim(), v);
                     }
@@ -380,7 +388,7 @@ impl App {
         ));
         let sensors = self.meter.sensor_params();
         content.push_str(&format!(
-            "update_channel={}\nupdate_check={}\nutc_offset={}\ndim_after={}\ncfg_ver={}\ninput_z={}\n\
+            "update_channel={}\nupdate_check={}\nutc_offset={}\ndim_after={}\ncfg_ver={}\nfuse={}\ninput_z={}\n\
              power_sense={}\nwarmup_checks={}\ndb_ref={}\ndbm_ohm={}\n\
              ntc_r25={}\nntc_beta={}\ndiode_vf={}\ndiode_t_ref={}\ndiode_slope={}\n\
              rtd_r0={}\nrtd_curve={}\nntc_curve={}\nsensor_wires={}\njunction_fixed={}\njunction_c={}\n",
@@ -389,6 +397,7 @@ impl App {
             super::clock::offset_text(self.utc_offset_min),
             self.dim_after,
             self.cfg_ver.map_or("auto".to_string(), |v| v.to_string()),
+            opendm858_hal::dm858::model::ten_amps_set().map_or("auto", |ten| if ten { "10" } else { "3" }),
             self.meter.settings().input_z.word(),
             if self.meter.settings().power_sense { "on" } else { "off" },
             if self.warmup.checks { "on" } else { "off" },
@@ -430,6 +439,7 @@ impl App {
         if self.cfg_ver.is_some() {
             self.set_cfg_ver(None);
         }
+        self.set_fuses(None);
         self.meter.set_input_z(fresh.input_z);
         self.meter.set_power_sense(fresh.power_sense);
         self.warmup.checks = false;

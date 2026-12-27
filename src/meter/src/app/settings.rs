@@ -883,6 +883,7 @@ fn measurement(app: &App) -> Vec<Group> {
         vec![
             switch("AD1 chop", s.chop, Action::ChopToggle).note("The converter cancels its own offset"),
             cfg_ver_row(app),
+            fuses_row(),
         ],
     ));
     out
@@ -914,6 +915,15 @@ fn cfg_ver_row(app: &App) -> Row {
         None => "Auto is 0: the meter keeps none".to_string(),
     };
     choice("Board configuration", options, at).note(format!("Which rows 100 mV and 1 V DC use. {own}"))
+}
+
+/// Measurement > Current fuses: what the two fuses in the current's path are for. The ranges of current and power end
+/// there.
+fn fuses_row() -> Row {
+    let ten = opendm858_hal::dm858::model::ten_amps();
+    let options = vec![("3 A".to_string(), Action::Fuses(false)), ("10 A".to_string(), Action::Fuses(true))];
+    choice("Current fuses", options, Some(usize::from(ten)))
+        .note(format!("Current and power end at {}", if ten { "10 A" } else { "3 A" }))
 }
 
 /// The idle times the screen dims after, in minutes (0: never).
@@ -2051,10 +2061,9 @@ fn system(app: &App) -> Vec<Group> {
 
 fn about(app: &App) -> Vec<Group> {
     use opendm858_hal::dm858::model;
-    let serial = model::serial();
-    let model = match model::model() {
-        model::Model::DM858 => "DM858",
-        model::Model::DM858E => "DM858E",
+    let board = match model::hw_ver() {
+        "" => String::new(),
+        v => format!("{v}, configuration {}", model::cfg_ver()),
     };
     let cal = app.meter.snapshot().config.map(|c| c.cal.0).filter(|id| *id != 0);
     let (accuracy, warn) = app.accuracy_state();
@@ -2062,8 +2071,9 @@ fn about(app: &App) -> Vec<Group> {
         Group::titled(
             "This meter",
             vec![
-                fact("Model", model),
-                fact("Serial number", or_none(serial)),
+                fact("Model", model::model().name()),
+                fact("Serial number", or_none(model::serial())),
+                fact("Board", or_none(&board)),
                 // (a simulated meter names no build: its pictures stay the same from commit to commit)
                 fact(
                     "Firmware",
@@ -2217,6 +2227,17 @@ impl App {
         self.cfg_ver = v;
         opendm858_hal::dm858::model::set_cfg_ver(v);
         self.meter.reconfigure();
+    }
+
+    /// What the fuses are for by hand, 10 A or 3 A (None: as the model was sold). Where the ranges end changes at once:
+    /// a range that is gone leaves the choice to AUTO.
+    pub(super) fn set_fuses(&mut self, ten_amps: Option<bool>) {
+        use opendm858_hal::dm858::model;
+        let before = model::ten_amps();
+        model::set_ten_amps(ten_amps);
+        if model::ten_amps() != before {
+            self.meter.reconfigure();
+        }
     }
 
     /// Dims the screen once it has been left alone for `dim_after` minutes - never while the keyboard is open.

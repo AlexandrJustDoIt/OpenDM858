@@ -9,6 +9,7 @@
 //! volts and the amps. The figures are the DM858 data sheet's and docs/components/DCPower.md's (40 V, not for mains).
 
 use super::wiring::Topic;
+use opendm858_hal::dm858::model::ten_amps;
 
 /// The drawings and what goes with them: the topic and the load's name (ui/circuit.rs draws them), a caption per
 /// drawing (its title, its note), and the idea under them.
@@ -35,13 +36,13 @@ pub struct Help {
     pub sensor_loop: Vec<String>,
 }
 
-/// The meter's own drop at the top of each current range, by the data sheet.
+/// The meter's own drop at the top of each current range, by the data sheet; the top range is the fuses'.
 fn drops() -> Vec<(String, String)> {
     [
         ("100 \u{b5}A and 10 mA ranges", "Under 0.05 V"),
         ("1 mA and 100 mA ranges", "Under 0.5 V"),
         ("1 A range", "Under 0.01 V"),
-        ("10 A range", "Under 0.1 V"),
+        (if ten_amps() { "10 A range" } else { "3 A range" }, "Under 0.1 V"),
     ]
     .map(|(a, b)| (a.to_string(), b.to_string()))
     .to_vec()
@@ -52,10 +53,19 @@ fn limits(power: bool, ac: bool) -> Vec<(String, String, String)> {
     if power {
         l.push(("Volts on HI", "Up to 40 V", "Past it the reading is OL"));
     }
+    let (highest, fuse) = match (ten_amps(), ac) {
+        (true, true) => ("10 A RMS", "10 A, 250 V, fast-blow"),
+        (true, false) => ("10 A", "10 A, 250 V, fast-blow"),
+        (false, true) => ("3 A RMS", "3.15 A, 250 V, fast-blow"),
+        (false, false) => ("3 A", "3.15 A, 250 V, fast-blow"),
+    };
+    l.push(("Highest current", highest, ""));
+    if ten_amps() {
+        let above = if ac { "Above 7 A RMS" } else { "Above 7 A" };
+        l.push((above, "30 s at a time", "Then 30 s with no current, to cool"));
+    }
     l.extend([
-        ("Highest current", if ac { "10 A RMS" } else { "10 A" }, ""),
-        (if ac { "Above 7 A RMS" } else { "Above 7 A" }, "30 s at a time", "Then 30 s with no current, to cool"),
-        ("Fuse", "10 A, 250 V, fast-blow", "On the front panel; replace it with the same type only"),
+        ("Fuse", fuse, "On the front panel; replace it with the same type only"),
         (if power { "Amps read 0 while current flows" } else { "Reads 0 while current flows" }, "Check the fuse", ""),
     ]);
     l.into_iter().map(|(a, b, c)| (a.to_string(), b.to_string(), c.to_string())).collect()

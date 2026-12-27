@@ -311,6 +311,102 @@ component PowerTile inherits Rectangle {
     }
 }
 
+// Before the ranges of current and power go to 10 A (Settings > Measurement > Current fuses): are both fuses for it?
+// One opaque box on the screen's centre over the screen dimmed, as the other popups: the two fuses a line each, where
+// it is at the left; CANCEL and the answer at the foot. A touch outside is CANCEL.
+export component FusesPopup inherits Rectangle {
+    property <length> box-w: 640px;
+    property <length> pad: 24px;
+    property <length> text-w: root.box-w - 2 * root.pad;
+    property <length> row-h: 40px;
+    property <length> btn-w: 2 * Grid.key-w + Grid.gap;
+    background: Theme.scrim;
+    TouchArea {
+        clicked => { Meter.fuses-cancel(); }
+    }
+    Rectangle {
+        x: (parent.width - self.width) / 2;
+        y: Math.round((parent.height - self.height) / 2 / 1px) * 1px;
+        width: root.box-w;
+        height: root.pad + 32px + 8px + 24px + 8px + 2 * root.row-h + 16px + 48px + 24px + 52px + root.pad;
+        background: Theme.panel;
+        border-width: 1px;
+        border-color: Theme.panel-border;
+        border-radius: Grid.card-radius;
+        // a touch on the box between its buttons stays in it
+        TouchArea {}
+        Text {
+            x: root.pad;
+            y: root.pad;
+            height: 32px;
+            text: "Are both fuses for 10 A?";
+            color: Theme.text;
+            font-size: 20px;
+            font-weight: 500;
+            vertical-alignment: center;
+        }
+        Text {
+            x: root.pad;
+            y: root.pad + 32px + 8px;
+            height: 24px;
+            text: "The meter has two, and 10 A needs both of these:";
+            color: Theme.label;
+            font-size: 16px;
+            vertical-alignment: center;
+        }
+        for f[i] in [{ place: "Front panel", fuse: "10 A, 250 V, fast-blow" }, { place: "Inside the case", fuse: "11 A or 12 A, 1000 V, fast-blow" }]: Rectangle {
+            x: root.pad;
+            y: root.pad + 32px + 8px + 24px + 8px + i * root.row-h;
+            width: root.text-w;
+            height: root.row-h;
+            Text {
+                x: 0px;
+                height: parent.height;
+                text: f.place;
+                color: Theme.label;
+                font-size: 16px;
+                vertical-alignment: center;
+            }
+            Text {
+                x: 176px;
+                height: parent.height;
+                text: f.fuse;
+                color: Theme.text;
+                font-size: 16px;
+                font-weight: 500;
+                vertical-alignment: center;
+            }
+        }
+        Text {
+            x: root.pad;
+            y: root.pad + 32px + 8px + 24px + 8px + 2 * root.row-h + 16px;
+            width: root.text-w;
+            height: 48px;
+            text: "A 3.15 A fuse left in either place will blow, and the meter then reads 0 until it is replaced.";
+            color: Theme.label;
+            font-size: 16px;
+            wrap: word-wrap;
+        }
+        Btn {
+            x: root.box-w - root.pad - 2 * root.btn-w - Grid.gap;
+            y: parent.height - root.pad - self.height;
+            width: root.btn-w;
+            height: 52px;
+            text: "CANCEL";
+            clicked => { Meter.fuses-cancel(); }
+        }
+        Btn {
+            x: root.box-w - root.pad - root.btn-w;
+            y: parent.height - root.pad - self.height;
+            width: root.btn-w;
+            height: 52px;
+            text: "YES, BOTH ARE";
+            on: true;
+            clicked => { Meter.fuses-confirm(); }
+        }
+    }
+}
+
 // The front panel's power key: over the dimmed screen, SHUT DOWN and RESTART as two tiles and CANCEL under them, on
 // the function keys' columns 3-8 (the screen's middle), the card 16 px around them. A tile acts at once; a tap outside
 // is CANCEL, and the key pressed again shuts down (src/app/action.rs).
