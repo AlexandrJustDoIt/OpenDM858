@@ -28,11 +28,17 @@
 //! a port of its own (the meter's 111; on a PC none, as 111 is root's; `off`: no VXI-11). OPEN_DM_SCPI and
 //! OPEN_DM_VXI11 say the same where the command line cannot (the meter's init).
 //!
+//! With the relays, `--live` runs as two processes, the program and the guard that takes the current off the small
+//! shunts when the program crashes or hangs, and starts it again (src/guard.rs). OPEN_DM_NO_GUARD=1 leaves the guard
+//! out: a debugger stops the program for longer than the guard waits.
+//!
 //! Started as PID 1 with no arguments, it is the live meter on the display; otherwise, without one of the options
 //! above, it prints its usage and exits.
 
 mod app;
 mod fsio;
+#[cfg(target_os = "linux")]
+mod guard;
 mod input;
 mod keyboard;
 mod kms;
@@ -75,6 +81,13 @@ fn main() {
     let value = |name: &str| args.iter().position(|a| a == name).and_then(|i| args.get(i + 1).cloned());
     let flag = |name: &str| args.iter().any(|a| a == name);
     let hw = hw_opts(&args, &value, &flag);
+    // the live meter on its relays has a guard, a process of its own - split off here, before any thread
+    #[cfg(target_os = "linux")]
+    let crashed = (flag("--live") && hw.device.is_some() && hw.actuate_595 && !env_bool("OPEN_DM_NO_GUARD"))
+        .then(guard::stand_by)
+        .flatten();
+    #[cfg(not(target_os = "linux"))]
+    let crashed = None;
 
     // As init (PID 1), default to the live meter on the panel. On hardware, default to /dev/spidev0.0 if present.
     if std::process::id() == 1 && args.len() <= 1 {
@@ -82,7 +95,7 @@ fn main() {
         if hw.device.is_none() && std::path::Path::new("/dev/spidev0.0").exists() {
             hw.device = Some("/dev/spidev0.0".into());
         }
-        live(true, None, None, hw);
+        live(true, None, None, hw, None);
         return;
     }
 
@@ -104,7 +117,7 @@ fn main() {
             }
         }
     } else if flag("--live") {
-        live(flag("--display"), value("--input").as_deref(), value("--function").as_deref(), hw);
+        live(flag("--display"), value("--input").as_deref(), value("--function").as_deref(), hw, crashed);
     } else if flag("--serve") {
         let addr =
             args.iter().position(|a| a == "--serve").and_then(|i| args.get(i + 1)).filter(|a| !a.starts_with("--"));
@@ -134,7 +147,7 @@ fn main() {
         eprintln!(
             "opendm858: use --script FILE, --shot FILE.png, --live [--display], --serve [ADDR], --repl [--display], --display-test, --ui-bench, --update-check, or --hy3131-probe\n\
              hardware: --device /dev/spidev0.0 [--actuate-hy3131] [--actuate-595]\n\
-             env: OPEN_DM_DEVICE, OPEN_DM_ACTUATE_HY3131=1, OPEN_DM_ACTUATE_595=1\n\
+             env: OPEN_DM_DEVICE, OPEN_DM_ACTUATE_HY3131=1, OPEN_DM_ACTUATE_595=1, OPEN_DM_NO_GUARD=1\n\
              the converter and the relays are written only with the --actuate options (the meter's init gives both)"
         );
         std::process::exit(2);
@@ -162,9 +175,12 @@ fn ui_bench(hw: HwOpts) {
     ui::bench(make_app(hw, None, Clock::sim(script::FRAME)));
 }
 
+/// Whether the environment has `k` switched on.
+fn env_bool(k: &str) -> bool {
+    matches!(std::env::var(k).as_deref(), Ok("1") | Ok("true") | Ok("TRUE") | Ok("yes") | Ok("on"))
+}
+
 fn hw_opts(_args: &[String], value: &dyn Fn(&str) -> Option<String>, flag: &dyn Fn(&str) -> bool) -> HwOpts {
-    let env_bool =
-        |k: &str| matches!(std::env::var(k).as_deref(), Ok("1") | Ok("true") | Ok("TRUE") | Ok("yes") | Ok("on"));
     HwOpts {
         device: value("--device").or_else(|| std::env::var("OPEN_DM_DEVICE").ok().filter(|s| !s.is_empty())),
         actuate_hy3131: flag("--actuate-hy3131") || env_bool("OPEN_DM_ACTUATE_HY3131"),

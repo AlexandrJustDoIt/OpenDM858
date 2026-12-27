@@ -80,6 +80,30 @@ RL4 (Q6) is pulled in throughout - the 10 MOhm is on the input - but on 100 mV a
   rows (their AD1 inputs and OP1's against the 2-wire rows'); no relay and no divider - 10 V on Sense HI puts AD1 at
   its rail. DC power's volts at the load read Sense HI ([DCPower.md](DCPower.md#the-volts-at-the-load)).
 
+## When the program is gone
+
+The 595 holds its byte for as long as it has power, whatever becomes of the program that wrote it. On a range up to
+100 mA the power relay then stays pulled in, and the small shunts carry whatever current the circuit gives, with nobody
+there to move the range: with the program killed at 50 mA on the 100 mA range, the path was still 3.4 Ohm 12 s later.
+
+So the meter runs as two processes (`src/meter/src/guard.rs`). The guard starts the program and waits; the program tells
+it the relays' byte before each write, and four times a second from the measuring thread. When the program ends, or says
+nothing for 10 s, the guard writes the last byte with Q3 at 0: the current is on R21, the other relays stay.
+
+| The program, 50 mA on the 100 mA range | The current is on R21 | Then |
+|---|---|---|
+| crashes (killed, or aborted by a panic) | at once | it is started again after 1 s |
+| hangs (stopped with SIGSTOP) | after 10 s | it is stopped, and started again |
+| is told to stop, as when the meter is switched off | at once | nothing |
+
+- Started again, the program is on the function and range it was on, and says in the curtain what happened. The wait
+  doubles, up to 30 s, while the program does not last a minute.
+- An update being written holds the guard off: cut off in the middle it would leave no system to start.
+- A guard that is gone holds up nothing: the program measures on without it. `OPEN_DM_NO_GUARD=1` leaves it out, for a
+  debugger that stops the program.
+- It is no limit on the current. Set by hand, a range up to 100 mA keeps its shunts in with too much current on them:
+  the reading is OL, and only the fuse ends it. A system that stands still as a whole takes the guard with it.
+
 ## What is not traced
 
 - Which of a relay's common and normally closed contacts a trace lands on, where the record says "or": released,

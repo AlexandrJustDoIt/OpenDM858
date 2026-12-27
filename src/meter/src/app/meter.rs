@@ -148,7 +148,7 @@ impl CoreMeter {
     pub fn simulated(profile: Profile, input: f64) -> Result<Self, String> {
         let sim = Self::simulator(profile, input);
         let remote = sim.remote();
-        let core = runtime::spawn(sim, Setup::default(), || {}, None).map_err(|e| e.to_string())?;
+        let core = runtime::spawn(sim, Setup::default(), || {}, || {}, None).map_err(|e| e.to_string())?;
         Ok(Self { profile: Some(profile), input, ..Self::with(Arc::new(core), Some(remote), None) })
     }
 
@@ -187,14 +187,15 @@ impl CoreMeter {
         Ok(())
     }
 
-    /// A front end on a thread of its own; `on_start` runs on that thread first (real-time priority on the meter), and
-    /// the beeper tells `sound` from it.
-    pub fn spawn<C, F>(fe: C, on_start: F, sound: Option<Sound>) -> Result<Self, String>
+    /// A front end on a thread of its own; `on_start` runs on that thread first (real-time priority on the meter),
+    /// `on_turn` at each of its turns (the meter's guard told), and the beeper tells `sound` from it.
+    pub fn spawn<C, F, T>(fe: C, on_start: F, on_turn: T, sound: Option<Sound>) -> Result<Self, String>
     where
         C: Converter + Send + 'static,
         F: FnOnce() + Send + 'static,
+        T: FnMut() + Send + 'static,
     {
-        let core = runtime::spawn(fe, Setup::default(), on_start, sound).map_err(|e| e.to_string())?;
+        let core = runtime::spawn(fe, Setup::default(), on_start, on_turn, sound).map_err(|e| e.to_string())?;
         Ok(Self::with(Arc::new(core), None, None))
     }
 
@@ -206,7 +207,8 @@ impl CoreMeter {
         use opendm858_hal::dm858::stock_hw::{ActuationPolicy, Noop595, Shift595, StockFrontEnd, Sysfs595};
         let policy = ActuationPolicy { hy3131: actuate_hy3131, shift595: actuate_595 };
         let shift: Box<dyn Shift595> = if actuate_595 {
-            Box::new(Sysfs595::new_default().map_err(|e| format!("cannot init 595 sysfs GPIO (PE8/9/10): {e}"))?)
+            let relays = Sysfs595::new_default().map_err(|e| format!("cannot init 595 sysfs GPIO (PE8/9/10): {e}"))?;
+            Box::new(crate::guard::Told(relays))
         } else {
             Box::new(Noop595::default())
         };
@@ -215,7 +217,7 @@ impl CoreMeter {
             .map_err(|e| format!("cannot open SPI {spi_path}: {e}"))?;
         let mute = super::beep::Mute::default();
         let buzzer = super::beep::buzzer().map(|sound| mute.gate(sound));
-        Ok(Self { mute, cal, ..Self::spawn(Native::new(hw), realtime, buzzer)? })
+        Ok(Self { mute, cal, ..Self::spawn(Native::new(hw), realtime, crate::guard::beat(), buzzer)? })
     }
 
     /// The beeper on or off: off, nothing sounds - neither the core's beeps nor the limit test's tunes (the core
