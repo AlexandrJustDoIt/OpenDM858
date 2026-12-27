@@ -70,8 +70,8 @@ To go back, open *System* in the settings and set *Starts with* to *Stock*. The 
 
 ## Supported models
 
-The **Rigol DM858**, up to 10 A, and the **Rigol DM858E**, up to 3 A. OpenDM858 finds out by itself which of the two it
-runs on.
+The **Rigol DM858**, up to 10 A, and the **Rigol DM858E**, up to 3 A, or 10 A with [other fuses][fuses]. OpenDM858 finds
+out by itself which of the two it runs on.
 
 ## Status
 
@@ -139,6 +139,7 @@ binary as built is therefore distributed under the GPLv3, which GPL-2.0-or-later
 [download]: https://github.com/AlexandrJustDoIt/OpenDM858/releases/latest/download/OpenDM858Update.GEL
 [first-steps]: https://github.com/AlexandrJustDoIt/OpenDM858/wiki/First-steps
 [functions]: https://github.com/AlexandrJustDoIt/OpenDM858/wiki/Measurement-functions
+[fuses]: https://github.com/AlexandrJustDoIt/OpenDM858/wiki/Measuring-current#3-a-or-10-a
 [installing]: https://github.com/AlexandrJustDoIt/OpenDM858/wiki/Installing
 [issues]: https://github.com/AlexandrJustDoIt/OpenDM858/issues
 [manual]: https://github.com/AlexandrJustDoIt/OpenDM858/wiki

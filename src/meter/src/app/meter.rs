@@ -203,8 +203,13 @@ impl CoreMeter {
     /// where the meter allows it: a slow frame or a busy socket cannot make it miss a conversion.
     #[cfg(target_os = "linux")]
     pub fn hardware(spi_path: &str, actuate_hy3131: bool, actuate_595: bool) -> Result<Self, String> {
+        use opendm858_hal::dm858::model::{set_model, stored_model, Model};
         use opendm858_hal::dm858::native::Native;
         use opendm858_hal::dm858::stock_hw::{ActuationPolicy, Noop595, Shift595, StockFrontEnd, Sysfs595};
+        // a meter that does not name its model counts as the one with the smaller fuses, as in the stock's program
+        if stored_model().is_none() {
+            set_model(Model::DM858E);
+        }
         let policy = ActuationPolicy { hy3131: actuate_hy3131, shift595: actuate_595 };
         let shift: Box<dyn Shift595> = if actuate_595 {
             let relays = Sysfs595::new_default().map_err(|e| format!("cannot init 595 sysfs GPIO (PE8/9/10): {e}"))?;

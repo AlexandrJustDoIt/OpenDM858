@@ -813,6 +813,11 @@ export global Meter {
     callback brightness-set(int);
     callback browse-confirm-item(int);
 
+    // the question about the fuses (ui/overlays.slint `FusesPopup`): its two answers
+    in property <bool> fuses-shown;
+    callback fuses-cancel();
+    callback fuses-confirm();
+
     // the power key's menu (ui/overlays.slint `PowerDialog`): its three answers
     in property <bool> power-shown;
     callback power-down();

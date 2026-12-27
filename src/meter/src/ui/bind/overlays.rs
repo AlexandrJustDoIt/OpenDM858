@@ -156,6 +156,7 @@ impl Binding {
         }
         self.push_point(ui, app);
         self.push_update(ui, app);
+        g.set_fuses_shown(app.fuses_open());
         // the install question draws over any screen: the settings' (an update file's menu on the USB stick), or the
         // main one after a network upload
         let confirm = app.install_confirm();

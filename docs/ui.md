@@ -487,6 +487,10 @@ Display. In the rail's row the title - a section's name, a page's after it - wit
   - the stock's `CFGVER`. Auto is the meter's own (`CFG_VER` of its `productconfig.ini`, 0 without one), the one it
   was calibrated with; 0 or 1 set it by hand, for a board whose stored value is wrong (Rigol's answer to a DM858
   that autoranged wrong was `SYSTem:CFGVER 1`). The front end takes it at once.
+- **Current fuses** (Measurement): where the ranges of current and power end, 3 A or 10 A. The current's path is the
+  same on the DM858 and the DM858E but for the fuses. As it starts this goes by the model: 10 A on a DM858, 3 A on a
+  DM858E and on a meter that names none (`model::ten_amps`). 3 A holds at once; 10 A first asks whether both fuses are
+  for it, the one on the front and the one inside. A range in use that is gone goes to AUTO.
 
 ### User sensors
 

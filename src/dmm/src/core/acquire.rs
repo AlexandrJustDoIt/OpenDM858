@@ -846,9 +846,13 @@ impl<C: Converter> Acquisition<C> {
         Ok(())
     }
 
-    /// Configures the front end again on the range it runs: its own setup changed.
+    /// Configures the front end again on the range it runs: its own setup changed. Where the ranges end before that one
+    /// now, on the last; one set by hand that is gone leaves the choice to autorange.
     pub fn reconfigure(&mut self, now: u64) -> Result<(), FrontEndError> {
-        let range = self.range;
+        if matches!(self.setup.range, Range::Index(i) if i >= self.count()) {
+            return self.set(Setup { range: Range::Auto, ..self.setup }, now);
+        }
+        let range = self.start_range(Some(self.setup.measured_as()));
         self.configure(range, now)
     }
 

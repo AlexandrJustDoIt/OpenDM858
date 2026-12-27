@@ -1,10 +1,10 @@
 // Copyright (C) 2026 Julian Decker
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-//! The meter model, from the stock's `productconfig.ini` (`MODEL = 8458 - 858`,
-//! `MODEL = 8459 - 858E`), read like the calibration files of the same folder. The DM858E's stock
-//! limits the current to 3 A in software: its top current range is index 5 ("3 A") and the 10 A
-//! range does not exist there. The hardware is the same on both.
+//! The meter by the stock's `productconfig.ini`, in the folder of its calibration files: the model it was sold as
+//! (`MODEL = 8458 - 858`, `MODEL = 8459 - 858E`), its serial number, its board. The current's path is the same on both
+//! models but for the fuses, and an owner may have changed those: where the current ranges end follows the fuses
+//! ([`ten_amps`]), nothing else in the measuring asks for the model.
 
 use std::path::Path;
 use std::sync::atomic::{AtomicU32, AtomicU8, Ordering};
@@ -13,9 +13,9 @@ use std::sync::OnceLock;
 /// The model of the meter.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Model {
-    /// `MODEL = 8458`: the top current range is 10 A.
+    /// `MODEL = 8458`: sold with fuses for 10 A.
     DM858,
-    /// `MODEL = 8459`: the top current range is 3 A (the same circuit, limited in software).
+    /// `MODEL = 8459`: sold with fuses for 3 A.
     DM858E,
 }
 
@@ -24,14 +24,6 @@ impl Model {
         match self {
             Self::DM858 => "DM858",
             Self::DM858E => "DM858E",
-        }
-    }
-
-    /// The highest current range index the model offers: 6 is the 10 A range, 5 the 3 A one.
-    pub const fn top_current(self) -> u8 {
-        match self {
-            Self::DM858 => 6,
-            Self::DM858E => 5,
         }
     }
 
@@ -60,19 +52,26 @@ impl Model {
 }
 
 static OVERRIDE: AtomicU8 = AtomicU8::new(0);
-static DETECTED: OnceLock<Model> = OnceLock::new();
+static DETECTED: OnceLock<Option<Model>> = OnceLock::new();
 static SERIAL: OnceLock<String> = OnceLock::new();
+static HW_VER: OnceLock<String> = OnceLock::new();
 static CFG_VER: OnceLock<Option<u32>> = OnceLock::new();
 static CFG_VER_SET: AtomicU32 = AtomicU32::new(u32::MAX);
+static TEN_AMPS_SET: AtomicU8 = AtomicU8::new(0);
 
-/// The model: the one set by hand when there is no stock file (the simulator and the tests), else
-/// the one productconfig.ini names, else the DM858 (10 A) default.
+/// The model: the one set by hand ([`set_model`]), else the one productconfig.ini names ([`stored_model`]), else the
+/// DM858, which is what the simulated meter stands in for.
 pub fn model() -> Model {
     match OVERRIDE.load(Ordering::Relaxed) {
         1 => Model::DM858,
         2 => Model::DM858E,
-        _ => *DETECTED.get_or_init(detect),
+        _ => stored_model().unwrap_or(Model::DM858),
     }
+}
+
+/// The model productconfig.ini names; None without the file or the line.
+pub fn stored_model() -> Option<Model> {
+    *DETECTED.get_or_init(|| config_text().and_then(|s| s.lines().find_map(Model::parse_line)))
 }
 
 /// Set the model by hand: the simulator and the tests read no stock file.
@@ -86,15 +85,34 @@ pub fn set_model(m: Model) {
     );
 }
 
+/// Whether the fuses in the meter are for 10 A, where the ranges of current and power then end; else they end at 3 A. As
+/// set by hand ([`set_ten_amps`]), else as the model was sold.
+pub fn ten_amps() -> bool {
+    ten_amps_set().unwrap_or(model() == Model::DM858)
+}
+
+/// The fuses as set by hand: for 10 A or not; None: not set.
+pub fn ten_amps_set() -> Option<bool> {
+    match TEN_AMPS_SET.load(Ordering::Relaxed) {
+        0 => None,
+        v => Some(v == 2),
+    }
+}
+
+/// Sets the fuses by hand (None: as the model was sold again). The front end takes it at its next configuration.
+pub fn set_ten_amps(v: Option<bool>) {
+    TEN_AMPS_SET.store(v.map_or(0, |ten| 1 + u8::from(ten)), Ordering::Relaxed);
+}
+
 /// The serial number of `[PRODUCT] SN = ...` of productconfig.ini, empty without the stock file.
 pub fn serial() -> &'static str {
-    SERIAL
-        .get_or_init(|| {
-            config_text()
-                .and_then(|s| s.lines().find_map(|l| value_of(l, "SN")).map(|v| v.to_string()))
-                .unwrap_or_default()
-        })
-        .as_str()
+    SERIAL.get_or_init(|| stored("SN")).as_str()
+}
+
+/// The board's hardware version, `HW_VER = ...` of productconfig.ini, empty without the stock file. The stock never
+/// asks for it either: it only tells one build of the board from another.
+pub fn hw_ver() -> &'static str {
+    HW_VER.get_or_init(|| stored("HW_VER")).as_str()
 }
 
 /// The board's configuration version: the one set by hand ([`set_cfg_ver`]), else the meter's own
@@ -132,8 +150,9 @@ fn config_text() -> Option<String> {
     None
 }
 
-fn detect() -> Model {
-    config_text().and_then(|s| s.lines().find_map(Model::parse_line)).unwrap_or(Model::DM858)
+/// The value of `key` in productconfig.ini, empty without the file or the line.
+fn stored(key: &str) -> String {
+    config_text().and_then(|s| s.lines().find_map(|l| value_of(l, key)).map(str::to_string)).unwrap_or_default()
 }
 
 /// The value of a `KEY = value` line, matched exactly (so `SN` does not catch `SN2`).
@@ -173,21 +192,5 @@ mod tests {
         assert_eq!(value_of("  sn=abc123  ", "SN"), Some("abc123"));
         assert_eq!(value_of("SN2 = nope", "SN"), None);
         assert_eq!(value_of("[PRODUCT]", "SN"), None);
-    }
-
-    #[test]
-    fn the_e_model_has_no_10a_range() {
-        use super::super::frontend::WireFunction;
-        use super::super::range::range_count;
-        assert_eq!(Model::DM858.top_current(), 6);
-        assert_eq!(Model::DM858E.top_current(), 5);
-        // only the current functions are limited: the E stops at 3 A, everything else is untouched
-        set_model(Model::DM858E);
-        assert_eq!(range_count(WireFunction::Dci), 6);
-        assert_eq!(range_count(WireFunction::Aci), 6);
-        assert_eq!(range_count(WireFunction::Dcv), 5);
-        assert_eq!(range_count(WireFunction::Cap), 8);
-        set_model(Model::DM858);
-        assert_eq!(range_count(WireFunction::Dci), 7);
     }
 }

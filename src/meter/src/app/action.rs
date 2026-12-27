@@ -137,6 +137,10 @@ pub enum Action {
     DimAfter(u16),
     /// Measurement > Board configuration: the configuration version by hand, None for the meter's own.
     CfgVer(Option<u32>),
+    /// Measurement > Current fuses: they are for 10 A - it asks first - or for 3 A.
+    Fuses(bool),
+    /// The question about the fuses: yes, both are for 10 A.
+    FusesConfirm,
     /// Calibration > Frequency: the user's crystal figure goes, the counter reads by the meter's own.
     CalCrystalClear,
     /// Calibration > Export to the USB stick.
@@ -856,6 +860,16 @@ impl App {
             }
             Action::CfgVer(v) => {
                 self.set_cfg_ver(v);
+                self.save_state();
+            }
+            Action::Fuses(true) if !opendm858_hal::dm858::model::ten_amps() => self.push_overlay(Overlay::Fuses),
+            Action::Fuses(ten_amps) => {
+                self.set_fuses(Some(ten_amps));
+                self.save_state();
+            }
+            Action::FusesConfirm => {
+                self.overlays.retain(|o| !matches!(o, Overlay::Fuses));
+                self.set_fuses(Some(true));
                 self.save_state();
             }
             Action::CalCrystalClear => {

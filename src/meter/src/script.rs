@@ -99,8 +99,9 @@
 //!     what is open: screen (main|functions|second), overlays (bottom first, or none:
 //!                       list:range|rate|math|sensor|face|theme|span|filter|ntc|rtd|commands|calmeas|file|reads,
 //!                       settings:SECTION or settings:SECTION/PAGE, keyboard, confirm, update, curtain or
-//!                       curtain:PANE, power, measure, point, datepick, timepick), settings (the section or the page
-//!                       they show, or none), curtain (shut | open | its pane: accuracy, network, usb, software, power)
+//!                       curtain:PANE, power, measure, point, fuses, datepick, timepick), settings (the section or the
+//!                       page they show, or none), curtain (shut | open | its pane: accuracy, network, usb, software,
+//!                       power)
 //!     the calibration: cal_mine RANGE N (the user's points of a range, dcv-0), cal_pop (none|set|measuring|done),
 //!                       power_cal (a power step: none|set|measuring|done|refused), power_points (how many of power's
 //!                       points are the user's)

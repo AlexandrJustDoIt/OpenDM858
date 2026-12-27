@@ -16,8 +16,7 @@ pub const DCV_VOLTAGE: [f64; 5] = [0.1, 1.0, 10.0, 100.0, 1000.0];
 /// Full-scale values of ACV ranges, index 0..=4 (100 mV … 750 V; the 750 V range is AC only).
 pub const ACV_VOLTAGE: [f64; 5] = [0.1, 1.0, 10.0, 100.0, 750.0];
 /// Full-scale values of current ranges, index 0..=6 (the data sheet: 100 µA, 1 mA, 10 mA, 100 mA, 1 A, 3 A,
-/// 10 A). The DM858E stock limits itself to 3 A in software; the hardware is the same, so the table is the
-/// DM858's everywhere.
+/// 10 A). How many of them a meter has, its fuses say ([`range_count`]).
 pub const CURRENT: [f64; 7] = [100e-6, 1e-3, 10e-3, 100e-3, 1.0, 3.0, 10.0];
 /// Full-scale values of resistance ranges, index 0..=6 (the manual: 100 Ω … 10 MΩ, 50 MΩ).
 pub const RESISTANCE: [f64; 7] = [100.0, 1e3, 1e4, 1e5, 1e6, 1e7, 5e7];
@@ -41,15 +40,19 @@ pub const fn table(function: WireFunction) -> Option<&'static [f64]> {
     }
 }
 
-/// Number of selectable range indices of a function (without autorange). The current functions end
-/// at the model's top range: the DM858E has no 10 A (its stock limits the current to 3 A).
+/// Number of selectable range indices of a function (without autorange). Current and power end where the fuses in the
+/// meter do ([`super::model::ten_amps`]).
 pub fn range_count(function: WireFunction) -> usize {
-    let Some(t) = table(function) else { return 0 };
+    count_with(function, super::model::ten_amps())
+}
+
+/// [`range_count`] with fuses for 10 A, or with those for 3 A: the last current range is the 10 A one.
+fn count_with(function: WireFunction, ten_amps: bool) -> usize {
+    use WireFunction::{AcPower, Aci, DcPower, Dci};
+    let all = table(function).map_or(0, <[f64]>::len);
     match function {
-        WireFunction::Dci | WireFunction::Aci | WireFunction::DcPower | WireFunction::AcPower => {
-            t.len().min(super::model::model().top_current() as usize + 1)
-        }
-        _ => t.len(),
+        Dci | Aci | DcPower | AcPower if !ten_amps => all - 1,
+        _ => all,
     }
 }
 
@@ -194,7 +197,6 @@ mod tests {
     fn documented_tables() {
         assert_eq!(range_count(WireFunction::Dcv), 5);
         assert_eq!(range_count(WireFunction::Acv), 5);
-        assert_eq!(range_count(WireFunction::Dci), 7);
         assert_eq!(range_count(WireFunction::Ohm2), 7);
         assert_eq!(range_count(WireFunction::Cap), 8);
         assert_eq!(range_count(WireFunction::Freq), 5);
@@ -204,6 +206,19 @@ mod tests {
         assert_eq!(full_scale(WireFunction::Dci, 6), 10.0);
         assert_eq!(full_scale(WireFunction::Ohm4, 6), 5e7);
         assert_eq!(full_scale(WireFunction::Dcv, -1), 0.0);
+    }
+
+    /// Current and power end at 10 A, or at 3 A with fuses for that; the other functions do not ask.
+    #[test]
+    fn the_current_ranges_end_where_the_fuses_do() {
+        use WireFunction::{AcPower, Aci, Cap, Cont, DcPower, Dci, Dcv, Ohm2};
+        let top = |f, ten| full_scale(f, count_with(f, ten) as i8 - 1);
+        for f in [Dci, Aci, DcPower, AcPower] {
+            assert_eq!((top(f, true), top(f, false)), (10.0, 3.0), "{f:?}");
+        }
+        for f in [Dcv, Ohm2, Cap, Cont] {
+            assert_eq!(count_with(f, true), count_with(f, false), "{f:?}");
+        }
     }
 
     /// Every range goes by its own index in the stock, but the two top current ranges: DC current's 3 A by 1 A's, the

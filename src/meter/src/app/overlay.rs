@@ -112,6 +112,8 @@ pub enum Overlay {
     Measure,
     /// A user's sensor's point popup, over the settings (its keypads over it): `app.us_pop`.
     UserPoint,
+    /// The question before the ranges of current and power go to 10 A, over the settings: are both fuses for it?
+    Fuses,
     /// The date's picker and the time's, over the settings (`app::pickers`).
     DatePick(super::pickers::DatePick),
     TimePick(super::pickers::TimePick),
@@ -131,6 +133,7 @@ impl Overlay {
             Overlay::PowerMenu => "power".into(),
             Overlay::Measure => "measure".into(),
             Overlay::UserPoint => "point".into(),
+            Overlay::Fuses => "fuses".into(),
             Overlay::DatePick(_) => "datepick".into(),
             Overlay::TimePick(_) => "timepick".into(),
         }
@@ -227,6 +230,11 @@ impl App {
             }
             None => None,
         }
+    }
+
+    /// The question about the fuses is open.
+    pub fn fuses_open(&self) -> bool {
+        self.overlays.iter().any(|o| matches!(o, Overlay::Fuses))
     }
 
     /// The file the install question asks about, while it asks.
