@@ -48,6 +48,11 @@ impl Function {
         Self::AcPower,
     ];
 
+    /// The functions whose current goes through the current jack: DC and AC current, and power.
+    pub const fn is_current(self) -> bool {
+        matches!(self, Self::Dci | Self::Aci) || self.is_power()
+    }
+
     /// The power functions: their range is the amps', autorange judges the amps.
     pub const fn is_power(self) -> bool {
         matches!(self, Self::DcPower | Self::AcPower)

@@ -83,7 +83,10 @@ the keys'. A button is 34 px high on the rail and 44 px in the content, and take
   its peaks, not its value: the input swings past where the 100 mV range's amplifier clips - and in AC volts and AC
   current, alone, when a wave's crest runs AD2 to its rail ([dm858-measurement.md](dm858-measurement.md)), as in
   frequency and period, over the other value, when the input's volts are over their range. Power says it in its
-  column, with the limit: "peaks over 250 mA". While dB is on, SET 0 dB stands at the foot: it
+  column, with the limit: "peaks over 250 mA". In DC and AC current the same line says "Too much current: 150 mA" once
+  the front end is off the shunt of a range set by hand, and over 7 A the time left, "Over 7 A: switch off in 24 s"
+  ([components/FrontEnd.md](components/FrontEnd.md#too-much-current)); power says both in its column. While dB is on,
+  SET 0 dB stands at the foot: it
   makes the level on show the dB reference, so it reads 0 dB (Measurement's dB reference follows), and the one line
   over it is the warning, else the input impedance. Resistance has 4W there, lit while it
   reads 4-wire; a tap switches between 2-wire and 4-wire. DC power has SENSE at the foot right of its column, lit while

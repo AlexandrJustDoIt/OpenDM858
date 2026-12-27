@@ -32,6 +32,10 @@ struct Rec {
     under: Option<i8>,
     /// the conversions marked UNSTEADY while this is on (AC volts' DC draining, a load power cannot follow)
     unsteady: bool,
+    /// AC power as the chip runs it: no conversion for 9 of 25 updates, which take the amps' RMS anew; that RMS in the
+    /// conversions until the next one, and the amps' mean
+    pauses: bool,
+    amps_rms: f64,
 }
 
 impl Converter for Rec {
@@ -62,6 +66,16 @@ impl Converter for Rec {
             }
             if self.unsteady {
                 c.flags.insert(ConvFlags::UNSTEADY);
+            }
+            if let Some(p) = c.power.as_mut().filter(|_| self.pauses) {
+                let (cycle, update) = (c.index / 25, c.index % 25);
+                if update >= 16 || self.amps_rms.is_nan() {
+                    self.amps_rms = p.amps_rms;
+                }
+                if update >= 16 {
+                    return self.poll(now_ns);
+                }
+                (c.index, p.amps_rms, p.amps) = (cycle * 16 + update, self.amps_rms, self.sim.input(WireFunction::Dci));
             }
             self.last = Some(*c);
         }
@@ -112,6 +126,8 @@ impl Rig {
             peaks: false,
             under: None,
             unsteady: false,
+            pauses: false,
+            amps_rms: f64::NAN,
         };
         let mut acq = Acquisition::new(rec, setup, 0).unwrap();
         acq.run(0);
@@ -197,7 +213,12 @@ fn check(rig: &Rig) {
             }
         }
         assert_eq!(label.function.wire(), truth.function, "{r:?}");
-        assert_eq!(label.range as i8, truth.range, "{r:?}: labelled with another range than it was measured on");
+        if r.status.contains(Status::OFF_RANGE) {
+            assert!(r.status.contains(Status::OVERLOAD) && !label.auto, "{r:?}");
+            assert!(truth.range > label.range as i8, "{r:?}: off the range set by hand, over it");
+        } else {
+            assert_eq!(label.range as i8, truth.range, "{r:?}: labelled with another range than it was measured on");
+        }
         if label.filter.kind == FilterKind::Off {
             assert_eq!(r.n as usize, t.block.len());
             assert_eq!(r.t_ns, t.block[0].t_start_ns());
@@ -525,10 +546,195 @@ fn a_currents_peaks_choose_its_range() {
         assert_eq!((rig.acq.range(), ran(&rig).len()), (4, moves + 1), "{f:?}: up once, and there");
         assert!(rig.readings()[from..].iter().all(|r| r.is_measurement()), "{f:?}: no OL on the way");
         rig.set(Setup { range: Range::Index(3), ..setup });
-        rig.run(rig.now + 5 * S, 0, 0);
+        rig.run(rig.now + 10 * S, 0, 0);
+        let moves = ran(&rig).len();
+        rig.run(rig.now + 60 * S, 0, 0);
+        assert_eq!(ran(&rig).len(), moves, "{f:?}: by hand it is off its shunt once");
         let r = *rig.readings().last().unwrap();
         assert!(r.status.contains(Status::PEAKS_OVER | Status::OVERLOAD), "{f:?}: by hand {r:?}");
+        assert!(r.status.contains(Status::OFF_RANGE) && rig.acq.range() == 3, "{f:?}: and off its shunt, {r:?}");
+        current(&mut rig, 0.02, 0.05, 0.1);
+        rig.run(rig.now + 10 * S, 0, 0);
+        let r = *rig.readings().last().unwrap();
+        assert!(r.is_measurement() && rig.label(&r).range == 3, "{f:?}: the peaks fit again, {r:?}");
+        check(&rig);
     }
+}
+
+/// The amps of a reading of a current function or of power.
+fn amps_of(r: &Reading) -> f64 {
+    r.power.map_or(r.value, |p| if p.amps_rms.is_finite() { p.amps_rms } else { p.amps })
+}
+
+/// Sets the current function `f` measures to `amps`: a DC one, an AC one for the AC functions.
+fn set_amps(rig: &mut Rig, f: Function, amps: f64) {
+    let ac = matches!(f, Function::Aci | Function::AcPower);
+    rig.input(if ac { Function::Aci } else { Function::Dci }, amps);
+}
+
+/// The front end's ranges while it measured as `f`, from the `from`th configuration on (power's search aside).
+fn ranges_run(rig: &Rig, f: Function, from: usize) -> Vec<i8> {
+    configured(rig)[from..].iter().filter(|(g, _)| *g == f.wire()).map(|(_, r)| *r).collect()
+}
+
+const CURRENTS: [Function; 4] = [Function::Dci, Function::Aci, Function::DcPower, Function::AcPower];
+
+/// Too much current for a range set by hand leaves the range's shunt after 2 s, by way of the top range to the one that
+/// takes it, once however long it stands. The readings stay overloads of the range set, with the current that flows; it
+/// has the current back when it fits it again, and reads on.
+#[test]
+fn too_much_current_leaves_the_shunt_of_a_range_set_by_hand() {
+    for f in CURRENTS {
+        let setup = Setup { function: f, range: Range::Index(3), ..Setup::default() };
+        let mut rig = Rig::new(Profile::Dm858, 1, setup);
+        rig.input(Function::Dcv, 10.0);
+        rig.input(Function::Acv, 10.0);
+        set_amps(&mut rig, f, 0.05);
+        rig.run(5 * S, 0, 0);
+        let r = *rig.readings().last().unwrap();
+        assert!(r.is_measurement() && (amps_of(&r) - 0.05).abs() < 1e-5, "{f:?}: {r:?}");
+        // a short one stays where it is
+        let (from, seen) = (configured(&rig).len(), rig.readings().len());
+        set_amps(&mut rig, f, 0.15);
+        rig.run(rig.now + 1500 * MS, 0, 0);
+        assert_eq!(configured(&rig).len(), from, "{f:?}: 1.5 s of it");
+        rig.run(rig.now + 1500 * MS, 0, 0);
+        let moves = configured(&rig)[from..].to_vec();
+        assert_eq!(moves.first().map(|m| m.1), Some(6), "{f:?}: after 2 s the top range first, {moves:?}");
+        rig.run(rig.now + 60 * S, 0, 0);
+        assert_eq!(ranges_run(&rig, f, from).last(), Some(&4), "{f:?}: 150 mA is the 1 A range's");
+        let moves = configured(&rig).len();
+        rig.run(rig.now + 60 * S, 0, 0);
+        assert_eq!(configured(&rig).len(), moves, "{f:?}: and there it stays");
+        assert!(rig.readings()[seen + 2..].iter().all(|r| r.status.contains(Status::OVERLOAD)), "{f:?}");
+        let r = *rig.readings().last().unwrap();
+        assert!(r.status.contains(Status::OFF_RANGE) && !r.status.contains(Status::PEAKS_OVER), "{f:?}: {r:?}");
+        assert!((amps_of(&r) - 0.15).abs() < 1e-4, "{f:?}: what flows, {r:?}");
+        assert!(rig.acq.amps().is_some_and(|a| (a - 0.15).abs() < 1e-4), "{f:?}: {:?}", rig.acq.amps());
+        assert_eq!((rig.acq.range(), rig.label(&r).range, rig.label(&r).auto), (3, 3, false), "{f:?}: the range set");
+        // just under the range's end, as another range reads it: not yet; under it with room: its own again
+        set_amps(&mut rig, f, 0.118);
+        rig.run(rig.now + 10 * S, 0, 0);
+        assert!(rig.readings().last().unwrap().status.contains(Status::OFF_RANGE), "{f:?}: 118 mA");
+        set_amps(&mut rig, f, 0.11);
+        rig.run(rig.now + 10 * S, 0, 0);
+        let r = *rig.readings().last().unwrap();
+        assert!(r.is_measurement() && (amps_of(&r) - 0.11).abs() < 1e-5, "{f:?}: 110 mA, {r:?}");
+        assert_eq!(ranges_run(&rig, f, moves), [3], "{f:?}: straight back");
+        check(&rig);
+    }
+}
+
+/// The 2 s are the clock's, also where the conversions pause; and AC power, whose RMS is up to 1.3 s old, sees a step
+/// of the DC in it by the mean, at most the pause of 0.5 s later.
+#[test]
+fn too_much_current_counts_time_not_conversions() {
+    for (amps, ac, at_most) in [(0.15, false, 2600 * MS), (0.15, true, 3450 * MS)] {
+        for wait in (0..1300).step_by(100) {
+            let setup = Setup { function: Function::AcPower, range: Range::Index(3), ..Setup::default() };
+            let mut rig = Rig::new(Profile::Dm858, 1, setup);
+            rig.acq.fe.pauses = true;
+            rig.input(Function::Acv, 10.0);
+            rig.input(if ac { Function::Aci } else { Function::Dci }, 0.05);
+            rig.run(6 * S + wait * MS, 0, 0);
+            let from = configured(&rig).len();
+            rig.input(if ac { Function::Aci } else { Function::Dci }, amps);
+            let t = rig.now;
+            while configured(&rig).len() == from && rig.now < t + 10 * S {
+                rig.run(rig.now + 20 * MS, 0, 0);
+            }
+            let took = rig.now - t;
+            assert!((1950 * MS..=at_most).contains(&took), "AC {ac}, {wait} ms: {} ms", took / MS);
+        }
+    }
+}
+
+/// The current is watched while no reading is taken too: in HOLD, and between a program's triggers - on autorange as
+/// well, which waits then. The held reading stays; the next run finds the range.
+#[test]
+fn too_much_current_leaves_the_shunt_in_hold_too() {
+    for (f, range) in CURRENTS.into_iter().flat_map(|f| [(f, Range::Index(3)), (f, Range::Auto)]) {
+        let mut rig = Rig::new(Profile::Dm858, 1, Setup { function: f, range, ..Setup::default() });
+        rig.input(Function::Dcv, 10.0);
+        rig.input(Function::Acv, 10.0);
+        set_amps(&mut rig, f, 0.05);
+        rig.run(8 * S, 0, 0);
+        assert_eq!(configured(&rig).last().unwrap().1, 3, "{f:?} {range:?}");
+        rig.acq.hold();
+        let (from, seen) = (configured(&rig).len(), rig.readings().len());
+        set_amps(&mut rig, f, 0.15);
+        rig.run(rig.now + 3 * S, 0, 0);
+        let moves = configured(&rig)[from..].to_vec();
+        assert_eq!(moves.iter().map(|m| m.1).collect::<Vec<_>>(), [6], "{f:?} {range:?}: the top range");
+        rig.run(rig.now + 20 * S, 0, 0);
+        assert_eq!((configured(&rig).len(), rig.readings().len()), (from + 1, seen), "{f:?} {range:?}: and no more");
+        assert_eq!(rig.acq.range(), if range == Range::Auto { 6 } else { 3 }, "{f:?} {range:?}");
+        rig.acq.run(rig.now);
+        rig.run(rig.now + 8 * S, 0, 0);
+        let r = *rig.readings().last().unwrap();
+        assert!((amps_of(&r) - 0.15).abs() < 1e-4, "{f:?} {range:?}: {r:?}");
+        assert_eq!(r.status.contains(Status::OFF_RANGE), range != Range::Auto, "{f:?} {range:?}: {r:?}");
+        // back to 50 mA in the next hold: the first reading after it is the range's own
+        rig.acq.hold();
+        set_amps(&mut rig, f, 0.05);
+        rig.run(rig.now + 3 * S, 0, 0);
+        let seen = rig.readings().len();
+        rig.acq.run(rig.now);
+        rig.run(rig.now + 8 * S, 0, 0);
+        let first = rig.readings()[seen];
+        if range != Range::Auto {
+            assert!(first.is_measurement() && (amps_of(&first) - 0.05).abs() < 1e-4, "{f:?}: {first:?}");
+        }
+        assert_eq!(configured(&rig).last().unwrap().1, 3, "{f:?} {range:?}");
+        check(&rig);
+    }
+}
+
+/// Bursts for less than half of the time are not too much current for good: the range stays, reading what flows between
+/// them. Another range or function ends being off one. The other functions' overloads move nothing.
+#[test]
+fn only_a_standing_overload_of_a_current_moves_a_range_set_by_hand() {
+    let setup = Setup { function: Function::Dci, range: Range::Index(3), rate: Rate::Fast, ..Setup::default() };
+    let mut rig = Rig::new(Profile::Dm858, 1, setup);
+    let from = configured(&rig).len();
+    for _ in 0..60 {
+        rig.input(Function::Dci, 0.15);
+        rig.run(rig.now + 400 * MS, 0, 0);
+        rig.input(Function::Dci, 0.001);
+        rig.run(rig.now + 600 * MS, 0, 0);
+    }
+    assert_eq!(configured(&rig).len(), from, "0.4 s of every second");
+    assert!(rig.readings().last().unwrap().is_measurement());
+    // 1 A by hand: its shunt takes all the jack does, and the range over it says how much flows
+    rig.set(Setup { range: Range::Index(4), ..setup });
+    rig.input(Function::Dci, 2.5);
+    rig.run(rig.now + 4 * S, 0, 0);
+    let r = *rig.readings().last().unwrap();
+    assert!(r.status.contains(Status::OFF_RANGE) && (r.value - 2.5).abs() < 1e-3, "{r:?}");
+    // the range that measures picked by hand: its reading, marked as the first on it, with nothing set up again
+    let from = configured(&rig).len();
+    let now = rig.now;
+    rig.acq.set_range(Range::Index(5), now).unwrap();
+    let seen = rig.readings().len();
+    rig.run(rig.now + S, 0, 0);
+    let r = rig.readings()[seen];
+    assert!(r.is_measurement() && r.status.contains(Status::RANGE_SET) && rig.label(&r).range == 5, "{r:?}");
+    assert_eq!(configured(&rig).len(), from);
+    // the top range has none over it
+    rig.set(Setup { range: Range::Index(6), ..setup });
+    rig.input(Function::Dci, 12.0);
+    let from = configured(&rig).len();
+    rig.run(rig.now + 10 * S, 0, 0);
+    let r = *rig.readings().last().unwrap();
+    assert!(r.status.contains(Status::OVERLOAD) && !r.status.contains(Status::OFF_RANGE), "{r:?}");
+    assert_eq!(configured(&rig).len(), from);
+    // volts
+    rig.set(Setup { function: Function::Dcv, range: Range::Index(1), ..setup });
+    rig.input(Function::Dcv, 5.0);
+    let from = configured(&rig).len();
+    rig.run(rig.now + 20 * S, 0, 0);
+    assert_eq!((configured(&rig).len(), rig.acq.range(), rig.acq.amps()), (from, 1, None), "5 V on 1 V by hand");
+    check(&rig);
 }
 
 /// AC volts while the input's DC drains (UNSTEADY): no reading, the last one marked as the input's before, and no range

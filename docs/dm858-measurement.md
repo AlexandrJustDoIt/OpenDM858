@@ -24,7 +24,8 @@ changed once made, and it carries:
   the trend's scale starts over there; a range autorange takes while it measures marks nothing), PEAKS_OVER (with
   OVERLOAD, why it is one: the input's peaks within the reading reached where DC volts' 100 mV range comes near
   clipping, ran the converter of AC volts, AC current or power's amps to its rail, or are over the range a frequency
-  or a period is counted on; below);
+  or a period is counted on; below), OFF_RANGE (with OVERLOAD: too much current for the range set by hand, measured
+  off its shunt, [FrontEnd.md](components/FrontEnd.md#too-much-current));
 - `aux`: a thermocouple's cold junction, a counter's duty cycle.
 
 ## The rate: an averaging window

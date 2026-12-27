@@ -549,7 +549,9 @@ where power's start takes 2 s on every range (`Acquisition::look`):
   current was seen to swing. Its peaks count from its fourth result on, long before its RMS has settled.
 - The range is the lowest that takes the amps - DC power's mean, AC power's RMS with the DC in it - and their peaks.
 - **Power starts once**, on the range found. From there its own amps and peaks judge, and a step to another range looks
-  there first. A search goes over seven ranges at most: a load that switches on and off could keep it going.
+  there first. AC power's RMS is up to 1.3 s old by then, so its mean judges beside it: it is never over the RMS, and
+  shows a step of the DC at once. A search goes over seven ranges at most: a load that switches on and off could keep
+  it going.
 
 **Measured** on one meter, a DG922 through 471.7 Ohm, the 10 mA range power-calibrated; the truth the meter's own DC
 volts and DC current (the same current range), AC volts and AC current:

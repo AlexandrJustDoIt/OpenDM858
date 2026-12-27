@@ -185,6 +185,14 @@ const MAX_LOOKS: u8 = 7;
 /// 3 s: it is a reading, an overload with its reason.
 const UNSTEADY_WAIT_NS: u64 = 3_000_000_000;
 
+/// A current too large for the range that runs leaves its shunt after this much time of it
+/// ([`Acquisition::watch_current`]): longer than a load's start, short for the small shunts, which Rigol gives 15
+/// minutes over 1 A.
+const OVER_CURRENT_NS: u64 = 2_000_000_000;
+/// A range set by hand has its current back under this share of its overload point: the range over it, which says so,
+/// may read a little beside it.
+const TAKES_BACK: f64 = 0.95;
+
 /// The acquisition over a front end.
 pub struct Acquisition<C> {
     fe: C,
@@ -250,6 +258,16 @@ pub struct Acquisition<C> {
     last_count: Option<f64>,
     /// readings begun before this are SETTLING: the tail of the last move of the input's path
     tail_until: u64,
+    /// the current functions and power: how long the current has been too large for the range that ran, less the time
+    /// it was not, ns
+    over_for: u64,
+    /// the last conversion watched for that since the last configure: when it ended, and whether it was too large
+    watched: Option<(u64, bool)>,
+    /// the front end is on a range over the one set by hand, which has too much current: autorange runs, down to that
+    /// one, which ends it (`configure`)
+    off_range: bool,
+    /// the current by the newest settled conversion, amps
+    amps: Option<f64>,
 }
 
 /// The 100 mV range: the front end's comparator marks the conversions whose input reached this many times the
@@ -268,14 +286,12 @@ const FLOOR_READINGS: u32 = 5;
 const RETRY_WITHIN: u32 = 10;
 const MAX_RETRIES: u8 = 4;
 
-/// What autorange and the range's overload judge of a conversion: its value; a power conversion's amps - the RMS where
-/// the conversion has it (AC power), else the mean's size.
+/// What autorange and the range's overload judge of a conversion: its value; a power conversion's amps - the mean's
+/// size, and the RMS where the conversion has it (AC power): it is never under the mean, but taken anew only every
+/// 1.3 s, where the mean follows the current at once.
 pub(super) fn judged_of(value: f64, power: Option<PowerParts>) -> f64 {
-    match power {
-        Some(p) if p.amps_rms.is_finite() => p.amps_rms,
-        Some(p) => p.amps.abs(),
-        None => value,
-    }
+    // (an RMS that was not measured is NaN, which max leaves out)
+    power.map_or(value, |p| p.amps.abs().max(p.amps_rms))
 }
 
 /// The peaks of an input whose conversions ran from `lo` to `hi` (see PEAK_MARGIN).
@@ -340,6 +356,10 @@ impl<C: Converter> Acquisition<C> {
             user: None,
             last_count: None,
             tail_until: 0,
+            over_for: 0,
+            watched: None,
+            off_range: false,
+            amps: None,
         };
         let r = a.start_range(None);
         a.configure(r, now)?;
@@ -350,9 +370,15 @@ impl<C: Converter> Acquisition<C> {
         &self.setup
     }
 
-    /// The range running.
+    /// The range running; the one set by hand while its current is too large for it, though the front end is off it.
     pub fn range(&self) -> u8 {
-        self.range
+        self.set_by_hand().unwrap_or(self.range)
+    }
+
+    /// The current that flows by the newest settled conversion of a current function or of power (AC: its RMS), amps -
+    /// taken into a reading or not, so in HOLD and between a program's triggers too.
+    pub fn amps(&self) -> Option<f64> {
+        self.amps
     }
 
     pub fn phase(&self) -> Phase {
@@ -521,16 +547,33 @@ impl<C: Converter> Acquisition<C> {
         ranges::auto_top(self.hw())
     }
 
-    /// Autorange runs: a ranged function set to Auto.
+    /// Autorange runs: a ranged function set to Auto, or off the range set by hand ([`Self::watch_current`]).
     fn auto(&self) -> bool {
-        self.setup.range == Range::Auto && self.count() > 1
+        (self.setup.range == Range::Auto || self.off_range) && self.count() > 1
+    }
+
+    /// The range set by hand while the front end is off it.
+    fn set_by_hand(&self) -> Option<u8> {
+        match self.setup.range {
+            Range::Index(i) if self.off_range => Some(i.min(self.top())),
+            _ => None,
+        }
+    }
+
+    /// The range set by hand, `set`, may have a current of `judged` back.
+    fn takes_back(&self, set: u8, judged: f64) -> bool {
+        judged.abs() <= TAKES_BACK * ranges::shown_to(self.hw(), set)
     }
 
     /// The range autorange moves to from a value on the running one: down no further than the floor peaks over a range
-    /// set, and no further than the range whose converter takes a current's `peak`.
+    /// set, and no further than the range whose converter takes a current's `peak`. Off a range set by hand, back to
+    /// that one as soon as it shows the current, and never under it.
     fn next_range(&self, judged: f64, saturated: bool, peak: Option<f64>) -> u8 {
         let f = self.hw();
-        let t = ranges::autorange(f, self.range, judged, saturated);
+        let mut t = ranges::autorange(f, self.range, judged, saturated);
+        if let Some(set) = self.set_by_hand() {
+            t = if !saturated && self.takes_back(set, judged) { set } else { t.max(set) };
+        }
         if t >= self.range {
             return t;
         }
@@ -562,6 +605,7 @@ impl<C: Converter> Acquisition<C> {
             _ => previous == Some(hw),
         };
         match self.setup.range {
+            Range::Index(_) if self.off_range => self.range,
             Range::Index(i) => i.min(n - 1),
             Range::Auto if same_input => self.range.min(ranges::auto_top(hw)),
             Range::Auto if hw == Function::Cap => self.cap_last.unwrap_or(CAP_AUTO_START).min(ranges::auto_top(hw)),
@@ -571,6 +615,11 @@ impl<C: Converter> Acquisition<C> {
 
     /// The front end on `range` from `now`. Power on autorange looks at a range it comes to first ([`Self::look`]).
     fn configure(&mut self, range: u8, now: u64) -> Result<(), FrontEndError> {
+        if self.set_by_hand() == Some(range) {
+            // the range set by hand has its current back, and runs as it was set
+            self.off_range = false;
+            self.peaks_floor = None;
+        }
         let hw = self.hw();
         let comes = self.look.is_some() || self.path != Some((hw, range));
         let look =
@@ -629,6 +678,9 @@ impl<C: Converter> Acquisition<C> {
                 t
             }
         };
+        if self.set_by_hand() == Some(t) {
+            return self.configure(t, now);
+        }
         let ranges = look.ranges + 1;
         let next = (t != self.range && ranges < MAX_LOOKS).then_some(Look { ranges, swings, ..Look::default() });
         self.run_on(t, next, now)
@@ -640,6 +692,39 @@ impl<C: Converter> Acquisition<C> {
             l.peak = l.peak.max(c.peak.unwrap_or(0.0));
             l.over |= c.flags.contains(ConvFlags::PEAKS_OVER);
         }
+    }
+
+    /// A settled conversion of a current function or of power, whether or not a reading is taken of it: notes the
+    /// current, and says when it has been too large for the range that runs for [`OVER_CURRENT_NS`] (the time it was
+    /// not counts back). The front end then goes to the top range, whose shunt takes all the jack does, and autorange
+    /// finds the range from there: a range set by hand would leave its shunt in the current's way for as long as it
+    /// flows, and so would autorange while it waits, in HOLD or for a program's trigger. A conversion stands for the
+    /// time since the one before: AC power has none for 0.5 s of every 1.3 s.
+    fn watch_current(&mut self, c: &Conversion) -> bool {
+        let judged = judged_of(c.value, c.power);
+        // (AC current in power's search leaves the DC out)
+        if self.look.is_none_or(|l| l.mean.is_none()) {
+            self.amps = Some(judged);
+        }
+        let over = c.flags.intersects(ConvFlags::SATURATED | ConvFlags::PEAKS_OVER)
+            || ranges::overloads_shown(self.hw(), self.range, judged);
+        let ns = match self.watched.replace((c.t_end_ns, over)) {
+            Some((t, before)) if before == over => c.t_end_ns.saturating_sub(t),
+            // (a change within a pause: nothing says when)
+            _ => self.timing.period_ns,
+        };
+        self.over_for = if over { (self.over_for + ns).min(OVER_CURRENT_NS) } else { self.over_for.saturating_sub(ns) };
+        over && self.over_for == OVER_CURRENT_NS && self.range < self.top()
+    }
+
+    /// Off the range set by hand: that range, if the full block says it can have its current back - the value fits it
+    /// and so do the peaks.
+    fn back_on(&self) -> Option<u8> {
+        let set = self.set_by_hand()?;
+        let sound = !self.block.iter().any(|c| c.flags.intersects(ConvFlags::SATURATED | ConvFlags::UNSTEADY));
+        let power = PowerParts::combine(self.block.iter().filter_map(|c| c.power));
+        let judged = judged_of(combine(self.timing.combine, &self.block), power);
+        (sound && self.next_range(judged, false, peak_of(&self.block)) == set).then_some(set)
     }
 
     /// The front end on `range` from `now`; `look`: power's search goes on, a current function in its place.
@@ -670,9 +755,15 @@ impl<C: Converter> Acquisition<C> {
             self.sensor_raw = None;
             // (a look's tail is not power's)
             self.tail_until = now.saturating_add(if look.is_some() { 0 } else { c.timing.tail_ns });
-            self.moved_at.get_or_insert(now);
+            // (off the range set by hand its overload stands)
+            if !self.off_range {
+                self.moved_at.get_or_insert(now);
+            }
         }
         self.range = range;
+        if !hw.is_current() {
+            self.amps = None;
+        }
         if hw == Function::Cap {
             self.cap_last = Some(range);
         }
@@ -680,6 +771,7 @@ impl<C: Converter> Acquisition<C> {
         self.timing = c.timing;
         self.cal = c.cal;
         self.t_cfg = now;
+        self.watched = None;
         self.unsteady_since = None;
         self.next_index = 0;
         self.phase = Phase::Settle { from: None };
@@ -701,7 +793,7 @@ impl<C: Converter> Acquisition<C> {
             function: s.function,
             sensor: (s.function == Function::Sensor).then_some(s.sensor),
             temp_unit: s.temp_unit,
-            range: self.range,
+            range: self.range(),
             auto: s.range == Range::Auto,
             period_ns: self.timing.period_ns,
             block: self.block_len,
@@ -748,7 +840,7 @@ impl<C: Converter> Acquisition<C> {
     /// RANGE_SET if it is on another range than the one running now - set at once, or found by the search that
     /// autorange starts with. Set to the range that runs, nothing changes and nothing is marked.
     pub fn set_range(&mut self, range: Range, now: u64) -> Result<(), FrontEndError> {
-        let before = self.range;
+        let before = self.range();
         self.set(Setup { range, ..self.setup }, now)?;
         self.by_hand = Some(before);
         Ok(())
@@ -766,6 +858,10 @@ impl<C: Converter> Acquisition<C> {
     pub fn set(&mut self, setup: Setup, now: u64) -> Result<(), FrontEndError> {
         let old = self.setup;
         self.setup = setup;
+        if old.measured_as() != setup.measured_as() || old.range != setup.range {
+            self.off_range = false;
+            self.over_for = 0;
+        }
         if old.function != setup.function || setup.range != Range::Auto {
             // another function's ranges are not these; a range by hand takes no floor
             self.peaks_floor = None;
@@ -855,6 +951,17 @@ impl<C: Converter> Acquisition<C> {
             self.phase = if self.auto() && !self.resume { Phase::Search } else { Phase::Measure };
             self.resume = false;
         }
+        if self.hw().is_current() && self.watch_current(&c) {
+            self.counters.discarded += 1;
+            self.drop_block();
+            self.off_range = self.setup.range != Range::Auto;
+            if c.flags.contains(ConvFlags::PEAKS_OVER) {
+                // (the top range is too coarse to show them: not back under them from there)
+                self.raise_floor();
+            }
+            self.configure(self.top(), now)?;
+            return Ok(Step::Busy);
+        }
         if !self.trigger.wants(c.t_start_ns()) {
             self.counters.discarded += 1;
             self.drop_block();
@@ -938,11 +1045,19 @@ impl<C: Converter> Acquisition<C> {
         if self.block.len() < self.block_len as usize {
             return Ok(Step::Busy);
         }
+        if let Some(set) = self.back_on() {
+            // no reading of it: an overload it is no more, and the range set by hand reads it next
+            self.drop_block();
+            self.configure(set, now)?;
+            return Ok(Step::Busy);
+        }
         let (reading, judged) = self.finish();
         if reading.is_some() {
             self.moved_at = None;
         }
-        if self.auto() && judged.is_finite() && reading.is_none_or(|r| r.is_measurement()) {
+        // (off the range set by hand every reading is an overload, its current as good as any)
+        let sound = |r: Reading| r.is_measurement() || self.off_range && !r.status.contains(Status::UNSTEADY);
+        if self.auto() && judged.is_finite() && reading.is_none_or(sound) {
             let t = self.next_range(judged, false, peak_of(&self.last_block));
             if t < self.range {
                 self.configure(t, now)?;
@@ -1029,6 +1144,13 @@ impl<C: Converter> Acquisition<C> {
         let mut measured = combined;
         let mut judged = judged_of(combined, power);
         let hw = self.hw();
+        if let Some(set) = self.set_by_hand() {
+            status.insert(Status::OFF_RANGE | Status::OVERLOAD);
+            if self.takes_back(set, judged) && !status.contains(Status::UNSTEADY) {
+                // the value would do for it, so it is the peaks (`back_on`)
+                status.insert(Status::PEAKS_OVER);
+            }
+        }
         if s.function == Function::Sensor && s.sensor == SensorType::User {
             // a user's sensor: its input read as its function reads it - OL past that function's overload point - then
             // its curve; OL without one
@@ -1092,10 +1214,11 @@ impl<C: Converter> Acquisition<C> {
             Some(filter::Out { item, status: Status::NONE })
         };
         let Some(out) = out else { return (None, judged) };
-        self.last_count = block_count;
+        // (off the range set by hand the count is another range's)
+        self.last_count = block_count.filter(|_| !self.off_range);
         status.insert(out.status);
         status.insert(std::mem::take(&mut self.mark));
-        if self.by_hand.take().is_some_and(|before| before != self.range) {
+        if self.by_hand.take().is_some_and(|before| before != self.range()) {
             status.insert(Status::RANGE_SET);
         }
         if out.item.t0 < self.tail_until {

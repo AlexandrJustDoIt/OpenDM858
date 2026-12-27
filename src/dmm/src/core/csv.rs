@@ -27,7 +27,7 @@ use crate::reading::{scpi_number, Unit};
 /// The first line.
 pub const HEADER: &str = "seq,time_s,timestamp,value,unit,function,range,status\n";
 
-const FLAGS: [(Status, &str); 17] = [
+const FLAGS: [(Status, &str); 18] = [
     (Status::OVERLOAD, "OVERLOAD"),
     (Status::SATURATED, "SATURATED"),
     (Status::NO_SIGNAL, "NO_SIGNAL"),
@@ -45,6 +45,7 @@ const FLAGS: [(Status, &str); 17] = [
     (Status::UNSTEADY, "UNSTEADY"),
     (Status::SENSE_OPEN, "SENSE_OPEN"),
     (Status::UNDERRANGE, "UNDERRANGE"),
+    (Status::OFF_RANGE, "OFF_RANGE"),
 ];
 
 /// How the readings' times become stamps: the system clock's time of the core's time zero, in Unix nanoseconds, and

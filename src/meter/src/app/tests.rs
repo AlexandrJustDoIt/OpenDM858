@@ -519,7 +519,7 @@ fn dc_volts_says_why_peaks_over_the_range_are_ol() {
     let mut r = Reading::new(0.05, Function::Dcv, Range::Index(0), true, 0);
     r.status.insert(Status::PEAKS_OVER | Status::OVERLOAD);
     app.last = Some(r);
-    assert_eq!(app.input_line().and_then(|(_, w)| w), Some("Peaks over range"));
+    assert_eq!(app.input_line().and_then(|(_, w)| w).as_deref(), Some("Peaks over range"));
     assert_eq!(app.spec().text(), "Overload");
     // AC volts and AC current: a crest AD2 clips - the warning alone, no impedance line
     for f in [Function::Aci, Function::Acv] {
@@ -529,13 +529,44 @@ fn dc_volts_says_why_peaks_over_the_range_are_ol() {
         let mut r = Reading::new(0.05, f, Range::Index(1), true, 0);
         r.status.insert(Status::PEAKS_OVER | Status::OVERLOAD);
         app.last = Some(r);
-        assert_eq!(app.input_line(), Some((String::new(), Some("Peaks over range"))));
+        assert_eq!(app.input_line(), Some((String::new(), Some("Peaks over range".into()))));
     }
     // ... and an input that does not stay where it is
     let mut r = Reading::new(0.5, Function::Acv, Range::Index(1), true, 0);
     r.status.insert(Status::UNSTEADY | Status::OVERLOAD);
     app.last = Some(r);
     assert_eq!(app.spec().text(), "Unsteady input | it changes below 20 Hz");
+}
+
+/// Too much current for the range set by hand: an overload that says how much flows, once the front end has gone to a
+/// range that takes it; the range on show stays the one set. Over 7 A the time left, in DC current as in DC power.
+#[test]
+fn too_much_current_says_how_much_flows() {
+    let clock = Clock::sim(std::time::Duration::from_millis(100));
+    let mut app = App::start(CoreMeter::stepped(Profile::Ideal, SIM_INPUT), None, clock);
+    let line = |app: &mut App, amps: f64, frames: usize| {
+        app.set_power_input(5.0, amps);
+        for _ in 0..frames {
+            app.measure();
+        }
+        app.input_line().and_then(|(_, w)| w)
+    };
+    press(&mut app, Action::Function(Function::Dci));
+    press(&mut app, Action::Range(3));
+    assert_eq!(line(&mut app, 0.1, 20), None);
+    assert_eq!(line(&mut app, 0.15, 40).as_deref(), Some("Too much current: 150 mA"));
+    assert!(crate::app::is_overload(&app.main_parts().0) && app.meter.snapshot().range == 3);
+    assert_eq!(line(&mut app, -2.0, 20).as_deref(), Some("Too much current: 2.00 A"));
+    assert_eq!(line(&mut app, 0.1, 20), None);
+    assert!(!crate::app::is_overload(&app.main_parts().0));
+    press(&mut app, Action::Range(6));
+    assert_eq!(line(&mut app, 7.0, 50), None);
+    assert_eq!(line(&mut app, 8.0, 100).as_deref(), Some("Over 7 A: switch off in 21 s"));
+    assert_eq!(line(&mut app, 8.0, 300).as_deref(), Some("Over 7 A: switch off now"));
+    press(&mut app, Action::Function(Function::DcPower));
+    assert_eq!(line(&mut app, 8.0, 100), None);
+    let t = app.power_text().unwrap();
+    assert!(t.why.starts_with("Over 7 A: switch off") && t.means.is_empty() && t.amps.0.starts_with('8'), "{t:?}");
 }
 
 /// The counters' range is the input's volts, their reading hertz or seconds: one that is OL for its input says so, and
@@ -552,7 +583,7 @@ fn the_counters_say_their_input_is_over_the_range() {
         r.status.insert(Status::PEAKS_OVER | Status::OVERLOAD);
         r.duty_pct = Some(50.0);
         app.last = Some(r);
-        assert_eq!(app.input_line(), Some((String::new(), Some("Peaks over range"))));
+        assert_eq!(app.input_line(), Some((String::new(), Some("Peaks over range".into()))));
         assert_eq!(app.spec().text(), "Overload");
         let came = app.counter_text().unwrap();
         assert_eq!((came.other.as_str(), came.duty, came.width), ("---", None, None));
