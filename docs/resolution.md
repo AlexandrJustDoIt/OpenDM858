@@ -1,11 +1,11 @@
 # Resolution: how many digits each reading shows, and why
 
 **The DM858 is a 5.5-digit meter at its Slow rate and a 4.5-digit one at Medium and Fast (Rigol's DM858 Series User
-Manual 5.2, confirmed by the data sheet). This page is the one place for what that means: the counts behind the
-digits, the resolution of every range, how the read-out lays the digits out, where the code keeps each rule, and
-what has to be measured before the meter may show more.** The range table below is checked against the read-out by a
-test (`the_resolution_guide_matches_the_read_out` in `src/meter/src/app/tests.rs`): a change to the digits that does
-not change this page too fails the build, and so does the reverse.
+Manual 5.2, confirmed by the data sheet). A current shows 5.5 digits at every rate. This page is the one place for what
+that means: the counts behind the digits, the resolution of every range, how the read-out lays the digits out, where
+the code keeps each rule, and what has to be measured before the meter may show more.** The range table below is
+checked against the read-out by a test (`the_resolution_guide_matches_the_read_out` in `src/meter/src/app/tests.rs`): a
+change to the digits that does not change this page too fails the build, and so does the reverse.
 
 ## Digits and counts
 
@@ -33,7 +33,13 @@ not change this page too fails the build, and so does the reverse.
 The rate is selectable on DCV, DCI, ACV, ACI, 2WR and 4WR only; the other functions run at the rate the manual fixes for
 them (`Rate::fixed_for`). Capacitance reads a place more than the manual's 3.5 digits: the count behind it resolves
 finer ([Capacitance's scatter](#capacitances-scatter) below has what that place is worth). In the code the rating is
-`Rate::resolution_halves` in `src/dmm/src/settings.rs`, tested; the read-out, the table below and its test follow it.
+`Rate::resolution_halves` in `src/dmm/src/settings.rs`, tested.
+
+**DC and AC current show 5.5 digits at Medium and Fast too,** a place more than their rating (`Rate::shown_halves`
+beside it; the read-out, the table below and its test follow that one). The readings are the same, written one digit
+longer, and that digit moves ([how much](#currents-last-digit-at-medium-and-fast)). The rest goes by the rating: the
+allowance added to the accuracy at these rates ([accuracy.md](accuracy.md#what-the-firmware-makes-of-the-tables)), the
+rate SCPI picks for a resolution, and the volts and the amps beside a power.
 
 ## Why the rate sets the digits
 
@@ -92,15 +98,15 @@ DCI over 8 readings (3.2 s), the ohms over 16 (6.4 s), a step starting the avera
   follow its step; the marks - the highest, the average, the lowest, the standard deviation - and the cursor share
   one set: a place past the read-out's count, but no more than three past the labels' (`scale::mark_decimals`).
 - **SCPI writes every number with nine significant digits** in scientific notation (`-6.25665493E-06`), whatever
-  the range, as Keysight's meters do: the read-out rounds to the rating, SCPI writes the reading as measured. `CONF?`
-  gives the range in use and the resolution the read-out shows there (`"VOLT +1.00000000E+01,+1.00000000E-04"`).
+  the range, as Keysight's meters do: the read-out rounds to its digits, SCPI writes the reading as measured. `CONF?`
+  gives the range in use and the resolution of the rate's rating (`"VOLT +1.00000000E+01,+1.00000000E-04"`).
 
 These cases are pinned by `every_range_reads_to_its_resolution`, `the_sign_and_the_point_keep_their_places_on_a_range`
 and `the_statistics_read_as_the_read_out_does` (`src/meter/src/app/tests.rs`), and the trend's by
 `the_trend_reads_in_the_read_out_s_prefix_while_its_values_fit` and `the_marks_share_one_set_of_decimals`
 (`src/meter/src/ui/scale.rs`).
 
-## Every range at its rating
+## Every range's digits
 
 The full scale of each range as the read-out shows it (Ohm for the ohm sign, u for micro):
 
@@ -117,20 +123,20 @@ The full scale of each range as the read-out shows it (Ohm for the ohm sign, u f
 | ACV | 10 V | `10.0000 V` | `10.000 V` |
 | ACV | 100 V | `100.000 V` | `100.00 V` |
 | ACV | 750 V | `750.00 V` | `750.0 V` |
-| DCI | 100 uA | `100.000 uA` | `100.00 uA` |
-| DCI | 1 mA | `1.00000 mA` | `1.0000 mA` |
-| DCI | 10 mA | `10.0000 mA` | `10.000 mA` |
-| DCI | 100 mA | `100.000 mA` | `100.00 mA` |
-| DCI | 1 A | `1.00000 A` | `1.0000 A` |
-| DCI | 3 A | `3.0000 A` | `3.000 A` |
-| DCI | 10 A | `10.0000 A` | `10.000 A` |
-| ACI | 100 uA | `100.000 uA` | `100.00 uA` |
-| ACI | 1 mA | `1.00000 mA` | `1.0000 mA` |
-| ACI | 10 mA | `10.0000 mA` | `10.000 mA` |
-| ACI | 100 mA | `100.000 mA` | `100.00 mA` |
-| ACI | 1 A | `1.00000 A` | `1.0000 A` |
-| ACI | 3 A | `3.0000 A` | `3.000 A` |
-| ACI | 10 A | `10.0000 A` | `10.000 A` |
+| DCI | 100 uA | `100.000 uA` | `100.000 uA` |
+| DCI | 1 mA | `1.00000 mA` | `1.00000 mA` |
+| DCI | 10 mA | `10.0000 mA` | `10.0000 mA` |
+| DCI | 100 mA | `100.000 mA` | `100.000 mA` |
+| DCI | 1 A | `1.00000 A` | `1.00000 A` |
+| DCI | 3 A | `3.0000 A` | `3.0000 A` |
+| DCI | 10 A | `10.0000 A` | `10.0000 A` |
+| ACI | 100 uA | `100.000 uA` | `100.000 uA` |
+| ACI | 1 mA | `1.00000 mA` | `1.00000 mA` |
+| ACI | 10 mA | `10.0000 mA` | `10.0000 mA` |
+| ACI | 100 mA | `100.000 mA` | `100.000 mA` |
+| ACI | 1 A | `1.00000 A` | `1.00000 A` |
+| ACI | 3 A | `3.0000 A` | `3.0000 A` |
+| ACI | 10 A | `10.0000 A` | `10.0000 A` |
 | 2WR | 100 Ohm | `100.000 Ohm` | `100.00 Ohm` |
 | 2WR | 1 kOhm | `1.00000 kOhm` | `1.0000 kOhm` |
 | 2WR | 10 kOhm | `10.0000 kOhm` | `10.000 kOhm` |
@@ -188,9 +194,9 @@ a run of hours for the Allan deviation; the Fluke alongside for linearity.
 SoC at 52-54 degrees). Our firmware through SCPI (`CONF`, `RATE`, `SAMP:COUN`, `READ?`), single readings
 (no filter): 200 readings a rate
 on DCV and 4WR, 100 (Slow 50) elsewhere, the first 5 of each set dropped. The table gives the readings' standard
-deviation in counts of the rating the read-out shows at that rate - 4.5 digits at Fast and Medium, 5.5 at Slow - and
-at Slow also in counts of 6.5 digits; the offset is the mean at Slow in 5.5-digit counts. A digit is honest while
-the scatter stays within half a count of it.
+deviation in counts of the rate's rating - 4.5 digits at Fast and Medium, 5.5 at Slow - and at Slow also in counts of
+6.5 digits; the offset is the mean at Slow in 5.5-digit counts. A digit is honest while the scatter stays within half
+a count of it.
 
 | Function | Range | Fast, 4.5 | Medium, 4.5 | Slow, 5.5 | Slow, 6.5 | Offset at Slow, 5.5 |
 |---|---|---|---|---|---|---|
@@ -259,6 +265,23 @@ What it says:
   3 A). The AC offsets are the RMS converter's floor on a shorted input (ACV 1 V 0.4 mV, ACI 1 mA about 1 uA,
   3 A and 10 A 0.6 mA).
 
+### Current's last digit at Medium and Fast
+
+The table above in counts of the 5.5 digits a current shows at every rate:
+
+| Function | Ranges | Fast | Medium |
+|---|---|---|---|
+| DCI | 100 uA to 100 mA | 1.5-1.8 | 1.0-1.3 |
+| DCI | 1 A to 10 A | 5.0-6.1 | 3.5-3.8 |
+| ACI | 100 uA to 100 mA | 0.4-0.6 | 0.3-0.5 |
+| ACI | 1 A to 10 A | 0.7-1.1 | 0.6-0.8 |
+
+- **Only AC current's small ranges stay at about the half count** asked for above. The digit is shown all the same
+  (decided 2026-12-27): a change too small for the digit before it shows there.
+- **With a current flowing** it is no worse: 5 A through an electronic load scattered 3.4 counts at Medium on 10 A
+  (2026-12-27).
+- **A steady last digit** takes Slow or an averaging filter.
+
 ### Capacitance's scatter
 
 2026-12-20, a "22 uF" electrolytic (20.59 uF on a Keysight) on the 100 uF range: 120 readings over two minutes, one a
@@ -282,8 +305,8 @@ gate of the counter (0.853 s and the cycle in progress, about 1 s apart -
 meter right after ours. The stock set up over its SCPI (port 5025): `CONF:<function> <range>` and the rate as
 `<function>:NPLC` 0.4, 5 and 20 (its Fast, Medium and Slow; AC has one rate). Each reading is one `READ?` of one sample,
 the next asked only after the stock's own reading interval (20, 60 and 340 ms; 100 ms on AC), a repeat of the previous
-answer dropped: 100, 80 and 40 a rate, 50 on AC. The table gives the standard deviation in counts of the rating the
-read-out shows (4.5 digits at Fast and Medium, 5.5 at Slow), ours (from the table above) / the stock's; on AC the
+answer dropped: 100, 80 and 40 a rate, 50 on AC. The table gives the standard deviation in counts of the rating
+(4.5 digits at Fast and Medium, 5.5 at Slow), ours (from the table above) / the stock's; on AC the
 stock's one rate stands under Slow.
 
 | Function | Range | Fast, 4.5: ours / stock | Medium, 4.5: ours / stock | Slow, 5.5: ours / stock |
@@ -395,6 +418,7 @@ and the stock's:
 | What | Where |
 |---|---|
 | The rating per rate and function | `Rate::resolution_halves`, `Rate::fixed_for` - `src/dmm/src/settings.rs` |
+| The digits the read-out shows | `Rate::shown_halves` - `src/dmm/src/settings.rs` |
 | Full scales, overrange, the converter's ceiling | `src/hal/src/dm858/range.rs` |
 | Places, resolution, prefix, sign, counters | `places`, `Places`, `read_parts`, `range_decimals`, `fixed`, `counter_places`, `range_prefix` - `src/meter/src/app/text.rs` |
 | The statistics, the axis prefix, the cursor | `push_trend` - `src/meter/src/ui/bind/charts.rs`, through `App::places` |

@@ -13,7 +13,7 @@
 //! not list for the model, an AC input below 5 % of its range, a capacitance without REL or below 10 % of its range,
 //! a frequency outside 20 Hz to 100 kHz. The terms the sheet's notes add are added (0.2 Ohm on 2-wire without REL,
 //! 0.02 mV for every volt above 500 V DC). One thing is ours and not Rigol's: at Medium and Fast, which the sheet does
-//! not cover, one and two counts of the coarser read-out are added for its resolution and scatter (measured,
+//! not cover, one and two counts of these rates' 4.5 digits are added for their resolution and scatter (measured,
 //! docs/resolution.md). Whether the meter has warmed up and is calibrated is the caller's to check.
 
 use opendm858_hal::dm858::model::Model;
@@ -148,17 +148,21 @@ pub struct Limit {
     /// What a note of the sheet adds, in base units, and which.
     pub added: f64,
     pub note: Note,
-    /// The counts of the read-out added at a rate the sheet does not cover: 0 at Slow, 1 at Medium, 2 at Fast.
+    /// The counts of the read-out added at a rate the sheet does not cover ([`rate_counts`]).
     pub counts: u8,
 }
 
-/// The counts added for a rate: none where the sheet's Slow applies or the function's rate is fixed.
+/// The counts of the read-out added for a rate: none where the sheet's Slow applies or the function's rate is fixed,
+/// else one of the rating's 4.5 digits at Medium and two at Fast. A current shows a digit more than its rating: the
+/// same amount is ten and twenty counts of its read-out.
 pub fn rate_counts(f: Function, rate: Rate) -> u8 {
-    match (Rate::fixed_for(f), rate) {
+    let of_the_rating = match (Rate::fixed_for(f), rate) {
         (Some(_), _) | (None, Rate::Slow) => 0,
         (None, Rate::Medium) => 1,
         (None, Rate::Fast) => 2,
-    }
+    };
+    let more_digits = (rate.shown_halves(f) - rate.resolution_halves(f)) / 2;
+    of_the_rating * 10u8.pow(u32::from(more_digits))
 }
 
 /// The specified limit of a measured value's error, or why the specification has none for it.
@@ -371,6 +375,14 @@ mod tests {
         // 1 kOhm at 4.5 digits reads to 0.1 Ohm
         near(of(DM858, F::Ohm4, 1, Rate::Medium, 470.0, false), 0.435 + 0.1);
         assert_eq!(rate_counts(F::Dcv, Rate::Slow), 0);
+        // 5 A on 10 A: the same 1 and 2 mA of 4.5 digits, in counts of the 5.5 a current shows
+        let at =
+            |rate| limit(&Measured { model: DM858, function: F::Dci, range: 6, rate, value: 5.0, rel: false }).unwrap();
+        let slow = at(Rate::Slow).value;
+        for (rate, amps, counts) in [(Rate::Slow, 0.0, 0), (Rate::Medium, 1e-3, 10), (Rate::Fast, 2e-3, 20)] {
+            assert!((at(rate).value - slow - amps).abs() < 1e-12, "{rate:?}");
+            assert_eq!(at(rate).counts, counts, "{rate:?}");
+        }
         for f in [F::Cont, F::Diode, F::Cap, F::Freq, F::Period, F::Sensor] {
             for rate in [Rate::Slow, Rate::Medium, Rate::Fast] {
                 assert_eq!(rate_counts(f, rate), 0, "{f:?} runs at the rate the manual fixes");

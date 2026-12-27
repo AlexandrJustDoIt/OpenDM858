@@ -26,7 +26,7 @@ pub fn reading_full_scale(f: Function, r: u8) -> f64 {
     range::reading_full_scale(f.wire(), r as i8)
 }
 
-/// One count of the read-out on range `r` at `rate`: the range's decade over the counts of the rate's digits, so a
+/// One count of the read-out on range `r` at `rate`: the range's decade over the counts of the digits it shows, so a
 /// range that is not a power of ten takes the decade above it (docs/resolution.md). Continuity and the diode read
 /// their fixed 1 kOhm and 2 V; not a number where a function has no range to count on (the counters, a sensor).
 pub fn resolution(f: Function, r: u8, rate: Rate) -> f64 {
@@ -40,7 +40,7 @@ pub fn resolution(f: Function, r: u8, rate: Rate) -> f64 {
         return f64::NAN;
     }
     let decade = (fs.log10() - 1e-9).ceil() as i32;
-    let counts = i32::from(rate.resolution_halves(f).saturating_sub(1) / 2);
+    let counts = i32::from(rate.shown_halves(f).saturating_sub(1) / 2);
     10f64.powi(decade - counts)
 }
 
@@ -244,6 +244,11 @@ mod tests {
         assert!(
             near(resolution(Function::Dci, 5, Rate::Slow), 1e-4)
                 && near(resolution(Function::Ohm2, 6, Rate::Slow), 1e3)
+        );
+        assert!(
+            near(resolution(Function::Dci, 6, Rate::Medium), 1e-4)
+                && near(resolution(Function::Aci, 0, Rate::Fast), 1e-9),
+            "a current reads to 5.5 digits at every rate"
         );
         assert!(near(resolution(Function::Cap, 0, Rate::Slow), 1e-13), "capacitance is 4.5 digits at any rate");
         assert!(
