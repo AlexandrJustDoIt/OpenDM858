@@ -4,7 +4,7 @@
 
 <p align="center">
   <a href="https://github.com/AlexandrJustDoIt/OpenDM858/releases/latest"><img src="https://img.shields.io/github/v/release/AlexandrJustDoIt/OpenDM858?color=blue" alt="The newest release"></a>
-  <a href="https://github.com/AlexandrJustDoIt/OpenDM858/actions/workflows/ci.yml"><img src="https://github.com/AlexandrJustDoIt/OpenDM858/actions/workflows/ci.yml/badge.svg" alt="The state of the tests"></a>
+  <a href="https://github.com/AlexandrJustDoIt/OpenDM858/actions/workflows/ci.yml"><img src="https://github.com/AlexandrJustDoIt/OpenDM858/actions/workflows/ci.yml/badge.svg?branch=develop" alt="The state of the tests"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/licence-GPL--2.0--or--later-blue" alt="Licence: GPL-2.0-or-later"></a>
 </p>
 
