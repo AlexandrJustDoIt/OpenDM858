@@ -62,6 +62,7 @@ enum Change {
     Noise(f64),
     Die(Option<f64>),
     SenseOpen(bool),
+    Calibrated(bool),
 }
 
 /// A handle on a simulator's inputs for another thread (the simulator itself runs in the core's): a change takes
@@ -102,6 +103,11 @@ impl SimRemote {
     /// Sense HI unwired: DC power with its volts at the load finds no drop it can trust.
     pub fn set_sense_open(&self, open: bool) {
         self.push(Change::SenseOpen(open));
+    }
+
+    /// Whether the meter has its calibration: without it every conversion comes from a nominal scale, and says so.
+    pub fn set_calibrated(&self, yes: bool) {
+        self.push(Change::Calibrated(yes));
     }
 
     fn push(&self, c: Change) {
@@ -276,6 +282,7 @@ pub struct SimConverter {
     die_found: Option<(u64, f64)>,
     /// Sense HI unwired (DC power with its volts at the load); the simulated load has no current path to drop
     sense_open: bool,
+    calibrated: bool,
     seen: Log,
     truth: Log,
     /// Ideal: every conversion not yet fetched; Dm858: the result register
@@ -323,6 +330,7 @@ impl SimConverter {
             die: None,
             die_found: None,
             sense_open: false,
+            calibrated: true,
             seen: Log::new(0.0),
             truth: Log::new(0.0),
             queue: VecDeque::new(),
@@ -601,6 +609,9 @@ impl SimConverter {
         if self.cfg.function == WireFunction::DcPower && self.cfg.power_sense && self.sense_open {
             flags.insert(ConvFlags::SENSE_OPEN);
         }
+        if !self.calibrated {
+            flags.insert(ConvFlags::UNCAL);
+        }
         if let Some(p) = power {
             // the amps' converter runs out, not the watts'
             let amps = if p.amps_rms.is_finite() { p.amps_rms } else { p.amps };
@@ -724,6 +735,7 @@ impl SimConverter {
                 }
                 Change::Level(v) => self.level = v,
                 Change::SenseOpen(open) => self.sense_open = open,
+                Change::Calibrated(yes) => self.calibrated = yes,
                 Change::ColdJunction(c) => {
                     self.cold_junction = c;
                     if self.cfg.function == WireFunction::Sensor {

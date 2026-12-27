@@ -485,8 +485,8 @@ export global Meter {
     in property <string> counter-other;
     // the power functions: what the watts came from, in the spec's place - the volts and the amps (DC their
     // means, AC their RMS), each a number right-aligned in the room of `power-shape` with its unit after it; AC
-    // power's power factor and apparent power under them; a reading without a number says why in their place (the
-    // word in the warning colour, what it means under it, a line each)
+    // power's power factor and apparent power under them; then why a reading has no number, or what is wrong with it
+    // (the word in the warning colour, what it means under it, a line each)
     in property <bool> power-column;
     in property <string> power-volts;
     in property <string> power-volts-unit;

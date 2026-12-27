@@ -75,7 +75,8 @@ the keys'. A button is 34 px high on the rail and 44 px in the content, and take
   "Overload" with the part past its limit (OL in its line: the amps over their range, or the volts over 40 V), or
   "Unsteady load" for a load that changes at 7 to 12 Hz, where the converters' rebuild cannot follow it: DC power
   keeps its means, which the converters measure whatever the load does; AC power loses its RMS, which come from the
-  same rebuild. In AC volts "Unsteady input" stands there for a signal slower than 20 Hz that the RMS converter cannot
+  same rebuild. Power without a calibration of its own keeps its numbers, with "Uncalibrated" under them and where to
+  measure it. In AC volts "Unsteady input" stands there for a signal slower than 20 Hz that the RMS converter cannot
   follow (from 13 Hz down).
   In DC volts, at its foot, the
   input impedance in effect: 10 MOhm on 100 mV and 1 V (the divider; more than 10 GOhm with Measurement > Input

@@ -31,6 +31,7 @@
 //!                       at the next switch of power's amplifiers to the inputs, write VV to register RR behind the
 //!                       front end's record of its writes: the guard of the start tried (diagnostics)
 //!   sense_hi open|wired   the simulated Sense HI: open, or on the load's minus
+//!   calibrated yes|no     the simulated meter with its calibration, or without one
 //!   tap X Y             touch tap at a pixel of the 1024 x 600 screen
 //!   settings PAGE       the settings on a section (measurement, calibration, display, sound, network, time, usb,
 //!                       updates, system, help, about) or a page under one (network/wifi, about/hardware,
@@ -679,6 +680,12 @@ fn command(app: &mut App, view: &mut dyn View, line: &str) -> Result<(), String>
             "open" => app.meter.set_sense_open(true)?,
             "wired" => app.meter.set_sense_open(false)?,
             other => return Err(format!("sense_hi: open or wired, not {other}")),
+        },
+        // a simulated meter without calibration: every reading from a nominal scale
+        "calibrated" => match arg(1)? {
+            "yes" => app.meter.set_calibrated(true)?,
+            "no" => app.meter.set_calibrated(false)?,
+            other => return Err(format!("calibrated: yes or no, not {other}")),
         },
         // the user's sensors: `usens load PATH` takes them from a file as the meter keeps them (sensors.txt),
         // `usens use ID` has SENSOR read by one

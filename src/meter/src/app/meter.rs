@@ -471,6 +471,13 @@ impl CoreMeter {
         Ok(())
     }
 
+    /// The simulated meter with its calibration, or without one.
+    pub fn set_calibrated(&mut self, yes: bool) -> Result<(), &'static str> {
+        let sim = self.sim.as_ref().ok_or("a meter without calibration is only for the simulated front end")?;
+        sim.set_calibrated(yes);
+        Ok(())
+    }
+
     /// The front end configured again: its own setup changed (the board's configuration version).
     pub fn reconfigure(&mut self) {
         let _ = self.call(Command::Reconfigure);

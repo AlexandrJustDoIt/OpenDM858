@@ -509,7 +509,8 @@ pub struct PowerText {
     /// AC power's power factor and apparent power, while the reading has a number
     pub pf: String,
     pub va: String,
-    /// why the reading has no number, in a word, and what it means, a line each; or the time left over 7 A
+    /// why the reading has no number, in a word, and what it means, a line each; or that power has no calibration
+    /// yet, and where to measure it; or the time left over 7 A
     pub why: String,
     pub means: Vec<String>,
 }
@@ -805,6 +806,8 @@ pub fn power_text(r: &Reading, rate: Rate) -> PowerText {
         ("Overload", vec![format!("peaks over {}", amount(range::peak_to(wire, index as i8)))])
     } else if volts_over {
         ("Overload", vec![format!("peaks over {volts} V")])
+    } else if r.status.contains(Status::UNCAL) {
+        ("Uncalibrated", vec!["Settings > Calibration".into()])
     } else {
         ("", Vec::new())
     };
@@ -1086,6 +1089,19 @@ mod power_tests {
         let t = power_text(&reading(Function::AcPower, 3, 0.47, AC, Status::NONE), Rate::Medium);
         assert_eq!((t.volts.0.as_str(), t.amps.0.as_str(), t.shape.as_str()), ("12.00", "45.00", "120.00"));
         assert_eq!((t.pf.as_str(), t.va.as_str()), ("PF 0.870", "0.540 VA"));
+    }
+
+    /// Nominal zeros and scales: the numbers stay, with the word for it; another reason comes first.
+    #[test]
+    fn power_without_its_calibration_says_so() {
+        let t = power_text(&reading(Function::DcPower, 3, 0.4247, DC, Status::UNCAL), Rate::Medium);
+        assert_eq!(t.text(), "5.02 V | 84.60 mA | Uncalibrated | Settings > Calibration");
+        let t = power_text(&reading(Function::AcPower, 3, 0.47, AC, Status::UNCAL), Rate::Medium);
+        assert_eq!(t.text(), "12.00 V | 45.00 mA | PF 0.870 | 0.540 VA | Uncalibrated | Settings > Calibration");
+        let over = PowerParts { amps: 0.15, ..DC };
+        let flags = Status::OVERLOAD | Status::UNCAL;
+        let t = power_text(&reading(Function::DcPower, 3, f64::NAN, over, flags), Rate::Medium);
+        assert_eq!(t.text(), "5.02 V | OL mA | Overload | amps over 120 mA");
     }
 
     #[test]

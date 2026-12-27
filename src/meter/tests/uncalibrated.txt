@@ -1,0 +1,32 @@
+# A meter without calibration reads on nominal scales: every function says so beside its reading - in the
+# specification's place, or in power's column, whose numbers stay - and the curtain as well.
+
+calibrated no
+input 5.02 0.0846
+press DCW
+expect function DCW
+frames 30
+expect power_column 5.02 V | 84.60 mA | Uncalibrated | Settings > Calibration
+shot target/test-shots/uncalibrated-dcw.png
+
+# AC power keeps its power factor and its apparent power, the word under them
+input 12 0 0.045
+press ACW
+expect function ACW
+frames 30
+expect power_column 12.00 V | 45.00 mA | PF 1.000 | 0.540 VA | Uncalibrated | Settings > Calibration
+shot target/test-shots/uncalibrated-acw.png
+
+input 5
+press DCV
+expect function DCV
+frames 30
+expect power_column none
+expect spec Uncalibrated | no calibration for this range
+expect message No calibration
+
+calibrated yes
+input 5.02 0.0846
+press DCW
+frames 30
+expect power_column 5.02 V | 84.60 mA
