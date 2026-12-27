@@ -124,7 +124,7 @@ come as `OPEN_DM_SCPI` and `OPEN_DM_VXI11`.
 
 ## Command reference
 
-<!-- generated from the command tables (src/dmm/src/scpi/reference.rs): edit those, not this -->
+<!-- generated from the command tables (src/app/dmm/src/scpi/reference.rs): edit those, not this -->
 
 ### Keysight Truevolt (the default)
 

@@ -1,11 +1,11 @@
 # The meter's UI
 
-How the screen of `opendm858` (`src/meter/`) is built: the model it shows, the Slint screens, the code between them,
+How the screen of `opendm858` (`src/app/meter/`) is built: the model it shows, the Slint screens, the code between them,
 how to add a screen, the fonts, and the scripts that test it.
 
 ## The parts
 
-- **The model** (`src/meter/src/app/`): `App` holds the meter's state - the measurement, the settings, the screen
+- **The model** (`src/app/meter/src/app/`): `App` holds the meter's state - the measurement, the settings, the screen
   (`Screen`), and what is open over it as one stack (`app/overlay.rs`: the lists, the settings, the curtain, the
   keyboard, the install question). What the settings hold - their sections, the groups in each and the rows - is
   `app/settings.rs`; the keyboards, one for each kind of value, `keyboard.rs`. Every input becomes an `Action`;
@@ -13,7 +13,7 @@ how to add a screen, the fonts, and the scripts that test it.
   FIFO all go this one way, and the UI never changes the state itself. What the curtain shows and does is here too:
   the messages (`messages.rs`), the sheet's way between shut and open (`sheet.rs`), the USB stick (`usb.rs`), the
   screenshot and the log on it (`files.rs`, `logger.rs`), the meter's own time (`clock.rs`).
-- **The screens** (`src/meter/ui/*.slint`), drawn by Slint's software renderer:
+- **The screens** (`src/app/meter/ui/*.slint`), drawn by Slint's software renderer:
 
   | File | What |
   |---|---|
@@ -34,7 +34,7 @@ how to add a screen, the fonts, and the scripts that test it.
   | `icons.slint` | the icons: the function keys' symbols, the status glyphs, the chevrons, the limit test's marks, the settings' sections' and the keyboard's backspace, the curtain's tiles' and messages' - drawn once into one image, of which the screen shows pieces (`Icon`) |
   | `fonts/` | Roboto (Apache 2.0), DSEG7 Classic and OpenDM858 Segments (SIL OFL), with their licences |
 
-- **Between them** (`src/meter/src/ui/`):
+- **Between them** (`src/app/meter/src/ui/`):
   - `mod.rs`: the platform - one window, the panel, no windowing system - and `SlintView`, which draws a frame,
     takes the touch and runs the actions it asked for.
   - `bind/`: the `App` into the `Meter` global, once a frame, a part of the screen at a time (below); a file for each
@@ -476,7 +476,7 @@ Display. In the rail's row the title - a section's name, a page's after it - wit
   taken), and its slope, -2 mV/K as it starts. Each row's note says what the sensor reads now, in the Sensor
   function.
 - **Tone** (Sound): the beeper's tone - 1, 2, 3 or 4 kHz, the stock's 2 kHz as it starts; a pick beeps once in it.
-  The driver's own ioctl sets it (`kernel/sunxi/modules/ord_gpio_ctl`, `0x40047809`, the stock's duty kept at every
+  The driver's own ioctl sets it (`src/kernel/sunxi/modules/ord_gpio_ctl`, `0x40047809`, the stock's duty kept at every
   tone); a driver without it beeps at 2 kHz whatever is picked.
 - **dB and dBm** (Measurement): the dB reference (a power in dBm, -120 to 120, 0 as the DM858 starts; SET 0 dB in
   the reading card takes it from the reading) and the reference resistance (2 to 8000 Ω, 600 Ω as it starts) that dBm
@@ -621,8 +621,8 @@ angle. The hand is an image Rust draws (the screen has no `Path`).
 3. Its title and text in `bind::page_text`: lines on a baseline, as notes, statistics, name-and-value rows or status
    lines (the `PageLine` kinds of `meter.slint`).
 4. If it needs a look of its own, a component in `pages.slint`, shown by a property of `Meter` that `bind/` sets.
-5. A script in `src/meter/tests/` that opens it, presses its buttons, checks the state with `expect` and takes a `shot`.
-   CI runs every script and keeps the shots as the `ui-shots` artifact.
+5. A script in `src/app/meter/tests/` that opens it, presses its buttons, checks the state with `expect` and takes a
+   `shot`. CI runs every script and keeps the shots as the `ui-shots` artifact.
 
 A setting is a `Row` of a group in `app/settings.rs` (above); a list is a `ListKind` (`app/overlay.rs`) with its
 items in `layout::list_items`, or in `layout::picks` for one that hangs under a settings row.
@@ -646,8 +646,8 @@ counter finds no signal. A step stands 100 ms in a script, and on the meter the 
 closest to it (eight, at 79.75 Hz): the live loop draws each step at once, as it draws a touch, so that every
 step stands as long as the others. The pattern is a character of OpenDM858 Segments: DSEG7's 8 cut into its seven
 segments, one character for each of the 128 patterns (U+E000 + the lit segments' bits: a 1, b 2, c 4, d 8, e 16,
-f 32, g 64), built by `src/meter/tools/segments-font.py` with DSEG7's metrics. Slint draws its outlines unhinted, so a
-pattern's segments are DSEG7's to the pixel (`ui/fonts.rs` tests it in the same rasterizer). The readout's `Digits`
+f 32, g 64), built by `src/app/meter/tools/segments-font.py` with DSEG7's metrics. Slint draws its outlines unhinted, so
+a pattern's segments are DSEG7's to the pixel (`ui/fonts.rs` tests it in the same rasterizer). The readout's `Digits`
 draw their cells in it with `segments` set. DSEG reserves its name under the SIL Open Font License: a modified
 version carries another.
 
@@ -769,11 +769,11 @@ added may be italic (0.2). The tests hold the frames to what a whole frame draws
 faces and over every span of the trend.
 
 The trend's columns are slots of time fixed in absolute time (`floor(t / dt)`), kept by `Columns` in
-`src/dmm/src/core/columns.rs` over the core's reading memory: a frame adds the readings that came since the last one,
-and moves the columns on when time passes a slot. Columns built anew - another span, a look back further than the chart
-is wide - come from `Blocks`, the memory in blocks of 16, 256 and 4096 readings kept as the readings come: a column is a
-few dozen blocks and the readings at its two ends, so a span of hours over a million readings is set in a frame
-([performance.md](performance.md), "The trend over hours"). The chart is drawn again when a column changed: once a
+`src/app/dmm/src/core/columns.rs` over the core's reading memory: a frame adds the readings that came since the last
+one, and moves the columns on when time passes a slot. Columns built anew - another span, a look back further than the
+chart is wide - come from `Blocks`, the memory in blocks of 16, 256 and 4096 readings kept as the readings come: a
+column is a few dozen blocks and the readings at its two ends, so a span of hours over a million readings is set in a
+frame ([performance.md](performance.md), "The trend over hours"). The chart is drawn again when a column changed: once a
 column holds a reading, every slot that passes moves the whole chart one pixel left, but a steady reading that already
 fills the chart moves nothing and redraws nothing. The trend and the histogram share one place; the histogram's labels
 are items (`trend-ylabels`, `trend-xlabels`), the trend's are drawn with it (above). Only the view on show is computed.
@@ -788,9 +788,9 @@ pictures. `tap X Y` touches a place, `press LABEL` the control with that accessi
 first line; a control without a text of its own has a name: `Menu`, `Limits`, `2nd function`), `drag` moves a
 finger; `expect` checks the state and stops the script with its line number when it is wrong.
 
-- `cargo test` in `src/meter/`: the model, the layout and the UI itself (a press runs its action, a held finger shows, a
-  frame draws only what changed, the brightness slider follows the finger, the keyboard types, the browser asks, a
-  long folder scrolls and a drag through it installs nothing, a touch on a dimmed screen only wakes it, a second
+- `cargo test` in `src/app/meter/`: the model, the layout and the UI itself (a press runs its action, a held finger
+  shows, a frame draws only what changed, the brightness slider follows the finger, the keyboard types, the browser
+  asks, a long folder scrolls and a drag through it installs nothing, a touch on a dimmed screen only wakes it, a second
   finger cancels a held-back press, two fingers magnify the values about the readings' average and pan nothing, the
   curtain's sheet follows a finger and every frame of its way is what a whole frame draws, a locked screen takes a hold
   on the handle alone).

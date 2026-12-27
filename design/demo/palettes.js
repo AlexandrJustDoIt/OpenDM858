@@ -1,7 +1,7 @@
 // Copyright (C) 2026 OpenDM858
 // SPDX-License-Identifier: GPL-2.0-or-later
 //
-// The palettes: each a set of colours by what they are for. The firmware's themes are these (src/meter/src/theme.rs
+// The palettes: each a set of colours by what they are for. The firmware's themes are these (src/app/meter/src/theme.rs
 // holds the same table, and its tests hold every pair that must be read to a contrast).
 //
 // bg the ground, bar the bars on it, panel a card, line a line on a card; btn a button and bl its outline; on what is

@@ -168,5 +168,6 @@ If none of these exist, use this recovery folder (that is exactly the case this 
 ## Reference
 
 - Boot layout and how the two loaders behave: [`docs/dm858-boot.md`](../../docs/dm858-boot.md)
-- Install/restore implementation: [`kernel/sunxi/emmc-install.sh`](../../kernel/sunxi/emmc-install.sh), [`kernel/sunxi/gel/do_extract.sh`](../../kernel/sunxi/gel/do_extract.sh)
+- Install/restore implementation: [`src/kernel/sunxi/emmc-install.sh`](../../src/kernel/sunxi/emmc-install.sh),
+  [`src/kernel/sunxi/gel/do_extract.sh`](../../src/kernel/sunxi/gel/do_extract.sh)
 - EEVblog discussion: <https://www.eevblog.com/forum/testgear/opendm858-an-open-firmware-for-the-rigol-dm858dm858e-bench-multimeter/>

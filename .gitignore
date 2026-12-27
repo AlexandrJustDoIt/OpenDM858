@@ -1,29 +1,29 @@
 # Rust build output
 target/
 
-# kernel/sunxi build artifacts
-kernel/sunxi/src/*
-!kernel/sunxi/src/busybox-armv7l
-kernel/sunxi/out/
-kernel/sunxi/initramfs.cpio.gz
-kernel/sunxi/kdgraphics
-kernel/sunxi/reboot-efex
-kernel/sunxi/.fel-tool/
-kernel/sunxi/.sunxi-tools-src/
-kernel/sunxi/__pycache__/
-kernel/sunxi/uboot/src/
-kernel/sunxi/uboot/out/
+# src/kernel/sunxi build artifacts
+src/kernel/sunxi/src/*
+!src/kernel/sunxi/src/busybox-armv7l
+src/kernel/sunxi/out/
+src/kernel/sunxi/initramfs.cpio.gz
+src/kernel/sunxi/kdgraphics
+src/kernel/sunxi/reboot-efex
+src/kernel/sunxi/.fel-tool/
+src/kernel/sunxi/.sunxi-tools-src/
+src/kernel/sunxi/__pycache__/
+src/kernel/sunxi/uboot/src/
+src/kernel/sunxi/uboot/out/
 
 # editor / OS
 __pycache__/
 *.swp
 .DS_Store
 
-# Fonts: only the bundled ones are committed (src/meter/ui/fonts: Roboto, Apache License 2.0; DSEG7, SIL OFL). Value
+# Fonts: only the bundled ones are committed (src/app/meter/ui/fonts: Roboto, Apache License 2.0; DSEG7, SIL OFL). Value
 # faces of your own go to /data/opendm858/fonts on the meter, never into the repository.
 *.ttf
 *.otf
-!src/meter/ui/fonts/*.ttf
+!src/app/meter/ui/fonts/*.ttf
 
 # editor lock files
 .~lock.*#

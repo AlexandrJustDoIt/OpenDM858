@@ -3,7 +3,7 @@
 //
 // Help's circuit drawings for current and power: a circuit with the meter in it, drawn from a small kit - the + rail
 // and GND symbols, the load, the meter's binding posts in its case, its red and black leads. An SVG's box is its
-// ink's, so a drawing's left edge is its caption's. The firmware draws the same (src/meter/src/ui/circuit.rs).
+// ink's, so a drawing's left edge is its caption's. The firmware draws the same (src/app/meter/src/ui/circuit.rs).
 'use strict';
 const HD = (() => {
   const RED = '#c8312b', BLACK = '#121214', RIM = '#6b6b72';

@@ -11,6 +11,9 @@ jobs:
   # rustup installs the Rust release rust-toolchain.toml pins, with clippy and the ARM target, at the first cargo
   rust:
     runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: src/app
     steps:
       - uses: actions/checkout@v7
       - uses: actions/cache@v6
@@ -19,10 +22,10 @@ jobs:
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
             ~/.cargo/git/db
-            target
-          key: rust-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
+            src/app/target
+          key: rust-${{ runner.os }}-${{ hashFiles('src/app/rust-toolchain.toml', 'src/app/Cargo.lock') }}
           restore-keys: rust-${{ runner.os }}-
-      # the workspace's crates (Cargo.toml at the root), in one build folder
+      # the workspace's crates (src/app/Cargo.toml), in one build folder
       - name: Format (rustfmt.toml)
         run: cargo fmt --all --check
       - name: Tests
@@ -39,30 +42,30 @@ jobs:
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
             ~/.cargo/git/db
-            target
-          key: ui-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
+            src/app/target
+          key: ui-${{ runner.os }}-${{ hashFiles('src/app/rust-toolchain.toml', 'src/app/Cargo.lock') }}
           restore-keys: ui-${{ runner.os }}-
       # each script drives its own simulated meter and keeps nothing on disk (no OPEN_DM_STATE_PATH), and their
       # pictures have names of their own, so the scripts run side by side, one per core
       - name: UI scripts
         run: |
-          cd src/meter && cargo build --locked
+          cd src/app/meter && cargo build --locked
           rm -rf target/test-shots && mkdir -p target/test-shots
-          ls tests/*.txt | xargs -P "$(nproc)" -n 1 ../../target/debug/opendm858 --script
+          ls tests/*.txt | xargs -P "$(nproc)" -n 1 ../target/debug/opendm858 --script
       - name: UI screenshots
         if: always()
         uses: actions/upload-artifact@v7
         with:
           name: ui-shots
-          path: src/meter/target/test-shots/*.png
+          path: src/app/meter/target/test-shots/*.png
           if-no-files-found: ignore
       - name: The meter for the DM858 (ARMv7)
         # ring (the updates' TLS crypto) compiles a little C for the target with the ARM GCC (.cargo/config.toml),
-        # which needs the ARM C library's headers too (kernel/sunxi/setup-host.sh installs the same two)
+        # which needs the ARM C library's headers too (src/kernel/sunxi/setup-host.sh installs the same two)
         run: |
           sudo apt-get update -q
           sudo apt-get install -y --no-install-recommends gcc-arm-linux-gnueabihf libc6-dev-armhf-cross
-          (cd src/meter && cargo check --locked --target armv7-unknown-linux-musleabihf)
+          (cd src/app/meter && cargo check --locked --target armv7-unknown-linux-musleabihf)
   # the installs, the boot and the front end's record: shell, Python and the host's C compiler only
   installs:
     runs-on: ubuntu-24.04
@@ -70,20 +73,20 @@ jobs:
       - uses: actions/checkout@v7
       - name: Shell syntax
         run: |
-          for f in kernel/sunxi/*.sh kernel/sunxi/uboot/*.sh; do sh -n "$f" || exit 1; done
-          bash -n kernel/sunxi/gel/do_extract.sh
-          python3 -m py_compile kernel/sunxi/mkboot.py
+          for f in src/kernel/sunxi/*.sh src/kernel/sunxi/uboot/*.sh; do sh -n "$f" || exit 1; done
+          bash -n src/kernel/sunxi/gel/do_extract.sh
+          python3 -m py_compile src/kernel/sunxi/mkboot.py
       - name: The boot layout, the image packer and the falcon address check
         run: |
-          sh kernel/sunxi/check-layout.sh
-          python3 -m py_compile kernel/sunxi/mkbootimg.py kernel/sunxi/build-gel.py
-          python3 -m unittest kernel/sunxi/test_mkbootimg.py
-          cc -Wall -Werror -o /tmp/test-falcon kernel/sunxi/uboot/test-falcon.c && /tmp/test-falcon
+          sh src/kernel/sunxi/check-layout.sh
+          python3 -m py_compile src/kernel/sunxi/mkbootimg.py src/kernel/sunxi/build-gel.py
+          python3 -m unittest src/kernel/sunxi/test_mkbootimg.py
+          cc -Wall -Werror -o /tmp/test-falcon src/kernel/sunxi/uboot/test-falcon.c && /tmp/test-falcon
       - name: The boot choice and the installs on fake disks (emmc-install.sh, the GEL install, build-gel.py)
-        run: sh kernel/sunxi/test-boot-choice.sh
+        run: sh src/kernel/sunxi/test-boot-choice.sh
       - name: Restarts and power-off through the front-panel MCU (meter-power.sh)
-        run: sh kernel/sunxi/test-meter-power.sh
+        run: sh src/kernel/sunxi/test-meter-power.sh
       - name: Power cuts and write errors at every write of every install and update (fake meters)
-        run: python3 kernel/sunxi/fuzz-installs.py --quick
+        run: python3 src/kernel/sunxi/fuzz-installs.py --quick
       - name: The front end's record and its drawing (docs/components/frontend.json)
         run: python3 docs/components/frontend.py --check

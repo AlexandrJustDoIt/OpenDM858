@@ -63,7 +63,7 @@ filled the grid (after 80 s); a range is the spread of several 5 s windows.
   With the value a model of cells and the bar graph a model of segments, a new reading redraws 29 000-50 000
   pixels: the digits that changed and the segments that changed. A frame where the trend takes a sample adds its
   image, 596 x 213 = 126 948 pixels, while ~20 changed: the trend's image is drawn whole.
-- The middle column is why the trend's grid and trace are drawn in `src/meter/src/ui/plot.rs`: Slint's software
+- The middle column is why the trend's grid and trace are drawn in `src/app/meter/src/ui/plot.rs`: Slint's software
   renderer rasterizes a path's whole outline again whenever any part of it is redrawn, and a noisy trace of ~600
   points cost ~35 ms a frame. With a short trace (the first seconds) the same build drew in ~20 ms at 51-63 %.
 - The Slint spike with a constant simulated input (`--input 0.0123`, only the trend's slow changes) ran at about
@@ -244,9 +244,9 @@ the columns built from each reading of the span and from blocks:
 
 A chart built anew read every reading of its span: a third of a second for hours at Fast, and a pinch through the
 spans one of those at every step. Its columns now come from the memory in blocks of 16, 256 and 4096 readings, kept
-as the readings come (`src/dmm/src/core/columns.rs`, `Blocks`): a span of hours is set in about what a span of seconds
-is, and a pan over hours costs what one over a minute does. A smooth pinch from 4 h - columns of another width at
-every frame, the span 5 % shorter each - is set in 16 ms and drawn in 8 ms a frame over the same readings: some 40
+as the readings come (`src/app/dmm/src/core/columns.rs`, `Blocks`): a span of hours is set in about what a span of
+seconds is, and a pan over hours costs what one over a minute does. A smooth pinch from 4 h - columns of another width
+at every frame, the span 5 % shorter each - is set in 16 ms and drawn in 8 ms a frame over the same readings: some 40
 frames a second.
 
 Fingers on the trend - a pan or a zoom at every frame - are set in 5.0-5.5 ms on the meter (`--ui-bench`, the trend
@@ -302,10 +302,10 @@ read every 10 s, room air, the meter closed on the bench.
 
 ## Cores
 
-Without `kernel/sunxi/patches/0015-r40-smp.patch` only cpu0 runs, and the boot's figures and those of 2026-12-08 above
-(drawing, temperature, memory) were taken so. The R40's device tree describes four cores without an `enable-method`: on
-this SoC mainline expects U-Boot's PSCI, which U-Boot installs only when it starts the kernel in non-secure mode, and
-ours starts in secure mode on both paths. The patch powers the cores up from the kernel instead.
+Without `src/kernel/sunxi/patches/0015-r40-smp.patch` only cpu0 runs, and the boot's figures and those of 2026-12-08
+above (drawing, temperature, memory) were taken so. The R40's device tree describes four cores without an
+`enable-method`: on this SoC mainline expects U-Boot's PSCI, which U-Boot installs only when it starts the kernel in
+non-secure mode, and ours starts in secure mode on both paths. The patch powers the cores up from the kernel instead.
 
 2026-12-08, RAM boot over FEL (`feature/r40-smp`), the installed app running beside a load test: one busy loop
 pinned to each core (`taskset 1/2/4/8`) for 60 s.

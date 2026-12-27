@@ -26,7 +26,7 @@ a supply rail and the register's output, with no driver: **they pull in when the
 
 ## What each function sets
 
-From the relay bytes (`src/hal/src/dm858/stock_config.rs`) and the table above:
+From the relay bytes (`src/app/hal/src/dm858/stock_config.rs`) and the table above:
 
 | Function | Range | Byte | RL5 (Q0): ohms source line | RL1 (Q1): V jack | RL3 (Q2) | Power relay (Q3): current goes to | RL2 (Q4): small shunt | U2027 (Q5) |
 |---|---|---|---|---|---|---|---|---|
@@ -99,7 +99,7 @@ cell straight across the jack - so gives more current once R21 is in, as it does
 
 R21 takes the jack's 10 A, but not for good: over 7 A Rigol gives it 30 s on and 30 s off. The meter cannot switch the
 current off, only choose the shunt it goes through. So it counts the 30 s down beside the reading ("Over 7 A: switch
-off in 24 s"), and back up while the current is under 7 A (`src/meter/src/app/large_current.rs`).
+off in 24 s"), and back up while the current is under 7 A (`src/app/meter/src/app/large_current.rs`).
 
 ## When the program is gone
 
@@ -107,9 +107,9 @@ The 595 holds its byte for as long as it has power, whatever becomes of the prog
 100 mA the power relay then stays pulled in, and the small shunts carry whatever current the circuit gives, with nobody
 there to move the range: with the program killed at 50 mA on the 100 mA range, the path was still 3.4 Ohm 12 s later.
 
-So the meter runs as two processes (`src/meter/src/guard.rs`). The guard starts the program and waits; the program tells
-it the relays' byte before each write, and four times a second from the measuring thread. When the program ends, or says
-nothing for 10 s, the guard writes the last byte with Q3 at 0: the current is on R21, the other relays stay.
+So the meter runs as two processes (`src/app/meter/src/guard.rs`). The guard starts the program and waits; the program
+tells it the relays' byte before each write, and four times a second from the measuring thread. When the program ends,
+or says nothing for 10 s, the guard writes the last byte with Q3 at 0: the current is on R21, the other relays stay.
 
 | The program, 50 mA on the 100 mA range | The current is on R21 | Then |
 |---|---|---|
