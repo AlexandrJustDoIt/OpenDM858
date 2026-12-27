@@ -569,10 +569,10 @@ fn power_row(cfg: &super::frontend::Config) -> Result<StockConfig, StockError> {
     // zero landed on one of two levels (docs/components/DCPower.md, AD2's reference). The amps read fewer counts there
     // by the reference's ratio (`power_drops_ad2rg`).
     set_reg_bits(&mut stock.hy3131, 0x26, AD2RG, 0);
-    // DC power: AD1 on Sense LO (PB<5>) against COM (PB<3>), set up as on DC volts' 1 V range - its rate, reference,
+    // DC power: AD1 on Sense HI (PB<2>) against COM (PB<3>), set up as on DC volts' 1 V range - its rate, reference,
     // input gain and pre-filter - so that range's calibration reads the drop with the volts at the load. It runs with
     // them at the jacks too: running, it moves AD2's zero some 30 counts, which the amps' zeros then hold either way.
-    // Its filter then stays on COM: an open Sense LO floats to AD1's rail
+    // Its filter then stays on COM: an open Sense HI may float to AD1's rail
     if cfg.function == super::frontend::WireFunction::DcPower {
         let dcv = row_for(&super::frontend::Config {
             function: super::frontend::WireFunction::Dcv,
@@ -598,9 +598,10 @@ fn power_row(cfg: &super::frontend::Config) -> Result<StockConfig, StockError> {
     Ok(stock)
 }
 
-/// R24's AD1 filter inputs for DC power's volts at the load: SAD1FP PB<5> (Sense LO), SAD1FN PB<3> (COM) - the
-/// datasheet's table, the stock's 4-wire rows taking Sense LO on PB<5>. `SAD1F_MASK` leaves SDIO (bit 3) as it is.
-const SENSE_AD1_INPUTS: u8 = 0xd5;
+/// R24's AD1 filter inputs for DC power's volts at the load: SAD1FP PB<2> (Sense HI), SAD1FN PB<3> (COM) - the
+/// datasheet's table, the stock's 4-wire rows taking Sense HI on PB<2>. Not Sense LO, PB<5>: Rigol allows that jack 2 V
+/// from LO, and a clip on the load's plus end puts the whole supply on it. `SAD1F_MASK` leaves SDIO (bit 3) as it is.
+const SENSE_AD1_INPUTS: u8 = 0xa5;
 const SAD1F_MASK: u8 = 0xf7;
 /// The same inputs both on PB<3>, COM: the filter at rest. The stock's rows that leave AD1 off have them on VDDA and
 /// VSSA, or both on SENSE.
@@ -663,7 +664,7 @@ pub const fn power_r34(xy: bool) -> u8 {
     ENAD3 | AD3RG | SDO23 | if xy { SVXI } else { 0 }
 }
 
-/// The writes that start AD2 and AD3 - and AD1, which DC power runs on Sense LO - on one clock edge
+/// The writes that start AD2 and AD3 - and AD1, which DC power runs on Sense HI - on one clock edge
 /// (docs/components/DCPower.md, Starting the converters): all off, SPHACAL and AD3's input set, the crystal stopped,
 /// all enabled, the crystal started - the first edge clocks them all. Without it they start at random against each
 /// other: AD2 and AD3 pair the samples of different instants, and AD1's phase against them moves its own zero and
@@ -878,10 +879,10 @@ mod tests {
     }
 
     /// DC power runs AD1 as DC volts' 1 V range runs it - its rate, reference, input gain and pre-filter - and leaves
-    /// the rest of AC current's row and the relays. With the volts at the load it is on Sense LO against COM, without
+    /// the rest of AC current's row and the relays. With the volts at the load it is on Sense HI against COM, without
     /// them on COM alone; AC power has none.
     #[test]
-    fn dc_power_at_the_load_runs_ad1_on_sense_lo() {
+    fn dc_power_at_the_load_runs_ad1_on_sense_hi() {
         use super::super::frontend::{Config, WireFunction, WireRate};
         use super::super::sensor::SensorType;
         let cfg = |function, range, power_sense| Config {

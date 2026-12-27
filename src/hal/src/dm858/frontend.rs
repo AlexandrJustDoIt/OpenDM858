@@ -116,7 +116,7 @@ pub struct Config {
     pub chop: bool,
     /// The DC volt input (ignored by the other functions).
     pub dcv_input: DcvInput,
-    /// DC power: the volts at the load - less the drop from Sense LO to COM, which AD1 reads beside the power
+    /// DC power: the volts at the load - less the drop from Sense HI to COM, which AD1 reads beside the power
     /// converters (ignored by the other functions).
     pub power_sense: bool,
 }
@@ -444,7 +444,7 @@ impl ConvFlags {
     /// The input lies below what the range measures (a capacitor too small for a charge ramp): no value, and a smaller
     /// range is the one to take.
     pub const UNDERRANGE: ConvFlags = ConvFlags(1 << 8);
-    /// DC power with its volts at the load: Sense LO reads more than the current path can drop - unwired, or on
+    /// DC power with its volts at the load: Sense HI reads a drop the current path cannot make - unwired, or on
     /// another point - so the volts at the load are not known.
     pub const SENSE_OPEN: ConvFlags = ConvFlags(1 << 9);
     /// Frequency and period, whose value says nothing of their range, the input's volts: the input is over this range,
@@ -557,7 +557,7 @@ pub struct PowerBlock {
     pub xy: bool,
     /// The peak hold's lowest and highest sample of AD2 (the amps) since the last block.
     pub peak: (i32, i32),
-    /// DC power with its volts at the load: AD1's latest count on Sense LO against COM.
+    /// DC power with its volts at the load: AD1's latest count on Sense HI against COM.
     pub sense: Option<i32>,
 }
 
@@ -576,18 +576,18 @@ pub struct PowerScales {
     pub volts_limit: f64,
     /// Both zeros and the volts' scale are the unit's own (the power calibration); otherwise nominal.
     pub calibrated: bool,
-    /// DC power with its volts at the load: how AD1 reads Sense LO.
+    /// DC power with its volts at the load: how AD1 reads Sense HI.
     pub sense: Option<SenseScale>,
 }
 
-/// DC power's drop from the load's minus to COM, as AD1 reads it on Sense LO set up as on DC volts' 1 V range: the
-/// count at 0 V and the volts a count by that range's calibration, and the most the current path drops an amp - the
-/// range's shunt, with room for the fuse, the current lead and their contacts.
+/// DC power's drop from the load's minus to COM, as AD1 reads it on Sense HI set up as on DC volts' 1 V range: the
+/// count at 0 V and the volts a count by that range's calibration, and the least and the most the current path drops
+/// an amp - the range's shunt alone, and with room for the fuse, the current lead and their contacts.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SenseScale {
     pub zero: f64,
     pub volts_per_count: f64,
-    pub ohms: f64,
+    pub ohms: (f64, f64),
 }
 
 impl Conversion {
@@ -677,7 +677,7 @@ pub struct PowerCounts {
     pub volts: f64,
     pub n: u32,
     pub range: i8,
-    /// DC power with its volts at the load: AD1's mean count on Sense LO over the recent updates.
+    /// DC power with its volts at the load: AD1's mean count on Sense HI over the recent updates.
     pub sense: Option<f64>,
 }
 

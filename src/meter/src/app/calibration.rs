@@ -1309,7 +1309,7 @@ impl App {
     }
 
     /// ZERO or MEASURE, and AGAIN: the step from its start - the zeros look at the inputs first, the scales read the
-    /// reference with the DC function; AD2's ratio only on fresh zeros. DC power runs without SENSE: Sense LO need not
+    /// reference with the DC function; AD2's ratio only on fresh zeros. DC power runs without SENSE: Sense HI need not
     /// be wired.
     pub(super) fn power_cal_run(&mut self) {
         let Some(job) = self.cal.power.as_ref().map(|s| s.job) else { return };

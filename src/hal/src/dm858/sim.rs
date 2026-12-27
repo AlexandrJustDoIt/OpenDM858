@@ -99,7 +99,7 @@ impl SimRemote {
         self.push(Change::Die(c));
     }
 
-    /// Sense LO unwired: DC power with its volts at the load finds no drop it can trust.
+    /// Sense HI unwired: DC power with its volts at the load finds no drop it can trust.
     pub fn set_sense_open(&self, open: bool) {
         self.push(Change::SenseOpen(open));
     }
@@ -272,7 +272,7 @@ pub struct SimConverter {
     /// is there
     die: Option<f64>,
     die_found: Option<(u64, f64)>,
-    /// Sense LO unwired (DC power with its volts at the load); the simulated load has no current path to drop
+    /// Sense HI unwired (DC power with its volts at the load); the simulated load has no current path to drop
     sense_open: bool,
     seen: Log,
     truth: Log,

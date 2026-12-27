@@ -58,7 +58,7 @@ pub enum Command {
     Reconfigure,
     /// The DC volt input impedance of the 100 mV and 1 V ranges: a new segment.
     InputZ(crate::settings::InputZ),
-    /// DC power's volts at the load, through Sense LO, or at the jacks: a new segment.
+    /// DC power's volts at the load, through Sense HI, or at the jacks: a new segment.
     PowerSense(bool),
     Filter(FilterSpec),
     /// The read-out's calculation. dB and dBm turn REL off: REL is in volts, they have their own reference.

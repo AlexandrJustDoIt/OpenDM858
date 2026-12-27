@@ -78,7 +78,7 @@ RL4 (Q6) is pulled in throughout - the 10 MOhm is on the input - but on 100 mV a
 - **The diode bridge clamps the small shunts**, from the fused current line to COM. R21 is outside it.
 - **The 4-wire sense jacks reach the chip directly**: Sense HI on PB<2>, Sense LO on PB<5>, by the stock's 4-wire
   rows (their AD1 inputs and OP1's against the 2-wire rows'); no relay and no divider - 10 V on Sense HI puts AD1 at
-  its rail. DC power's volts at the load read Sense LO ([DCPower.md](DCPower.md#the-volts-at-the-load)).
+  its rail. DC power's volts at the load read Sense HI ([DCPower.md](DCPower.md#the-volts-at-the-load)).
 
 ## What is not traced
 

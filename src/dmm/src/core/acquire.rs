@@ -53,7 +53,7 @@ pub struct Setup {
     pub chop: bool,
     /// The DC volt input impedance of the 100 mV and 1 V ranges.
     pub input_z: InputZ,
-    /// DC power: the volts at the load, less the drop to COM that AD1 reads on Sense LO.
+    /// DC power: the volts at the load, less the drop to COM that AD1 reads on Sense HI.
     pub power_sense: bool,
     pub filter: FilterSpec,
     pub quantity: Quantity,
@@ -849,7 +849,7 @@ impl<C: Converter> Acquisition<C> {
                 status.insert(Status::UNSTEADY | Status::OVERLOAD);
             }
             if c.flags.contains(ConvFlags::SENSE_OPEN) {
-                // DC power with its volts at the load: Sense LO unwired - no number for it, and why
+                // DC power with its volts at the load: Sense HI unwired - no number for it, and why
                 status.insert(Status::SENSE_OPEN | Status::OVERLOAD);
             }
             if c.flags.contains(ConvFlags::PEAKS_OVER) {

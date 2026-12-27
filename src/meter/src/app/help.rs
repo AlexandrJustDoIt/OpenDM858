@@ -162,7 +162,7 @@ pub fn power(topic: Topic) -> Help {
     let cap = if sense {
         (
             "The volts at the load".to_string(),
-            "HI and SENSE LO on the load\u{2019}s own two ends: the meter\u{2019}s own drop between A and LO stays out \
+            "HI and SENSE HI on the load\u{2019}s own two ends: the meter\u{2019}s own drop between A and LO stays out \
              of the watts"
                 .to_string(),
         )
@@ -174,7 +174,7 @@ pub fn power(topic: Topic) -> Help {
     };
     let idea = if sense {
         "As DC power, with the volts read at the load itself. Between A and LO the meter drops a little voltage, and \
-         HI to LO would count it with the load\u{2019}s: HI and SENSE LO on the load\u{2019}s own ends read the \
+         HI to LO would count it with the load\u{2019}s: HI and SENSE HI on the load\u{2019}s own ends read the \
          volts across the load alone, so the watts are the load\u{2019}s own."
             .to_string()
     } else {
@@ -201,7 +201,7 @@ pub fn power(topic: Topic) -> Help {
         },
         "Switch the circuit off.".to_string(),
         if sense {
-            "Volts at the load take four leads: one in HI and one in A (red), one in LO and one in SENSE LO (black)."
+            "Volts at the load take four leads: one in HI, one in A and one in SENSE HI (red), one in LO (black)."
         } else {
             "Power takes three leads: one in HI and one in A (red), one in LO (black)."
         }
@@ -209,7 +209,7 @@ pub fn power(topic: Topic) -> Help {
         "Open the circuit between the load and GND: unplug a wire, or free the load\u{2019}s GND end.".to_string(),
         "A to the load\u{2019}s free end, LO to the GND side. The meter now closes the circuit.".to_string(),
         if sense {
-            "HI to the load\u{2019}s +V end, SENSE LO to its GND end: on the load\u{2019}s own terminals.".to_string()
+            "HI to the load\u{2019}s +V end, SENSE HI to its GND end: on the load\u{2019}s own terminals.".to_string()
         } else {
             format!("HI to the {rail} side, where the load\u{2019}s other end is.")
         },

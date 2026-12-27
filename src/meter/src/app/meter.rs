@@ -458,12 +458,12 @@ impl CoreMeter {
         let _ = self.call(Command::InputZ(z));
     }
 
-    /// DC power's volts at the load, through Sense LO, or at the jacks.
+    /// DC power's volts at the load, through Sense HI, or at the jacks.
     pub fn set_power_sense(&mut self, on: bool) {
         let _ = self.call(Command::PowerSense(on));
     }
 
-    /// The simulated Sense LO: unwired, or on the load's minus.
+    /// The simulated Sense HI: unwired, or on the load's minus.
     pub fn set_sense_open(&mut self, open: bool) -> Result<(), &'static str> {
         let sim = self.sim.as_ref().ok_or("sense is only supported with the simulated front end")?;
         sim.set_sense_open(open);

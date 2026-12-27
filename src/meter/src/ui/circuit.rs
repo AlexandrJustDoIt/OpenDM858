@@ -6,7 +6,7 @@
 //! out of the gap's upper end and turns once into A; the black one leaves LO, runs along under A and turns down into
 //! the circuit at the gap's lower end. The current's heads sit on the leads only (none for AC, which goes both ways).
 //! Current's meter goes under the load or over it - the same current all along - power's under it only, HI from the
-//! +V side round the case and, at the load, SENSE LO from the load's GND end. Every position comes from here, in the
+//! +V side round the case and, at the load, SENSE HI from the load's GND end. Every position comes from here, in the
 //! drawing's own pixels; ui/circuit.slint draws them. An SVG's box was the ink's in the demo, and so is the scene's:
 //! its left edge is the leftmost ink, so the drawing starts where its caption does.
 
@@ -47,6 +47,8 @@ const POST_R: f32 = 10.0;
 const WORD: f32 = 12.0;
 const DX: f32 = 36.0;
 const DY: f32 = 42.0;
+/// The pitch between the rows with SENSE HI's lead running between them.
+const DY_SENSE: f32 = 50.0;
 const REACH: f32 = 112.0;
 const RUN: f32 = 30.0;
 const STUB: f32 = 18.0;
@@ -227,8 +229,9 @@ fn draw(topic: Topic, side: Side, load: &str) -> Kit {
     }
     // the posts where they are on the panel - the sense pair over the input's A, LO, HI - at the gap's height
     let ay = (gt + gb) / 2.0;
+    let sy = ay - if sense { DY_SENSE } else { DY };
     let (a, lo, hi, slo, shi) =
-        ((REACH, ay), (REACH + DX, ay), (REACH + 2.0 * DX, ay), (REACH + DX, ay - DY), (REACH + 2.0 * DX, ay - DY));
+        ((REACH, ay), (REACH + DX, ay), (REACH + 2.0 * DX, ay), (REACH + DX, sy), (REACH + 2.0 * DX, sy));
     // the case round them and their words, filled
     let left = REACH - POST_R - 12.0;
     let right = shi.0 + POST_R + 7.0 + text_width("SENSE", 10.0, true).ceil() + 10.0;
@@ -238,15 +241,18 @@ fn draw(topic: Topic, side: Side, load: &str) -> Kit {
     // the leads: the red an L into A, the black out of LO, along, and down into the circuit
     k.lead(&[(0.0, gt), (0.0, ay), a], role::RED, LEAD_W);
     k.lead(&[lo, (lo.0, gb), (0.0, gb), (0.0, gb + TAIL)], role::BLACK, LEAD_W);
-    // power: HI from the +V side, out over the case and into HI from its right; SENSE LO from the load's GND end
+    // power: HI from the +V side, out over the case and into HI from its right; SENSE HI from the load's GND end,
+    // between the rows of posts and up into it
     if power {
         let (yh, xr) = (9.0, right + 18.0);
         k.lead(&[(0.0, yh), (xr, yh), (xr, ay), hi], role::RED, LEAD_W);
         k.dot(0.0, yh, 3.5, role::RED);
     }
     if sense {
-        k.lead(&[(0.0, slo.1), slo], role::BLACK, 2.5);
-        k.dot(0.0, slo.1, 3.0, role::LABEL);
+        // midway between the sense posts' feet and the tops of the input posts' words
+        let y = (sy + POST_R + ay - POST_R - 3.0 - WORD) / 2.0;
+        k.lead(&[(0.0, y), (shi.0, y), shi], role::RED, 2.5);
+        k.dot(0.0, y, 3.0, role::RED);
     }
     // the current's way, on the leads only: in at A, out at LO (AC goes both ways: none)
     if !ac {
@@ -257,8 +263,8 @@ fn draw(topic: Topic, side: Side, load: &str) -> Kit {
     k.post(a.0, a.1, "A", 1);
     k.post(lo.0, lo.1, "LO", 2);
     k.post(hi.0, hi.1, "HI", if power { 1 } else { 0 });
-    k.post(slo.0, slo.1, "LO", if sense { 2 } else { 0 });
-    k.post(shi.0, shi.1, "HI", 0);
+    k.post(slo.0, slo.1, "LO", 0);
+    k.post(shi.0, shi.1, "HI", if sense { 1 } else { 0 });
     k.text(shi.0 + POST_R + 7.0, shi.1, "SENSE", 10.0, true, role::DIM, Anchor::Start, Base::Middle);
     k
 }
@@ -391,7 +397,7 @@ mod tests {
         }
     }
 
-    /// Current's two drawings share one height; power's has HI lit and its lead, and SENSE LO only at the load.
+    /// Current's two drawings share one height; power's has HI lit and its lead, and SENSE HI only at the load.
     #[test]
     fn pairs_line_up_and_power_lights_its_posts() {
         let pair = figures(Topic::Dci, "Load");
@@ -400,9 +406,9 @@ mod tests {
         for (topic, sense) in [(Topic::DcPower, false), (Topic::DcPowerSense, true), (Topic::AcPower, false)] {
             let scene = &figures(topic, "Load")[0];
             let lit: Vec<i32> = scene.posts.iter().map(|p| p.lit).collect();
-            assert_eq!(lit, vec![1, 2, 1, if sense { 2 } else { 0 }, 0], "{topic:?}");
+            assert_eq!(lit, vec![1, 2, 1, 0, i32::from(sense)], "{topic:?}");
             let reds = scene.paths.iter().filter(|p| p.role == role::RED).count();
-            assert_eq!(reds, 2, "A's lead and HI's");
+            assert_eq!(reds, 2 + usize::from(sense), "A's lead and HI's, SENSE HI's");
         }
     }
 

@@ -322,7 +322,7 @@ pub struct PowerWatch {
     xx: Option<f64>,
     /// the recent updates' means over the AGND zero, measuring (Debug::PowerCounts)
     recent: Vec<(f64, f64)>,
-    /// DC power with its volts at the load: AD1's counts on Sense LO in the recent updates, and whether it stood at its
+    /// DC power with its volts at the load: AD1's counts on Sense HI in the recent updates, and whether it stood at its
     /// rail in the latest
     drops: Vec<f64>,
     sense_rail: bool,
@@ -341,11 +341,13 @@ pub struct PowerWatch {
 
 /// Updates the counts over the AGND zero are the mean of (1.7 s).
 const COUNTS_OVER: usize = 32;
-/// DC power with its volts at the load: the updates the drop is the mean of (0.4 s - AD1 converts about every 26 ms,
-/// so each update finds one), what a drop may stray past the current path's (its zero and noise, AD1's offset with
-/// the power converters running), and AD1's rail on DC volts' 1 V set-up (about 1.40 V).
-const DROPS_OVER: usize = 8;
-const SENSE_SLACK_V: f64 = 0.02;
+/// DC power with its volts at the load: the updates whose drop is held against the current path (0.5 s - AD1 converts
+/// about every 26 ms, so each update finds one) and those it is taken from, what a drop may stray under and past the
+/// path's (its zero and noise, the amps' zero, AD1's offset with the power converters running), and AD1's rail on DC
+/// volts' 1 V set-up (about 1.40 V).
+const DROPS_OVER: usize = 9;
+const DROPS_TAKEN: usize = 2;
+const SENSE_SLACK_V: (f64, f64) = (0.003, 0.02);
 const AD1_RAIL: i32 = 8_300_000;
 /// Conversions whose power the band is weighed against (13.7 s): the load's power over several of its cycles, not
 /// the part of one a window of the band holds.
@@ -399,7 +401,7 @@ impl PowerWatch {
         })
     }
 
-    /// DC power with its volts at the load: AD1's mean count on Sense LO over the recent updates.
+    /// DC power with its volts at the load: AD1's mean count on Sense HI over the recent updates.
     pub fn sense_count(&self) -> Option<f64> {
         (!self.drops.is_empty()).then(|| self.drops.iter().sum::<f64>() / self.drops.len() as f64)
     }
@@ -539,6 +541,29 @@ impl PowerWatch {
         (rail || noisy).then_some(Suspect { y: b.y, noise: b.yy, zero_noise: self.zero_noise, again: false })
     }
 
+    /// DC power with its volts at the load: the drop from the load's minus to COM as AD1 reads it on Sense HI, and
+    /// whether Sense HI is open: AD1 at its rail, or a drop the current path cannot make - less than its shunt alone,
+    /// more than its ohms, or against the current. AD1 has a change of the drop an update before the means have it,
+    /// through their low-pass filter: the newest code waits.
+    fn sense_drop(&self) -> Option<(f64, bool)> {
+        let sc = self.scales.sense?;
+        let codes = self.drops.split_last()?.1;
+        let volts = |codes: &[f64]| (codes.iter().sum::<f64>() / codes.len() as f64 - sc.zero) * sc.volts_per_count;
+        let taken = codes.get(codes.len().checked_sub(DROPS_TAKEN)?..)?;
+        // the path against the amps of as many updates: a step of the current among these moves the two means apart by
+        // up to an update's share
+        let over = &self.recent[self.recent.len().saturating_sub(codes.len())..];
+        let amps = over.iter().map(|p| (p.0 - self.scales.amps_offset) * self.scales.amps_per_count);
+        let (low, high) = amps.clone().fold((f64::MAX, f64::MIN), |(l, h), a| (l.min(a), h.max(a)));
+        let n = over.len() as f64;
+        let through = amps.sum::<f64>() / n;
+        let apart = sc.ohms.1 * (high - low) / n;
+        let least = sc.ohms.0 * through.abs() - SENSE_SLACK_V.0 - apart;
+        let most = sc.ohms.1 * through.abs() + SENSE_SLACK_V.1 + apart;
+        let open = self.sense_rail || !(least..=most).contains(&(volts(codes) * through.signum()));
+        Some((volts(taken), open))
+    }
+
     /// A conversion from an update on X times Y: the rebuilt mean products with the true zeros taken out.
     fn conversion(&mut self, b: &PowerBlock) -> Option<Out> {
         let xy = self.rebuild.xy(b.upper as f64)?;
@@ -552,15 +577,11 @@ impl PowerWatch {
         let amps = (x - x0) * s.amps_per_count;
         let mut watts = power * s.amps_per_count * s.volts_per_count;
         let mut flags = ConvFlags::NONE;
-        // DC power with its volts at the load: less the drop from the load's minus to COM that AD1 reads on Sense LO,
-        // the watts less what the current puts into it; Sense LO open when AD1 stands at its rail, or reads a drop the
-        // current path cannot make - more than its ohms at the amps, or against the current
-        if let (Some(sc), Some(count)) = (s.sense, self.sense_count()) {
-            let drop = (count - sc.zero) * sc.volts_per_count;
+        // DC power with its volts at the load: less the drop to COM, the watts less what the current puts into it
+        if let Some((drop, open)) = self.sense_drop() {
             volts -= drop;
             watts -= drop * amps;
-            let most = sc.ohms * amps.abs() + SENSE_SLACK_V;
-            if self.sense_rail || drop.abs() > most || drop * amps.signum() < -SENSE_SLACK_V {
+            if open {
                 flags.insert(ConvFlags::SENSE_OPEN);
             }
         }
@@ -942,7 +963,7 @@ mod tests {
         wrong: (u32, Box<dyn Fn(f64) -> f64>),
         /// the starts made again (`Act::Restart`)
         restarts: u32,
-        /// AD1's count on Sense LO in every block (DC power with its volts at the load)
+        /// AD1's count on Sense HI in every block (DC power with its volts at the load)
         sense: Option<i32>,
     }
 
@@ -1028,12 +1049,13 @@ mod tests {
         assert_eq!(o.flags, ConvFlags::NONE);
     }
 
-    /// DC power with its volts at the load: the drop AD1 reads on Sense LO comes off the volts, and the current times
-    /// it off the watts; a drop the current path cannot make - more than its ohms at the amps, against the current,
-    /// AD1 at its rail - is Sense LO open.
+    /// DC power with its volts at the load: the drop AD1 reads on Sense HI comes off the volts, and the current times
+    /// it off the watts; a drop the current path cannot make - less than its shunt alone, more than its ohms, against
+    /// the current, AD1 at its rail - is Sense HI open.
     #[test]
     fn dc_power_at_the_load_takes_the_drop_off() {
-        let sc = super::super::frontend::SenseScale { zero: 18_221.0, volts_per_count: 1.0 / 5_947_824.0, ohms: 3.5 };
+        let sc =
+            super::super::frontend::SenseScale { zero: 18_221.0, volts_per_count: 1.0 / 5_947_824.0, ohms: (2.7, 4.5) };
         let s = PowerScales { sense: Some(sc), ..scales() };
         // 4.5 V and 9.57 mA over the true zeros
         let (x, y) = (300.0 + 147.0 + 9830.0, 1700.0 + 486.0 + 56007.0);
@@ -1052,14 +1074,47 @@ mod tests {
         assert!((o.parts.volts - (volts - d)).abs() < 1e-5, "{o:?}");
         assert!((o.watts - (volts - d) * amps).abs() < 1e-8, "{} W", o.watts);
         assert_eq!(o.flags, ConvFlags::NONE);
-        assert_eq!(run(code(3.6 * amps + 0.025)).flags, ConvFlags::SENSE_OPEN, "more than the path's ohms");
+        assert_eq!(run(code(4.5 * amps + 0.021)).flags, ConvFlags::SENSE_OPEN, "more than the path's ohms");
+        assert_eq!(run(code(2.7 * amps - 0.002)).flags, ConvFlags::NONE, "the shunt alone");
+        assert_eq!(run(code(0.0)).flags, ConvFlags::SENSE_OPEN, "nothing dropped: Sense HI at COM");
         assert_eq!(run(code(-0.03)).flags, ConvFlags::SENSE_OPEN, "against the current");
         assert_eq!(run(8_388_607).flags, ConvFlags::SENSE_OPEN, "AD1 at its rail");
         let mut bench = Bench::new(move |_| x, move |_| y);
         let mut w = PowerWatch::new(false, scales());
         bench.sense = Some(code(1.0));
         let o = *bench.run(&mut w, START_DROP as usize + ZERO_TAKE + SWITCH_DROP as usize + 24).last().unwrap();
-        assert!((o.parts.volts - volts).abs() < 1e-5, "no scale for Sense LO: the volts at the jacks");
+        assert!((o.parts.volts - volts).abs() < 1e-5, "no scale for Sense HI: the volts at the jacks");
+    }
+
+    /// The current comes on and goes off: AD1 has the drop's change at once, the means an update or two later. No
+    /// reading says Sense HI open for it, and from the third update on the volts are the load's.
+    #[test]
+    fn the_drop_goes_with_a_step_of_the_current() {
+        let sc = super::super::frontend::SenseScale { zero: 0.0, volts_per_count: 1.0 / 5_947_824.0, ohms: (2.7, 4.5) };
+        let s = PowerScales { sense: Some(sc), ..scales() };
+        let (x0, y0) = (300.0 + s.amps_offset, 1700.0 + s.volts_offset);
+        // no current, then 95.7 mA and the 325 mV they drop in the current path, then none: 4.5 V at the load
+        let (amps, volts) = (98_300.0, 56007.0 * s.volts_per_count);
+        let drop = 3.4 * amps * s.amps_per_count;
+        for ahead in 0..=1 {
+            let mut w = PowerWatch::new(false, s);
+            let mut bench = Bench::new(move |_| x0, move |_| y0 + 56007.0);
+            bench.sense = Some(0);
+            bench.run(&mut w, START_DROP as usize + ZERO_TAKE + SWITCH_DROP as usize + 24);
+            for on in [true, false] {
+                bench.sense = Some(if on { (drop / sc.volts_per_count).round() as i32 } else { 0 });
+                let mut outs = bench.run(&mut w, ahead);
+                let (x, y) = if on { (amps, drop / s.volts_per_count) } else { (0.0, 0.0) };
+                bench.x = Box::new(move |_| x0 + x);
+                bench.y = Box::new(move |_| y0 + 56007.0 + y);
+                outs.extend(bench.run(&mut w, 24));
+                for (n, o) in outs.into_iter().enumerate() {
+                    let which = format!("on {on}, {ahead} ahead, conversion {n}: {o:?}");
+                    assert!(!o.flags.contains(ConvFlags::SENSE_OPEN), "{which}");
+                    assert!(n < 3 || (o.parts.volts - volts).abs() < 0.01 * drop, "{which} for {volts} V");
+                }
+            }
+        }
     }
 
     #[test]

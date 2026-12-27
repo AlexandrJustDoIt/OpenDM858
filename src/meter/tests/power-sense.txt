@@ -1,5 +1,5 @@
 # DC power's volts at the load: SENSE at the reading card's foot, in DC power only, lit while it is on and kept
-# when another function comes between; Sense LO open (the simulated lead off) leaves the volts and the watts without
+# when another function comes between; Sense HI open (the simulated lead off) leaves the volts and the watts without
 # a number, and says why. The simulated load has no current path to drop, so the volts read alike either way.
 
 input 5.02 0.0846
@@ -16,11 +16,11 @@ frames 30
 expect power_column 5.02 V | 84.60 mA
 shot target/test-shots/power-sense.png
 
-sense_lo open
+sense_hi open
 frames 30
-expect power_column OL V | 84.60 mA | Sense LO open | wire it to the load's | minus, or SENSE off
+expect power_column OL V | 84.60 mA | Sense HI open | wire it to the load's | minus, or SENSE off
 shot target/test-shots/power-sense-open.png
-sense_lo wired
+sense_hi wired
 frames 30
 expect power_column 5.02 V | 84.60 mA
 

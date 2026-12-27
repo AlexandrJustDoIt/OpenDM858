@@ -328,7 +328,7 @@ pub struct Settings {
     pub chop: bool,
     /// The DC volt input impedance of the 100 mV and 1 V ranges.
     pub input_z: InputZ,
-    /// DC power: the volts at the load, through Sense LO.
+    /// DC power: the volts at the load, through Sense HI.
     pub power_sense: bool,
 }
 
