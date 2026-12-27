@@ -163,5 +163,11 @@ The meters find releases by themselves (`src/meter/src/ota.rs`, the Updates sett
   a new key or a new kind of line, which they skip, never another meaning for an old one.
 - **The update** is the asset `OpenDM858Update.GEL`. A release without it - or without the SHA-256 GitHub lists for
   every asset - is never offered; a download that does not match it is not installed.
-- **The notes** (the release's text) are what *What's new* shows on the meter.
+- **The notes** (the release's text) are for the people who use the meter, on GitHub and under *What's new* on its
+  screen. First what the version brings, in two or three sentences. Then, as far as there is something to say: *Before
+  you update* (what to do or to know first), *New*, *Corrected readings* (what read wrong, when and by how much, so that
+  earlier measurements can be judged), *Improved*, *Installing*, *Files*. A point starts with its subject in bold, says
+  what is different at the meter and ends with its pull request. Names, and changes to nothing but the code, the docs
+  or CI, stay out. The meter shows headings, paragraphs and simple lists, nothing else, and GitHub breaks a line where
+  the file does: a paragraph or a point is one line.
 - Drafts are never offered.
