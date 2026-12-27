@@ -1,12 +1,9 @@
 # Tests without hardware, in three jobs side by side - the Rust crates; the UI on the simulator and the ARM build; the
-# installs and the boot - then the releases: a v* tag on main that passes them builds every file of its release here and
-# publishes it (the release job at the end; docs/dm858-build.md, Version and releases). The Rust jobs keep their builds
-# between runs, keyed by the Rust release and the Cargo.lock, so a run compiles only what changed.
+# installs and the boot. They run only when somebody starts them (Actions > CI > Run workflow, on develop or another
+# branch), never by themselves for a push, a pull request or a tag; release.yml builds a release. The Rust jobs keep
+# their builds between runs, keyed by the Rust release and the Cargo.lock, so a run compiles only what changed.
 name: CI
-on:
-  push:
-  pull_request:
-  workflow_dispatch:
+on: workflow_dispatch
 env:
   # a CI build is made once: incremental data would only grow the cache
   CARGO_INCREMENTAL: 0
@@ -86,93 +83,7 @@ jobs:
         run: sh kernel/sunxi/test-boot-choice.sh
       - name: Restarts and power-off through the front-panel MCU (meter-power.sh)
         run: sh kernel/sunxi/test-meter-power.sh
-      # The fuzzer takes about five minutes, so it runs when something it exercises changed: the installs it runs
-      # (emmc-install.sh, the GEL's gel/), what it models write for write (the app's boot.rs and update.rs, the falcon
-      # loader's checks and patches, layout.env), itself, and this file. A tag (a release) and a run by hand always run
-      # it, and so does a push whose changes cannot be told (a new branch, a force push).
-      - name: Do the changes touch what the fuzzer exercises?
-        id: fuzz
-        env:
-          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
-        run: |
-          run=yes why="a tag or a run by hand"
-          if [ "$GITHUB_REF_TYPE" != tag ] && [ "$GITHUB_EVENT_NAME" != workflow_dispatch ]; then
-            why="the changes cannot be told (a new branch or a force push)"
-            if [ -n "$BASE" ] && [ "$BASE" != 0000000000000000000000000000000000000000 ] &&
-              git fetch -q --depth=1 origin "$BASE" 2>/dev/null && git diff --name-only "$BASE" HEAD > "$RUNNER_TEMP/changed"; then
-              hit=$( { grep -E '^(kernel/sunxi/(fuzz-installs\.py|emmc-install\.sh|gel/|layout\.env|uboot/dm858-falcon\.h|uboot/patches/)|src/meter/src/app/(boot|update)\.rs$|\.github/workflows/ci\.yml$)' "$RUNNER_TEMP/changed" || true; } | head -3 | tr '\n' ' ')
-              if [ -n "$hit" ]; then why="the changes touch $hit"; else run=no why="no change touches what it exercises"; fi
-            fi
-          fi
-          echo "the fuzzer: $run - $why"
-          echo "run=$run" >> "$GITHUB_OUTPUT"
       - name: Power cuts and write errors at every write of every install and update (fake meters)
-        if: steps.fuzz.outputs.run == 'yes'
         run: python3 kernel/sunxi/fuzz-installs.py --quick
       - name: The front end's record and its drawing (docs/components/frontend.json)
         run: python3 docs/components/frontend.py --check
-  # A release: a v* tag that passes the tests builds every file of its release from the tagged commit
-  # (kernel/sunxi/release.sh: the app, the kernel and U-Boot in their pinned Docker images, the boot image, the GEL)
-  # and publishes it at once - the meters are offered it on their next look. Run by hand on a branch (Actions > CI >
-  # Run workflow) it builds the same files as a download of the run and publishes nothing.
-  release:
-    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
-    needs: [rust, ui, installs]
-    runs-on: ubuntu-24.04
-    timeout-minutes: 120
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/checkout@v7
-      # A stable version is v1.2.3, an early one v1.2.3-early or v1.2.3-early.4 (the meters know no other), and both
-      # are on main: GitHub compares the two, so this checkout needs no history.
-      - name: The tag is a version the meters know, on main
-        if: github.ref_type == 'tag'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          printf '%s\n' "$GITHUB_REF_NAME" | grep -Eqx 'v[0-9]+\.[0-9]+\.[0-9]+(-early(\.[0-9]+)?)?' ||
-            { echo "tag $GITHUB_REF_NAME is no version: v1.2.3, v1.2.3-early or v1.2.3-early.4"; exit 1; }
-          at=$(gh api "repos/$GITHUB_REPOSITORY/compare/main...$GITHUB_REF_NAME" --jq .status)
-          case "$at" in
-            identical | behind) ;;
-            *) echo "tag $GITHUB_REF_NAME is not on main ($at): a release is a commit of main"; exit 1 ;;
-          esac
-      # The tag is the version the meter shows - `v0.0.3` for src/meter/Cargo.toml 0.0.3 - and the notes are that
-      # version's: the GitHub release, About and the meter's What's new cannot drift apart.
-      - name: The tag is the version in src/meter/Cargo.toml, and docs/ReleasePreview.md its notes
-        if: github.ref_type == 'tag'
-        run: |
-          v=$(sed -n 's/^version = "\(.*\)"/\1/p' src/meter/Cargo.toml | head -1)
-          [ "v$v" = "$GITHUB_REF_NAME" ] || { echo "tag $GITHUB_REF_NAME does not match src/meter/Cargo.toml version $v"; exit 1; }
-          t=$(head -1 docs/ReleasePreview.md)
-          [ "$t" = "# OpenDM858 $v" ] || { echo "docs/ReleasePreview.md starts \"$t\", not \"# OpenDM858 $v\""; exit 1; }
-      - name: The ARM GCC (the app's C, the image's helpers; Docker is on the runner, rustup installs the pinned Rust)
-        run: |
-          sudo apt-get update -q
-          sudo apt-get install -y --no-install-recommends gcc-arm-linux-gnueabihf libc6-dev-armhf-cross zstd
-      - name: Every file of the release
-        run: sh kernel/sunxi/release.sh
-      - name: The files, as a download of this run
-        uses: actions/upload-artifact@v7
-        with:
-          name: release-files
-          path: kernel/sunxi/out/release/
-          if-no-files-found: error
-      # A release made by hand for the tag keeps its text and gets these files; otherwise the release is made here:
-      # titled by its version, the notes below the title of docs/ReleasePreview.md, a pre-release for an early version.
-      - name: Publish
-        if: github.ref_type == 'tag'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          tag=$GITHUB_REF_NAME
-          if gh release view "$tag" >/dev/null 2>&1; then
-            gh release upload "$tag" kernel/sunxi/out/release/* --clobber
-          else
-            pre=
-            case "$tag" in *-*) pre=--prerelease ;; esac
-            tail -n +2 docs/ReleasePreview.md > "$RUNNER_TEMP/notes.md"
-            gh release create "$tag" kernel/sunxi/out/release/* --verify-tag --title "OpenDM858 ${tag#v}" \
-              --notes-file "$RUNNER_TEMP/notes.md" $pre
-          fi

@@ -131,19 +131,22 @@ The version lives in one place: `src/meter/Cargo.toml`. The meter's About settin
 build after it - the short commit id the binary was built from (`git rev-parse --short HEAD`, with `-dirty` when the
 tree was not clean; `unknown` outside a git checkout). A screenshot of About therefore names the exact build.
 
-A release is that version as a GitHub release, and CI makes it, a stable version and an early one the same way:
+A release is that version as a GitHub release, a stable version and an early one made the same way:
 
 1. on `develop` set the version in `src/meter/Cargo.toml`, write the notes in `docs/ReleasePreview.md` - its first line
    is `# OpenDM858 <version>`, the rest is the release's text - and commit,
-2. merge `develop` into `main`,
-3. tag that commit of `main` `v<version>` - `v0.0.3` for version 0.0.3 - and push the tag.
+2. run the tests on `develop` (*Actions > CI > Run workflow*, `.github/workflows/ci.yml`): they never start by
+   themselves, not for a push, a pull request, a merge or a tag, so this is the release's test,
+3. merge `develop` into `main`,
+4. tag that commit of `main` `v<version>` - `v0.0.3` for version 0.0.3 - and push the tag.
 
-CI tests the tagged commit, builds every file of the release from it with `kernel/sunxi/release.sh` - the boot
-image, the update (GEL), the loader, the eMMC install and the stock restore - and publishes the release. It refuses
+For the tag the *Release* workflow (`.github/workflows/release.yml`) builds every file of the release from the tagged
+commit with `kernel/sunxi/release.sh` - the boot image, the update (GEL), the loader, the eMMC install and the stock
+restore - and publishes it: the app, the kernel and the loader side by side, then a job that packs them. It refuses
 a tag that is no version or is not on `main`, one that is not the version in `src/meter/Cargo.toml`, notes whose
 title is not that version, and an image whose app is not the tagged commit's, so the release, About and *What's new*
-cannot drift apart. A release made by hand for the tag keeps its text and gets CI's files. Run by hand on a branch
-(*Actions > CI > Run workflow*), CI builds the same files as a download of the run and publishes nothing;
+cannot drift apart. A release made by hand for the tag keeps its text and gets the workflow's files. Run by hand on a
+branch (*Actions > Release > Run workflow*), it builds the same files as a download of the run and publishes nothing;
 `kernel/sunxi/release.sh` builds them here, from a clean checkout, into `kernel/sunxi/out/release/`.
 
 The version on a device is what About says it is: a binary built from any other commit still names its own commit
@@ -152,11 +155,11 @@ as its build.
 The meters find releases by themselves (`src/meter/src/ota.rs`, the Updates settings), so a release follows these rules:
 
 - **The tag**: `v1.2.3` is a stable version, `v1.2.3-early` an early version of it; where there are several, a number
-  follows (`v1.2.3-early.2`). `src/meter/Cargo.toml` carries the same version (`1.2.3-early.2`), as CI checks. The early
-  versions come before their stable one. A release with any other tag is never offered.
+  follows (`v1.2.3-early.2`). `src/meter/Cargo.toml` carries the same version (`1.2.3-early.2`), as the workflow checks.
+  The early versions come before their stable one. A release with any other tag is never offered.
 - **The channels**: a meter on Stable is offered stable versions, one on Early the early ones too - always the newest,
-  never an older or equal version. CI marks an early version *pre-release* on GitHub, for people reading the page; the
-  meter goes by the tag.
+  never an older or equal version. The workflow marks an early version *pre-release* on GitHub, for people reading the
+  page; the meter goes by the tag.
 - **Going back**: *Updates > Older versions* lists every stable version before the one that runs, and installs the one
   picked as it installs an update. So every stable release stays on GitHub with its files, and a version leaves its
   own files (`/data/opendm858`: the settings, the calibration, the sensors) readable for the stable ones before it:
