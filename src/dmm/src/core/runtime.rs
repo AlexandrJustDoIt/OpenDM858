@@ -4,7 +4,8 @@
 //! The core on its own thread: one acquisition thread owns the front end and the instrument; the screen, the SCPI
 //! servers and the web page talk to it through a [`CoreHandle`] - commands in, snapshots and the memory out - so
 //! nothing they do (a slow frame, a busy socket) can make it miss a conversion. The thread sleeps until the next
-//! conversion is due or a command comes; `on_start` runs on it first (the meter raises it to real-time priority there).
+//! conversion is due or a command comes; `on_start` runs on it first (the meter raises it to real-time priority there),
+//! and `on_turn` at each of its turns, ten a second or more whatever the front end does (the meter tells its guard).
 
 use std::sync::mpsc::{self, RecvTimeoutError, Sender, TryRecvError};
 use std::sync::{Arc, Condvar, Mutex};
@@ -210,12 +211,19 @@ impl<C: Converter + Send> Core for SteppedCore<C> {
     }
 }
 
-/// Starts the core on `fe` with `setup`, running, on a thread of its own; `on_start` runs on that thread first, and
-/// the beeper tells `sound` from it.
-pub fn spawn<C, F>(fe: C, setup: Setup, on_start: F, sound: Option<Sound>) -> Result<CoreHandle, FrontEndError>
+/// Starts the core on `fe` with `setup`, running, on a thread of its own; `on_start` runs on that thread first and
+/// `on_turn` at each of its turns, and the beeper tells `sound` from it.
+pub fn spawn<C, F, T>(
+    fe: C,
+    setup: Setup,
+    on_start: F,
+    mut on_turn: T,
+    sound: Option<Sound>,
+) -> Result<CoreHandle, FrontEndError>
 where
     C: Converter + Send + 'static,
     F: FnOnce() + Send + 'static,
+    T: FnMut() + Send + 'static,
 {
     let memory = Arc::new(Memory::new(CAPACITY));
     let clock = Instant::now();
@@ -252,6 +260,7 @@ where
             };
             on_start();
             loop {
+                on_turn();
                 loop {
                     match rx.try_recv() {
                         Ok(msg) => handle(&mut inst, msg),
@@ -313,7 +322,7 @@ mod tests {
     #[test]
     fn a_command_returns_once_the_snapshot_shows_it() {
         // SCPI's READ? arms the model and looks at the snapshot straight after: it must not see the one before
-        let core = spawn(SimConverter::new(Profile::Ideal, 1), Setup::default(), || {}, None).unwrap();
+        let core = spawn(SimConverter::new(Profile::Ideal, 1), Setup::default(), || {}, || {}, None).unwrap();
         for i in 0..600 {
             let rate = [Rate::Fast, Rate::Medium, Rate::Slow][i % 3];
             core.call(Command::Rate(rate)).unwrap();
@@ -330,7 +339,7 @@ mod tests {
             let _ = tx.send((on, thread::current().name().map(String::from)));
         });
         let setup = Setup { function: Function::Cont, ..Setup::default() };
-        let core = spawn(sim, setup, || {}, Some(sound)).unwrap();
+        let core = spawn(sim, setup, || {}, || {}, Some(sound)).unwrap();
         let (on, name) = rx.recv_timeout(Duration::from_secs(2)).expect("a beep on a closed contact");
         assert!(on);
         assert_eq!(name.as_deref(), Some("core"));
@@ -349,7 +358,7 @@ mod tests {
         let flag = Arc::clone(&started);
         let setup = Setup { range: Range::Index(2), rate: Rate::Fast, ..Setup::default() };
         let hook = move || flag.store(true, Ordering::Relaxed);
-        let core = spawn(Shared858 { sim, lost: Arc::clone(&lost) }, setup, hook, None).unwrap();
+        let core = spawn(Shared858 { sim, lost: Arc::clone(&lost) }, setup, hook, || {}, None).unwrap();
         let first = core.wait(None, Duration::from_secs(2)).expect("a reading within 2 s");
         let next = core.wait(Some(first.seq), Duration::from_secs(2)).expect("and another");
         assert!(next.seq > first.seq);

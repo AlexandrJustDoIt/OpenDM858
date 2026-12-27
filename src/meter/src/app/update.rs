@@ -16,7 +16,10 @@ pub(super) fn install_package(pkg: &Path) -> Result<String, String> {
     if std::env::var_os("OPEN_DM_NO_INSTALL").is_some() {
         return Err("installs are off in this run (OPEN_DM_NO_INSTALL)".into());
     }
-    install_package_on(&BootDisk::meter(), pkg, Path::new("/tmp/opendm858-update"))
+    let install = || install_package_on(&BootDisk::meter(), pkg, Path::new("/tmp/opendm858-update"));
+    #[cfg(target_os = "linux")]
+    let install = || crate::guard::while_writing(install);
+    install()
 }
 
 /// Install an update on the meter `d`, unpacking a package in `tmp`: the loader of its release first (kept in the

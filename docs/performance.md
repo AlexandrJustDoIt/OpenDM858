@@ -403,7 +403,8 @@ first frame of three starts each, the rest 25 s after a start; the PMIC's writes
   the same speed to `scaling_max_freq` and `scaling_min_freq` to hold one. The CPU rail is the AXP221's DCDC2:
   `i2cget -f -y 0 0x34 0x22 b` gives n, the rail is 600 + 20 n mV.
 - **Draw times** grow with the app's run time: compare runs at the same time after start.
-- **Memory:** `grep -E 'VmRSS|VmHWM' /proc/$(pidof opendm858)/status`.
+- **Memory:** `for p in $(pidof opendm858); do grep -E 'VmRSS|VmHWM' /proc/$p/status; done`: the program and, much
+  smaller, its guard.
 - **Size:** `zstd -19 -c opendm858 | wc -c` for what the boot image carries.
 - On the meter, a test build runs from `/tmp` (RAM) next to the installed one: stop the installed app, start the
   test build with the same arguments, and start the installed app again afterwards. Nothing is written to the

@@ -15,8 +15,9 @@ use std::sync::Arc;
 
 /// Continuous measurement and redraw, like a running meter, until killed (SIGTERM/SIGINT). `--input` and `--function`
 /// set the initial state; with `display` it is shown on the panel (`kms`). Works with simulated or hardware front end.
-/// With `OPEN_DM_UI_STATS=1` it reports its drawing every 5 s.
-pub(super) fn live(display: bool, input: Option<&str>, function: Option<&str>, hw: HwOpts) {
+/// With `OPEN_DM_UI_STATS=1` it reports its drawing every 5 s. `crashed`: what happened to the program before this one,
+/// when the guard started it again (guard.rs).
+pub(super) fn live(display: bool, input: Option<&str>, function: Option<&str>, hw: HwOpts, crashed: Option<String>) {
     let started = std::time::Instant::now();
     let mut display = display.then(|| Display::open(None)).and_then(|d| match d {
         Ok(d) => Some(d),
@@ -38,6 +39,9 @@ pub(super) fn live(display: bool, input: Option<&str>, function: Option<&str>, h
         // and so is the network: the wire follows the cable between the meter's socket and a USB adapter's
         app.watch_wire();
         app.watch_wifi();
+    }
+    if let Some(what) = crashed {
+        app.note(app::Severity::Error, format!("The meter's program {what} and was started again"), None);
     }
     // the curtain's sheet moves on the running meter (a script has it open or shut in one step)
     app.animate = true;

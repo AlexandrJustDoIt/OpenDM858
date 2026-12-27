@@ -38,6 +38,10 @@ pub trait Shift595: Send {
     fn write_byte(&mut self, byte: u8) -> Result<(), FrontEndError>;
 }
 
+/// Q3, the power relay: pulled in, the current goes through the small shunts of the ranges up to 100 mA, released
+/// through R21, the 9 mOhm one (docs/components/FrontEnd.md).
+pub const POWER_RELAY: u8 = 0x08;
+
 impl Shift595 for Box<dyn Shift595> {
     fn write_byte(&mut self, byte: u8) -> Result<(), FrontEndError> {
         (**self).write_byte(byte)
