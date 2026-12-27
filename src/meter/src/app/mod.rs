@@ -683,9 +683,14 @@ impl App {
         }
     }
 
-    /// The simulated input of the power functions: volts on the V jack, amps through the current jack.
+    /// The simulated input of the power functions: volts on the V jack, amps through the current jack, DC and AC alike.
     pub fn set_power_input(&mut self, volts: f64, amps: f64) {
-        if let Err(e) = self.meter.set_power_input(volts, amps) {
+        self.set_power_currents(volts, amps, amps);
+    }
+
+    /// The same with a DC of `dc` and an AC of `ac` amps RMS in the current: AC power reads the RMS of both.
+    pub fn set_power_currents(&mut self, volts: f64, dc: f64, ac: f64) {
+        if let Err(e) = self.meter.set_power_input(volts, dc, ac) {
             self.toast = e.into();
         }
     }

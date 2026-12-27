@@ -11,7 +11,7 @@ expect power_column 5.02 V | 84.60 mA
 shot target/test-shots/power-dcw.png
 
 # AC power: the RMS, the power factor and the apparent power
-input 12 0.045
+input 12 0 0.045
 press ACW
 expect function ACW
 frames 30
@@ -26,7 +26,7 @@ press RESET
 expect section energy
 
 # past 100 mA autorange goes on to the 1 A range (one current jack, the 9 mOhm shunt from 1 A); the range list
-input 5 0.15
+input 5 0 0.15
 frames 30
 expect power_column 5.00 V | 0.1500 A | PF 1.000 | 0.75 VA
 press AUTO

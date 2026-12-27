@@ -163,6 +163,7 @@ impl<F: FrontEnd> Polled<F> {
             flags,
             aux,
             power: None,
+            peak: raw.peak,
             count: raw.count,
             truth: None,
         };
@@ -287,6 +288,7 @@ impl FrontEnd for Fixed {
             duty_pct: None,
             internal_temp_c: None,
             peaks_over: false,
+            peak: None,
             unsteady: false,
             extrapolated: false,
             under: false,

@@ -50,7 +50,7 @@ press Energy
 expect section energy
 frames 60
 shot target/test-shots/wiki-power-energy.png
-input 12 0.045
+input 12 0 0.045
 press ACW
 expect function ACW
 press Trend

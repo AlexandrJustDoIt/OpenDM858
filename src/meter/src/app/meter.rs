@@ -176,14 +176,13 @@ impl CoreMeter {
         Ok(())
     }
 
-    /// The power functions' input: `volts` on the V jack, `amps` through the current jack - every function reads the
-    /// volts, the current functions (and power's amps) the amps.
-    pub fn set_power_input(&mut self, volts: f64, amps: f64) -> Result<(), &'static str> {
+    /// The power functions' input: `volts` on the V jack, a DC of `dc` and an AC of `ac` amps RMS through the current
+    /// jack - every function reads the volts, the current functions their part, AC power's amps the RMS of both.
+    pub fn set_power_input(&mut self, volts: f64, dc: f64, ac: f64) -> Result<(), &'static str> {
         let sim = self.sim.as_ref().ok_or("input is only supported with the simulated front end")?;
         sim.set_all(volts);
-        for f in [Function::Dci, Function::Aci] {
-            sim.set_input(f.wire(), amps);
-        }
+        sim.set_input(Function::Dci.wire(), dc);
+        sim.set_input(Function::Aci.wire(), ac);
         self.input = volts;
         Ok(())
     }

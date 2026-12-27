@@ -90,6 +90,17 @@ pub fn overloads_shown(f: Function, r: u8, v: f64) -> bool {
     v.is_nan() || v.abs() > shown_to(f, r)
 }
 
+/// How much of a converter's end the peaks may take for autorange to go down to a range: they may grow.
+pub const PEAK_ROOM: f64 = 0.8;
+
+/// The lowest range whose converter takes a current that goes `peak` from zero, with room to spare; 0 for a conversion
+/// without one.
+pub fn takes(f: Function, peak: Option<f64>) -> u8 {
+    let top = auto_top(f);
+    let fits = |r: u8, p: f64| p <= PEAK_ROOM * range::peak_to(f.wire(), r as i8);
+    peak.map_or(0, |p| (0..top).find(|&r| fits(r, p)).unwrap_or(top))
+}
+
 /// The highest range autorange takes: a function's top - for the current functions and power the range a search starts
 /// on, so a large current never meets the small shunts.
 pub fn auto_top(f: Function) -> u8 {
@@ -198,6 +209,16 @@ mod tests {
         assert!(overloads(Function::Acv, 1, 1.21) && !overloads(Function::Acv, 1, 1.19));
         assert_eq!(autorange(Function::Acv, 2, 1.04, false), 2, "1.04 V is over 1 V's full scale: it stays on 10 V");
         assert_eq!(autorange(Function::Acv, 2, 0.99, false), 1);
+    }
+
+    /// The peaks a current's range takes: AD2's end, 2.5 times AC current's full scale and three times that for power
+    /// from 1 A up, less the room.
+    #[test]
+    fn a_range_takes_a_currents_peaks_with_room() {
+        let aci = |p| takes(Function::Aci, Some(p));
+        assert_eq!([aci(0.0), aci(0.19), aci(0.21), aci(1.9), aci(2.1)], [0, 3, 4, 4, 5]);
+        assert_eq!([0.19, 0.21, 5.9, 6.1, 100.0].map(|p| takes(Function::DcPower, Some(p))), [3, 4, 4, 5, 6]);
+        assert_eq!((takes(Function::Dci, Some(9.0)), takes(Function::Aci, None)), (0, 0), "nothing to go by");
     }
 
     #[test]

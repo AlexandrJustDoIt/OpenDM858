@@ -104,7 +104,10 @@ sheet's 120 %); AC volts 10 V has AD2's counts of 1 V but its front end is not m
   swing clips; AC 10 V to 14 V RMS.
 - **Then:** the 10 V ranges set by hand to their measured end, as 100 mV and 1 V.
 
-### AC current's crest
+### DC current's pulses on the small shunts
 
-AC current reads through the same RMS converter as AC volts and likely clips a high crest the same way; its rows
-have no peak hold yet. To find out on a current source with pulses, then the same watch.
+DC current up to 100 mA reads pulses low once they pass about 0.4 A, where the input's diode bridge starts to take a
+part of the current, and says nothing of it: pulses from 10 mA to 0.5 A, a tenth of the time, read 52 mA of their 59 mA
+on 100 mA, by autorange too. On 1 A they read right, and up to 0.3 A on 100 mA. AD1 has no peak hold, and AD2 beside it
+moves its reading. To find out: a look with AC current's row now and then, or when a reading moves; and what the stock
+shows.
