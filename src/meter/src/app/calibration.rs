@@ -211,7 +211,7 @@ impl CalRange {
     /// - DC volts both ways, AC volts up.
     pub fn places(self) -> &'static [f64] {
         match (self.function, self.range) {
-            (Function::Dcv, 0 | 1) => &[1.3, -1.3],
+            (Function::Dcv, 0..=2) => &[1.3, -1.3],
             (Function::Acv, 0 | 1) => &[1.3],
             _ => &[],
         }

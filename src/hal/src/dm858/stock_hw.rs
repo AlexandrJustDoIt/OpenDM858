@@ -436,8 +436,8 @@ fn decode_points_as(
         dbg.push_str(&format!("cal={path} ref={refv:.6} v=inf"));
         return Some((f64::INFINITY, true));
     }
-    // a range set by hand shows to where its converter is measured linear (the DC volt 100 mV and 1 V ranges past
-    // their overrange); autorange keeps to the overrange (the core's ranges)
+    // a range set by hand shows to where its converter is measured linear (the DC volt ranges to 10 V past their
+    // overrange); autorange keeps to the overrange (the core's ranges)
     let overload = v.abs() > fs * range::shown_to(config.function, config.range);
     dbg.push_str(&format!("cal={path} ref={refv:.6} max_ref={max_ref:.6} fs={fs:.6} v={v:.6} ov={overload}"));
     Some((v, overload))
@@ -448,9 +448,10 @@ fn past_the_points(config: &Config, count: f64, user: &UserCal) -> bool {
     cal_file_of(config).and_then(|(f, r)| load_cal_points(f, r, user)).is_some_and(|(pts, _, _)| outside(count, &pts))
 }
 
-/// Beyond the calibration: past the outermost points and past the data sheet's overrange - the 100 mV and 1 V ranges'
-/// 120 to 140 % set by hand. Up to the overrange the data sheet's accuracy holds over the points' outer segment carried
-/// on, as the stock reads it (the 10 V range's top point is 10 V exactly, so a 10 V input sat on its edge).
+/// Beyond the calibration: past the outermost points and past the data sheet's overrange - the 120 to 140 % the lower
+/// volt ranges show set by hand (`range::shown_to`). Up to the overrange the data sheet's accuracy holds over the
+/// points' outer segment carried on, as the stock reads it (the 10 V range's top point is 10 V exactly, so a 10 V input
+/// sat on its edge).
 fn beyond_calibration(config: &Config, count: f64, value: f64, user: &UserCal) -> bool {
     past_overrange(config, value) && past_the_points(config, count, user)
 }

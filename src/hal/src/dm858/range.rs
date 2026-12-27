@@ -137,14 +137,14 @@ pub fn peak_doubt(range: i8) -> (f64, f64) {
 }
 
 /// What a range set by hand shows, as a share of its full scale: where its converter is measured linear past the
-/// overrange (docs/dm858-measurement.md), else the overrange or the converter's ceiling. The DC volt 100 mV and 1 V
-/// ranges are to 140 % - within 0.1 mV of a straight line there, their converter's counts ending just past it (at
-/// 143 mV; between 1.40 and 1.42 V) - and so are the AC volt 100 mV and 1 V ranges, within 0.02 % of a straight line
-/// for a sine (against the range over them). Autorange keeps to the overrange; between the two a reading is outside
-/// the data sheet.
+/// overrange (docs/dm858-measurement.md), else the overrange or the converter's ceiling. The DC volt ranges to 10 V are
+/// to 140 % - 100 mV and 1 V within 0.1 mV of a straight line there, their converter's counts ending just past it (at
+/// 143 mV; between 1.40 and 1.42 V), 10 V within 1 mV of the 100 V range, ending after 14.6 V - and so are the AC volt
+/// 100 mV and 1 V ranges, within 0.02 % of a straight line for a sine (against the range over them). Autorange keeps to
+/// the overrange; between the two a reading is outside the data sheet.
 pub fn shown_to(function: WireFunction, range: i8) -> f64 {
     match (function, range) {
-        (WireFunction::Dcv | WireFunction::Acv, 0 | 1) => 1.4,
+        (WireFunction::Dcv, 0..=2) | (WireFunction::Acv, 0 | 1) => 1.4,
         _ => overrange(function, range).min(ceiling(function, range)),
     }
 }
@@ -153,13 +153,14 @@ pub fn shown_to(function: WireFunction, range: i8) -> f64 {
 mod tests {
     use super::*;
 
-    /// What a range set by hand shows: 140 % where measured (DC volts 100 mV and 1 V), else the overrange - or the
-    /// converter's ceiling where that is lower, or full scale on a top range.
+    /// What a range set by hand shows: 140 % where measured (DC volts to 10 V, AC volts to 1 V), else the overrange -
+    /// or the converter's ceiling where that is lower, or full scale on a top range.
     #[test]
     fn a_range_set_by_hand_shows_to_its_measured_end() {
         assert_eq!(shown_to(WireFunction::Dcv, 0), 1.4);
         assert_eq!(shown_to(WireFunction::Dcv, 1), 1.4);
-        assert_eq!(shown_to(WireFunction::Dcv, 2), 1.2, "10 V: not measured past the generator's 10 V");
+        assert_eq!(shown_to(WireFunction::Dcv, 2), 1.4);
+        assert_eq!(shown_to(WireFunction::Dcv, 3), 1.2, "100 V: the data sheet's 120 %");
         assert_eq!(shown_to(WireFunction::Dcv, 4), 1.0, "the top range has no overrange");
         assert_eq!(shown_to(WireFunction::Acv, 0), 1.4, "AC volts 100 mV and 1 V: measured to 140 % on a sine");
         assert_eq!(shown_to(WireFunction::Acv, 1), 1.4);

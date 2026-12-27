@@ -95,8 +95,8 @@ the keys'. A button is 34 px high on the rail and 44 px in the content, and take
   limit test is a tab of the section (below); the rail has no TRIGGER
   (RUN, SINGLE and HOLD are there; the panel's TRIG key takes one reading, as SINGLE does). Across the card's foot
   the bar graph: continuous, from zero to the newest conversion, the limits as lines on it. Its scale runs to where
-  the range overloads; the DC and AC volt 100 mV and 1 V ranges' run on to the 140 % they show when set by hand, that
-  last part in the track's darker shade and the fill orange there. On an overload the whole track is red - and for
+  the range overloads; those of DC volts to 10 V and AC volts to 1 V run on to the 140 % they show when set by hand,
+  that last part in the track's darker shade and the fill orange there. On an overload the whole track is red - and for
   300 ms after a conversion with peaks over its range, so the conversions between a clipped swing's peaks, which
   look sound and are not, never show. The power functions' scale is in watts, to where their amps overload at the
   volts' 40 V; DC power's from the centre. A frequency and a period
@@ -525,7 +525,7 @@ choices.
 - **A function's page** has a tile per range that has a file, with how many of its values are the user's and the
   newest measurement's day (resistance's under 2-wire and 4-wire). BACK climbs a level at a time.
 - **A range's page:** the range as a scale - its points where they stand: the factory's, the inactive, the user's,
-  and the places nobody has measured (where a range shows to 140 %, DC and AC volts 100 mV and 1 V, at 130 % - and
+  and the places nobody has measured (where a range shows to 140 %, DC volts to 10 V and AC volts to 1 V, at 130 % - and
   -130 % on DC: a point there takes the calibrated span past the factory's full scale). Then a card per value, the
   largest first: its header (the value, its lines' columns, "+" for a new measurement) and its choice list - the
   user's measurements, the newest first (when, the reference's exact value, its uncertainty, the count and the

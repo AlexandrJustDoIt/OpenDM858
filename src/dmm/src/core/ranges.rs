@@ -76,8 +76,8 @@ pub fn overloads(f: Function, r: u8, v: f64) -> bool {
 }
 
 /// The reading a range set by hand shows up to: where its converter is measured linear past its overload point - the
-/// DC volt 100 mV and 1 V ranges to 140 % (`range::shown_to`) - else its overload point. Autorange keeps to the
-/// overload point; between the two a reading is outside the data sheet.
+/// DC volt ranges to 10 V to 140 % (`range::shown_to`) - else its overload point. Autorange keeps to the overload
+/// point; between the two a reading is outside the data sheet.
 pub fn shown_to(f: Function, r: u8) -> f64 {
     if count(f) == 0 || matches!(f, Function::Freq | Function::Period) {
         return f64::INFINITY;
