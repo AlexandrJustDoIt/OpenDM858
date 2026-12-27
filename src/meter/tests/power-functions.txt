@@ -75,8 +75,8 @@ input 5 0.008
 press DCW
 press Energy
 frames 30
-expect energy Energy 36.741 µWh | Charge 7.3481 µAh | Time 0:03 | Average power 40.000 mW | Average current 8.0000 mA | Since 23:59:51
+expect energy Energy 36.148 µWh | Charge 7.2296 µAh | Time 0:03 | Average power 40.000 mW | Average current 8.0000 mA | Since 23:59:51
 frames 100
-expect energy Energy 148.15 µWh | Charge 29.630 µAh | Time 0:13 | Average power 40.000 mW | Average current 8.0000 mA | Since 15 Jan 23:59
+expect energy Energy 147.56 µWh | Charge 29.511 µAh | Time 0:13 | Average power 40.000 mW | Average current 8.0000 mA | Since 15 Jan 23:59
 press RESET
 expect energy Energy 2.3704 µWh | Charge 474.07 nAh | Time 0:00 | Average power 40.000 mW | Average current 8.0000 mA | Since 00:00:04

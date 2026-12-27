@@ -7,7 +7,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use opendm858_hal::dm858::frontend::Configured;
+use opendm858_hal::dm858::frontend::{Configured, WireFunction};
 use opendm858_hal::dm858::sim::{Hum, Profile, SimConverter};
 
 use super::*;
@@ -504,11 +504,9 @@ fn a_currents_peaks_choose_its_range() {
             let now = rig.now;
             rig.sim().set_current(mean, ac, peak, now);
         };
-        let ran = |rig: &Rig| {
-            let mut e: Vec<_> = rig.acq.front_end().epochs.iter().map(|(epoch, c)| (*epoch, c.range)).collect();
-            e.sort();
-            e.into_iter().map(|(_, r)| r).collect::<Vec<_>>()
-        };
+        // (power's search looks on the current functions)
+        let ran =
+            |rig: &Rig| configured(rig).into_iter().filter(|(g, _)| *g == f.wire()).map(|(_, r)| r).collect::<Vec<_>>();
         rig.input(Function::Dcv, 10.0);
         rig.input(Function::Acv, 10.0);
         // 0.5 A for 3 % of the time over 10 mA
@@ -1225,6 +1223,123 @@ fn a_probe_asked_once_runs_once() {
     rig.run(5 * S, 0, 0);
     assert_eq!(rig.acq.counters().probes, 1, "once");
     check(&rig);
+}
+
+/// The functions and ranges the front end was configured for, in turn.
+fn configured(rig: &Rig) -> Vec<(WireFunction, i8)> {
+    let mut e: Vec<_> = rig.acq.front_end().epochs.iter().map(|(epoch, c)| (*epoch, (c.function, c.range))).collect();
+    e.sort_by_key(|(epoch, _)| *epoch);
+    e.into_iter().map(|(_, c)| c).collect()
+}
+
+/// Power's autorange looks for its range on the current functions, on the same shunts, and starts power once, on the
+/// range found - also when a setup is written twice in a row, as a remote CONFigure does. DC current looks on every
+/// range; AC current after it for AC power, and for DC power before it leaves the big shunt. An overload looks again;
+/// a range set by hand takes no look, and one set during a search ends it.
+#[test]
+fn power_looks_for_its_range_on_the_current_functions() {
+    use WireFunction::{Aci, Dci};
+    for f in [Function::DcPower, Function::AcPower] {
+        let (power, ac) = (f.wire(), f == Function::AcPower);
+        // AC power's looks are two a range
+        let looks = |ranges: &[i8]| -> Vec<(WireFunction, i8)> {
+            ranges.iter().flat_map(|r| [(Dci, *r), (Aci, *r)]).filter(|(g, r)| ac || *g == Dci || *r == 6).collect()
+        };
+        let setup = Setup { function: f, range: Range::Auto, rate: Rate::Slow, ..Setup::default() };
+        let mut rig = Rig::new(Profile::Dm858, 1, setup);
+        rig.sim().set_current(0.0005, 0.0, 0.0005, 0);
+        rig.set(Setup { rate: Rate::Medium, ..setup });
+        rig.run(4 * S, 0, 0);
+        check(&rig);
+        let mut want = [vec![(Dci, 6)], looks(&[6, 1]), vec![(power, 1)]].concat();
+        assert_eq!(configured(&rig), want, "0.5 mA");
+        assert!(rig.readings().iter().all(|r| !r.status.contains(Status::SETTLING)), "a look's tail is not power's");
+        // 50 mA: over DC current's converter on 1 mA and 10 mA, which needs no second look there
+        let now = rig.now;
+        rig.sim().set_current(0.05, 0.0, 0.05, now);
+        rig.run(rig.now + 5 * S, 0, 0);
+        check(&rig);
+        want.extend([vec![(Dci, 2)], looks(&[3]), vec![(power, 3)]].concat());
+        assert_eq!(configured(&rig), want, "50 mA");
+        // by hand: no look; and while a search runs, on the range it is at
+        let hand = Setup { rate: Rate::Medium, range: Range::Index(2), ..setup };
+        rig.set(hand);
+        rig.set(Setup { function: Function::Dcv, ..hand });
+        rig.set(Setup { rate: Rate::Medium, ..setup });
+        rig.set(Setup { range: Range::Index(6), ..hand });
+        rig.run(rig.now + 2 * S, 0, 0);
+        want.extend([(power, 2), (WireFunction::Dcv, 2), (Dci, 6), (power, 6)]);
+        assert_eq!(configured(&rig), want);
+    }
+}
+
+/// The search goes by the current as a whole: AC power's DC, which AC current does not see, and the peaks, which DC
+/// current does not see. Power starts once, on a range that takes both.
+#[test]
+fn power_s_search_sees_the_dc_and_the_peaks() {
+    // (DC, AC, peak), the range
+    let cases = [
+        ((0.05, 0.0, 0.05), 3),
+        ((0.15, 0.0, 0.15), 4),
+        // a square from 50 to 250 mA, pulses of 0.5 A and of 0.3 A
+        ((0.15, 0.1, 0.25), 4),
+        ((0.059, 0.147, 0.5), 4),
+        ((0.0247, 0.0836, 0.5), 4),
+        // on 100 mA to its end, with a ripple
+        ((0.0995, 0.005, 0.11), 3),
+        ((0.0, 0.08, 0.113), 3),
+        ((2.0, 0.5, 3.0), 5),
+        ((0.0, 0.0, 0.0), 0),
+    ];
+    for f in [Function::DcPower, Function::AcPower] {
+        for ((mean, ac, peak), range) in cases {
+            let setup = Setup { function: f, range: Range::Auto, rate: Rate::Medium, ..Setup::default() };
+            let mut rig = Rig::new(Profile::Dm858, 1, setup);
+            rig.sim().set_current(mean, ac, peak, 0);
+            rig.run(6 * S, 0, 0);
+            check(&rig);
+            let ran = configured(&rig);
+            let power: Vec<i8> = ran.iter().filter(|(g, _)| *g == f.wire()).map(|(_, r)| *r).collect();
+            assert_eq!(power, [range], "{f:?}, {mean} A and {ac} A to {peak} A: {ran:?}");
+            assert!(ran.iter().all(|(_, r)| *r >= range), "{f:?}: no range under it, {ran:?}");
+        }
+    }
+}
+
+/// A pulse that comes while AC current settles, its RMS gone before the look's result, still counts: DC power stays off
+/// the small shunts.
+#[test]
+fn power_s_search_sees_a_pulse_that_is_gone() {
+    let setup = Setup { function: Function::DcPower, range: Range::Auto, rate: Rate::Medium, ..Setup::default() };
+    let mut rig = Rig::new(Profile::Dm858, 1, setup);
+    for (t, peak) in [(0, 0.01), (400, 0.5), (480, 0.01)] {
+        rig.run(t * MS, 0, 0);
+        let now = rig.now;
+        rig.sim().set_current(0.01, 0.0, peak, now);
+    }
+    rig.run(2 * S, 0, 0);
+    use WireFunction::{Aci, DcPower, Dci};
+    // (then its own readings say that nothing swings any more, and it goes down)
+    assert_eq!(configured(&rig)[..4], [(Dci, 6), (Aci, 6), (Dci, 4), (DcPower, 4)]);
+}
+
+/// A load that switches on and off sends power's search up and down: it ends after [`MAX_LOOKS`] ranges.
+#[test]
+fn power_s_search_ends_on_a_switching_load() {
+    for f in [Function::DcPower, Function::AcPower] {
+        let setup = Setup { function: f, range: Range::Auto, rate: Rate::Medium, ..Setup::default() };
+        let mut rig = Rig::new(Profile::Dm858, 1, setup);
+        for i in 0..150 {
+            rig.input(Function::Dci, if i % 2 == 0 { 2.0 } else { 0.0 });
+            rig.run(rig.now + 100 * MS, 0, 0);
+        }
+        // the ranges DC current looked at from one start of power to the next
+        let ran = configured(&rig);
+        let looks =
+            ran.split(|(g, _)| *g == f.wire()).map(|l| l.iter().filter(|(g, _)| *g == WireFunction::Dci).count());
+        let most = looks.max().unwrap();
+        assert!((3..=usize::from(MAX_LOOKS)).contains(&most), "{f:?}: {most} ranges in a row, {ran:?}");
+    }
 }
 
 /// Power: watts from the volts and the amps at once, with them as its parts; autorange judges the amps, and amps past

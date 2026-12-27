@@ -101,6 +101,9 @@ pub fn takes(f: Function, peak: Option<f64>) -> u8 {
     peak.map_or(0, |p| (0..top).find(|&r| fits(r, p)).unwrap_or(top))
 }
 
+/// The lowest current range on the 9 mOhm shunt, which takes all the jack does; under it the small shunts.
+pub const BIG_SHUNT: u8 = 4;
+
 /// The highest range autorange takes: a function's top - for the current functions and power the range a search starts
 /// on, so a large current never meets the small shunts.
 pub fn auto_top(f: Function) -> u8 {

@@ -25,6 +25,7 @@
 use opendm858_hal::dm858::frontend::{
     Combine, Config, ConvFlags, Conversion, Converter, FrontEndError, Poll, PowerParts, Timing,
 };
+use opendm858_hal::dm858::range;
 use opendm858_hal::dm858::sensor::SensorType;
 
 use super::beeper;
@@ -158,6 +159,28 @@ pub enum Step {
     },
 }
 
+/// Power's search for its range ([`Acquisition::look`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Look {
+    /// the ranges it has looked at
+    ranges: u8,
+    /// the mean DC current found on the range it is at, where AC current looks now
+    mean: Option<f64>,
+    /// AC current found the current swinging
+    swings: bool,
+    /// how far from zero the current went while AC current settled, and that a sample of it clipped
+    peak: f64,
+    over: bool,
+}
+
+/// AC current's results from this one on after a configure have the input's peaks, though not yet its RMS: the first
+/// hold the rise of their mean.
+const PEAKS_FROM: u64 = 3;
+
+/// The ranges power's search looks at before power starts on the one it is at: as many as there are - a load switching
+/// on and off could send it up and down for ever.
+const MAX_LOOKS: u8 = 7;
+
 /// AC volts' input unsteady (ConvFlags::UNSTEADY) for this long is no drain after a step, which the data sheet gives
 /// 3 s: it is a reading, an overload with its reason.
 const UNSTEADY_WAIT_NS: u64 = 3_000_000_000;
@@ -215,6 +238,8 @@ pub struct Acquisition<C> {
     resume: bool,
     /// the function and range the input's path was last configured for
     path: Option<(Function, u8)>,
+    /// power's autorange is looking for its range: the front end runs DC or AC current in power's place
+    look: Option<Look>,
     /// the Sensor function's own value of the last reading: a resistive sensor's ohms, a diode's or a thermocouple's
     /// volts, a user's sensor's input
     sensor_raw: Option<f64>,
@@ -310,6 +335,7 @@ impl<C: Converter> Acquisition<C> {
             die_once: false,
             resume: false,
             path: None,
+            look: None,
             sensor_raw: None,
             user: None,
             last_count: None,
@@ -511,6 +537,14 @@ impl<C: Converter> Acquisition<C> {
         t.max(self.peaks_floor.unwrap_or(0)).max(ranges::takes(f, peak)).min(self.range)
     }
 
+    /// The input's peaks are over the running range: autorange's floor is the one over it, for longer each time going
+    /// back met them again at once.
+    fn raise_floor(&mut self) {
+        self.retries = if self.since_release < RETRY_WITHIN { (self.retries + 1).min(MAX_RETRIES) } else { 0 };
+        self.peaks_floor = Some(self.range + 1);
+        self.fits = 0;
+    }
+
     /// The range a setup starts on: a fixed one as set (the top if beyond). With autorange the running range when the
     /// function the front end measures in stays (`previous`), and for a counter after AC volts or the other counter,
     /// whose ranges are the same input's; for capacitance its last range, or its middle ([`CAP_AUTO_START`]); else the
@@ -535,12 +569,92 @@ impl<C: Converter> Acquisition<C> {
         }
     }
 
+    /// The front end on `range` from `now`. Power on autorange looks at a range it comes to first ([`Self::look`]).
     fn configure(&mut self, range: u8, now: u64) -> Result<(), FrontEndError> {
+        let hw = self.hw();
+        let comes = self.look.is_some() || self.path != Some((hw, range));
+        let look =
+            (hw.is_power() && self.auto() && comes).then(|| Look { mean: None, ..self.look.unwrap_or_default() });
+        self.run_on(range, look, now)
+    }
+
+    /// The next step of power's search, from a settled conversion of the current function that looks. DC current looks
+    /// first on every range and finds the mean. AC current looks after it where the RMS or the peaks decide: for AC
+    /// power always; for DC power before it leaves the big shunt for a small one, and on a small one once the current
+    /// was seen to swing. Both run on power's shunts and answer 0.13 s and 0.64 s after a configure, where power's
+    /// start takes 2 s and more on every range: so power starts once, on the range found.
+    fn look(&mut self, look: Look, c: &Conversion, now: u64) -> Result<(), FrontEndError> {
+        if !self.auto() {
+            // a range set by hand meanwhile ends the search on it
+            return self.run_on(self.range, None, now);
+        }
+        let ac = self.hw() == Function::AcPower;
+        let saturated = c.flags.contains(ConvFlags::SATURATED);
+        if let (Some(floor), None) = (self.peaks_floor, look.mean) {
+            // peaks sent the range up, and the mean alone would have: the current stepped, it does not swing
+            if saturated || c.value.abs() > range::peak_to(self.hw().wire(), floor as i8 - 1) {
+                self.peaks_floor = None;
+            }
+        }
+        let mut swings = look.swings || self.peaks_floor.is_some();
+        let t = match look.mean {
+            None => {
+                let t = self.next_range(c.value, saturated, None);
+                let peaks_matter = t < ranges::BIG_SHUNT && (swings || self.range >= ranges::BIG_SHUNT);
+                if t <= self.range && (ac || peaks_matter) {
+                    let look = Look { mean: Some(c.value), peak: 0.0, over: false, ..look };
+                    return self.run_on(self.range, Some(look), now);
+                }
+                t
+            }
+            Some(_) if (look.over || c.flags.contains(ConvFlags::PEAKS_OVER)) && self.range < self.top() => {
+                self.raise_floor();
+                self.range + 1
+            }
+            Some(mean) => {
+                // (without a current AC current reads the end of its calibration's line, which can lie under 0)
+                let rms = c.value.max(0.0);
+                let amps = if ac { mean.hypot(rms) } else { mean };
+                swings = rms > (mean.abs() / 4.0).max(1e-3 * ranges::full_scale(Function::Aci, self.range));
+                // a conversion's peak leaves out what the converter's offset and noise could be: the mean's part back
+                // from DC current, a small swing by its RMS, as a sine's with some room
+                let (offset, _) = range::peak_doubt(self.range as i8);
+                let seen = look.peak.max(c.peak.unwrap_or(0.0)) + mean.abs().min(offset);
+                let t = self.next_range(amps, saturated, Some(seen.max(mean.abs() + 1.5 * rms)));
+                if t > ranges::autorange(self.hw(), self.range, amps, saturated) {
+                    // the peaks need more than the amps do: DC current is not to go under it by the mean
+                    self.peaks_floor = Some(t);
+                    self.fits = 0;
+                }
+                t
+            }
+        };
+        let ranges = look.ranges + 1;
+        let next = (t != self.range && ranges < MAX_LOOKS).then_some(Look { ranges, swings, ..Look::default() });
+        self.run_on(t, next, now)
+    }
+
+    /// A conversion dropped while the front end settles: AC current's, of power's search, has the input's peaks.
+    fn glance(&mut self, c: &Conversion) {
+        if let Some(l) = self.look.as_mut().filter(|l| l.mean.is_some() && c.index >= PEAKS_FROM) {
+            l.peak = l.peak.max(c.peak.unwrap_or(0.0));
+            l.over |= c.flags.contains(ConvFlags::PEAKS_OVER);
+        }
+    }
+
+    /// The front end on `range` from `now`; `look`: power's search goes on, a current function in its place.
+    fn run_on(&mut self, range: u8, look: Option<Look>, now: u64) -> Result<(), FrontEndError> {
         let s = self.setup;
         self.resume = false;
+        self.look = look;
         let hw = self.hw();
+        let runs = match look {
+            None => hw,
+            Some(Look { mean: None, .. }) => Function::Dci,
+            Some(_) => Function::Aci,
+        };
         let cfg = Config {
-            function: hw.wire(),
+            function: runs.wire(),
             range: range as i8,
             rate: s.rate_in_force().wire(),
             sensor: s.sensor,
@@ -554,7 +668,8 @@ impl<C: Converter> Acquisition<C> {
         if self.path != Some((hw, range)) {
             self.path = Some((hw, range));
             self.sensor_raw = None;
-            self.tail_until = now.saturating_add(c.timing.tail_ns);
+            // (a look's tail is not power's)
+            self.tail_until = now.saturating_add(if look.is_some() { 0 } else { c.timing.tail_ns });
             self.moved_at.get_or_insert(now);
         }
         self.range = range;
@@ -573,7 +688,10 @@ impl<C: Converter> Acquisition<C> {
         // a new rate, function or range can mean another filter (Auto's)
         self.filter = filter_for(&s, range);
         self.mark.insert(Status::GAP);
-        self.rekey();
+        if look.is_none() {
+            // (no reading is taken in a look)
+            self.rekey();
+        }
         Ok(())
     }
 
@@ -723,12 +841,14 @@ impl<C: Converter> Acquisition<C> {
         if let Phase::Settle { from } = self.phase {
             if c.t_start_ns() < self.t_cfg + self.timing.settle_ns {
                 self.counters.discarded += 1;
+                self.glance(&c);
                 return Ok(Step::Busy);
             }
             let from = from.unwrap_or(c.index + u64::from(self.timing.discard));
             if c.index < from {
                 self.phase = Phase::Settle { from: Some(from) };
                 self.counters.discarded += 1;
+                self.glance(&c);
                 return Ok(Step::Busy);
             }
             // after a die probe the range stands: measuring again, not a search
@@ -739,6 +859,11 @@ impl<C: Converter> Acquisition<C> {
             self.counters.discarded += 1;
             self.drop_block();
             self.mark.insert(Status::GAP);
+            return Ok(Step::Busy);
+        }
+        if let Some(look) = self.look {
+            self.counters.discarded += 1;
+            self.look(look, &c, now)?;
             return Ok(Step::Busy);
         }
         let f = self.hw();
@@ -784,9 +909,7 @@ impl<C: Converter> Acquisition<C> {
             // them - stay there while they last, longer each time going back met them again at once
             self.counters.discarded += 1;
             self.drop_block();
-            self.retries = if self.since_release < RETRY_WITHIN { (self.retries + 1).min(MAX_RETRIES) } else { 0 };
-            self.peaks_floor = Some(self.range + 1);
-            self.fits = 0;
+            self.raise_floor();
             self.configure(self.range + 1, now)?;
             return Ok(Step::Busy);
         }
