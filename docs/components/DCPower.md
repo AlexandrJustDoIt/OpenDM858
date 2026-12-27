@@ -540,7 +540,16 @@ released on all of them: pulled in, it joins the V jack's supply to the input
 ([The V jack on the current ranges](#the-v-jack-on-the-current-ranges)).
 
 **Autorange** judges the amps - AC power's RMS - over every range, and starts at the top, 10 A, as DC current's does:
-a large current never meets the small shunts.
+a large current never meets the small shunts. It looks for the range on the rows of DC and AC current, the same shunts,
+where power's start takes 2 s on every range (`Acquisition::look`):
+
+- **DC current** looks on every range, 0.13 s, and finds the mean.
+- **AC current** looks after it, 0.64 s, for the RMS and the peaks: for AC power on every range, as a current can be DC
+  alone or AC alone; for DC power before it leaves the 9 mOhm shunt for a small one, and on a small one once the
+  current was seen to swing. Its peaks count from its fourth result on, long before its RMS has settled.
+- The range is the lowest that takes the amps - DC power's mean, AC power's RMS with the DC in it - and their peaks.
+- **Power starts once**, on the range found. From there its own amps and peaks judge, and a step to another range looks
+  there first. A search goes over seven ranges at most: a load that switches on and off could keep it going.
 
 **Measured** on one meter, a DG922 through 471.7 Ohm, the 10 mA range power-calibrated; the truth the meter's own DC
 volts and DC current (the same current range), AC volts and AC current:

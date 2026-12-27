@@ -68,7 +68,8 @@ converter's ceiling (the ACV RMS rail); autorange moves up on an overload - stra
 value is known, one range up when the converter's code is at its rail - and down after a reading that fits a smaller
 range (its full scale, or 90 % of its overload point where that is lower), so no input bounces between two ranges. A
 conversion of a range being left is never part of a reading, so an autoranged reading is never an overload below the
-top range.
+top range. Power looks for its range on the current function, whose conversions come sooner than power's own
+([components/DCPower.md](components/DCPower.md#the-firmware)).
 
 Frequency and period are ranged by the input's volts, which their value says nothing of. The front end looks at the
 input beside the counter, finds the thresholds that count it, and asks for the range over this one or under it, with a
