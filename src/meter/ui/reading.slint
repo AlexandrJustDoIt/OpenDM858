@@ -318,7 +318,7 @@ export component ReadingCard inherits Rectangle {
         enabled: !Meter.remote;
         clicked => { Meter.four-wire(); }
     }
-    // DC power: SENSE, lit while the volts are read at the load through Sense LO - at the foot right of the column,
+    // DC power: SENSE, lit while the volts are read at the load through Sense HI - at the foot right of the column,
     // whose reasons run down to it; the widest reading power shows starts right of it
     if Meter.sense-shown && Meter.ad-text == "": Btn {
         x: Grid.pad + root.col-w + Grid.gap;

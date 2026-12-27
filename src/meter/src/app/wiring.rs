@@ -212,7 +212,7 @@ fn four_wire(name: &str) -> Wiring {
 
 /// A circuit the meter's current path goes into: a source's plus through a load into A, out of LO back to the source.
 /// The load stands under A, the source under LO - its minus up to LO, its plus at the foot on a bus to the load's other
-/// end. `volts`: HI on the bus too (power's volts); `sense`: Sense LO on the load's end at A (power's volts at the
+/// end. `volts`: HI on the bus too (power's volts); `sense`: Sense HI on the load's end at A (power's volts at the
 /// load).
 fn series(source_name: &str, signed: bool, volts: bool, sense: bool) -> Wiring {
     let (top, load_foot, source_foot, bus) = (2.3, 3.0, 3.25, 3.65);
@@ -246,8 +246,10 @@ fn series(source_name: &str, signed: bool, volts: bool, sense: bool) -> Wiring {
         w.dots.push((LO, bus, Lead::Red));
     }
     if sense {
-        let tap = top - 0.22;
-        w.wires.push(Wire { lead: Lead::SenseBlack, path: vec![(LO, SENSE), (0.5, SENSE), (0.5, tap), (A, tap)] });
+        // between the two rows of posts, over the input posts' legends, then down between A's lead and LO's
+        let (between, tap) = (0.37, top - 0.22);
+        let path = vec![(HI, SENSE), (HI, between), (0.5, between), (0.5, tap), (A, tap)];
+        w.wires.push(Wire { lead: Lead::SenseRed, path });
         w.dots.push((A, tap, Lead::Red));
     }
     w
@@ -486,7 +488,7 @@ impl Topic {
             Topic::Dci | Topic::Aci => "A and LO, in the circuit",
             Topic::Ohm4 | Topic::Rtd4 => "HI and LO, and the sense pair",
             Topic::DcPower | Topic::AcPower => "HI, LO and A",
-            Topic::DcPowerSense => "HI, LO, A and SENSE LO",
+            Topic::DcPowerSense => "HI, LO, A and SENSE HI",
             _ => "HI and LO",
         }
     }
@@ -555,7 +557,7 @@ impl Topic {
             Topic::DcPowerSense => series("Supply", true, true, true).with_steps(&[
                 "The supply\u{2019}s + to the load and to HI",
                 "The load\u{2019}s other end to A, LO to the supply\u{2019}s \u{2212}",
-                "SENSE LO to the load\u{2019}s end at A",
+                "SENSE HI to the load\u{2019}s end at A",
                 "SENSE on in the reading card: the volts are read at the load",
             ]),
             Topic::AcPower => series("AC source", false, true, false).with_steps(&[
@@ -589,7 +591,7 @@ mod tests {
         let dcv = Topic::Dcv.wiring();
         assert!(dcv.uses(Post::Hi) && dcv.uses(Post::Lo) && !dcv.uses(Post::A) && !dcv.uses(Post::SenseLo));
         let sense = Topic::DcPowerSense.wiring();
-        assert!(sense.uses(Post::A) && sense.uses(Post::SenseLo) && !sense.uses(Post::SenseHi));
+        assert!(sense.uses(Post::A) && sense.uses(Post::SenseHi) && !sense.uses(Post::SenseLo));
         assert!(Topic::Ohm4.wiring().uses(Post::SenseHi));
         assert!(Topic::Rtd4.wiring().uses(Post::SenseHi) && Topic::Rtd4.wiring().uses(Post::SenseLo));
         assert!(power_step(PowerJob::Zeros).wires.is_empty());

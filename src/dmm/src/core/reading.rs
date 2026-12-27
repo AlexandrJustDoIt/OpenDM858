@@ -55,7 +55,7 @@ impl Status {
     /// The input lies below what the range measures (a capacitor too small for a charge ramp): no value. The reading
     /// is an OVERLOAD too, in that it has no number; this says which way.
     pub const UNDERRANGE: Status = Status(1 << 15);
-    /// DC power with its volts at the load: Sense LO reads a drop the current path cannot make - unwired, or on
+    /// DC power with its volts at the load: Sense HI reads a drop the current path cannot make - unwired, or on
     /// another point - so the volts at the load are not known. The reading is an OVERLOAD too; this says why.
     pub const SENSE_OPEN: Status = Status(1 << 16);
     /// Within the limit test's limits: its PASS. Only while the test is on, so a reading the test never judged says

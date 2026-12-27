@@ -30,7 +30,7 @@
 //!   power fault RR VV [late]
 //!                       at the next switch of power's amplifiers to the inputs, write VV to register RR behind the
 //!                       front end's record of its writes: the guard of the start tried (diagnostics)
-//!   sense_lo open|wired   the simulated Sense LO: open, or on the load's minus
+//!   sense_hi open|wired   the simulated Sense HI: open, or on the load's minus
 //!   tap X Y             touch tap at a pixel of the 1024 x 600 screen
 //!   settings PAGE       the settings on a section (measurement, calibration, display, sound, network, time, usb,
 //!                       updates, system, help, about) or a page under one (network/wifi, about/hardware,
@@ -339,7 +339,7 @@ fn command(app: &mut App, view: &mut dyn View, line: &str) -> Result<(), String>
             // volts' alone, the V jack open; `power volts 4.51234` with that many volts on the V jack, the volts'
             // scale; `power amps 2.0042` on a range from 1 A up, its zero taken, with that many amps flowing (as DC
             // current reads them), AD2's reference ratio for all of them; `power counts` the counts alone, nothing
-            // kept. A zero of the amps in DC power with SENSE on, Sense LO on the load's minus, takes AD1's offset
+            // kept. A zero of the amps in DC power with SENSE on, Sense HI on the load's minus, takes AD1's offset
             // there too. The next start of the function reads by them.
             use opendm858_hal::dm858::calibration::{self as cal, Point};
             let counts = match app.meter.debug(Debug::PowerCounts).map_err(|e| format!("power: {e}"))? {
@@ -352,7 +352,7 @@ fn command(app: &mut App, view: &mut dyn View, line: &str) -> Result<(), String>
                     let which = w.get(2).copied();
                     if which != Some("volts") {
                         app.cal.set_power(counts.range.max(0) as u8, Point { count: counts.amps, reference: 0.0 }, now);
-                        // with the volts at the load: AD1's offset on Sense LO with no current, the converters running
+                        // with the volts at the load: AD1's offset on Sense HI with no current, the converters running
                         if let Some(c) = counts.sense {
                             app.cal.set_power(cal::POWER_SENSE_ZERO, Point { count: c, reference: 0.0 }, now);
                         }
@@ -671,11 +671,11 @@ fn command(app: &mut App, view: &mut dyn View, line: &str) -> Result<(), String>
             other => return Err(format!("update fixture PATH, check, download or later - not {other}")),
         },
         "echo" => println!("{}", w[1..].join(" ")),
-        // the simulated Sense LO: `sense_lo open` unwired, `sense_lo wired` on the load's minus
-        "sense_lo" => match arg(1)? {
+        // the simulated Sense HI: `sense_hi open` unwired, `sense_hi wired` on the load's minus
+        "sense_hi" => match arg(1)? {
             "open" => app.meter.set_sense_open(true)?,
             "wired" => app.meter.set_sense_open(false)?,
-            other => return Err(format!("sense_lo: open or wired, not {other}")),
+            other => return Err(format!("sense_hi: open or wired, not {other}")),
         },
         // the user's sensors: `usens load PATH` takes them from a file as the meter keeps them (sensors.txt),
         // `usens use ID` has SENSOR read by one

@@ -212,22 +212,25 @@ fn s40(b: &[u8]) -> i64 {
     ((raw << 24) as i64) >> 24
 }
 
-/// AD1 on Sense LO in DC power, set up as on DC volts' 1 V range: that range's calibration (the user's points over the
+/// AD1 on Sense HI in DC power, set up as on DC volts' 1 V range: that range's calibration (the user's points over the
 /// factory's) gives the volts a count and the count at 0 V - the nominal 5 947 824 counts a volt of one unit's file
-/// without it; the power calibration's `zero`, taken with the power converters running, before either. And the most
-/// the current path drops an amp on `range`, its shunt with room for the fuses, the current lead and their contacts.
+/// without it; the power calibration's `zero`, taken with the power converters running, before either. And what the
+/// current path drops an amp on `range`: its shunt at the least, at the most with room for the fuses, the current lead
+/// and their contacts.
 fn sense_scale(range: i8, m: model::Model, zero: Option<f64>, user: &UserCal) -> SenseScale {
     let at = |v: f64| super::calibration::count_for(WireFunction::Dcv, 1, v, m, user);
     let (dcv_zero, volts_per_count) = match (at(0.0), at(0.5)) {
         (Some(c0), Some(c1)) if c1 != c0 => (c0, 0.5 / (c1 - c0)),
         _ => (0.0, 1.0 / SENSE_COUNTS_NOMINAL),
     };
-    SenseScale { zero: zero.unwrap_or(dcv_zero), volts_per_count, ohms: 1.2 * shunt_ohms(range) + SENSE_MARGIN_OHMS }
+    let shunt = shunt_ohms(range);
+    let ohms = (0.8 * shunt, 1.2 * shunt + SENSE_MARGIN_OHMS);
+    SenseScale { zero: zero.unwrap_or(dcv_zero), volts_per_count, ohms }
 }
 
 /// AD1's counts a volt on DC volts' 1 V range, one unit's factory file.
 const SENSE_COUNTS_NOMINAL: f64 = 5_947_824.0;
-/// What the current path may drop past its shunt: the fuses, the current lead and their contacts (74 mOhm measured
+/// What the current path may drop past its shunt: the fuses, the current lead and their contacts (57 mOhm measured
 /// on one bench from the load's minus to COM on 1 A to 10 A).
 const SENSE_MARGIN_OHMS: f64 = 0.5;
 
@@ -1823,7 +1826,7 @@ impl<R: Shift595> FrontEnd for StockFrontEnd<R> {
         self.spi.write(&[0x34 << 1, r34])?;
         xr?;
         let pk = self.take_peaks()?;
-        // DC power with its volts at the load: AD1's latest count on Sense LO
+        // DC power with its volts at the load: AD1's latest count on Sense HI
         let sense = if self.config.function == WireFunction::DcPower && self.config.power_sense {
             let mut d = [0u8; 3];
             self.spi.read_data(0x00, &mut d)?;

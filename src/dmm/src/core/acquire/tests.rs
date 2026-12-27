@@ -346,7 +346,7 @@ fn ideal_readings_are_the_input() {
     assert!(r[0].status.contains(Status::GAP) && r[1..].iter().all(|x| x.status == Status::NONE));
 }
 
-/// DC power's volts at the load reach the front end: switching it configures it again, with Sense LO read; the same
+/// DC power's volts at the load reach the front end: switching it configures it again, with Sense HI read; the same
 /// again does not.
 #[test]
 fn dc_power_s_volts_at_the_load_configure_the_front_end() {

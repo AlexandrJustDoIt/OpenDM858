@@ -588,44 +588,53 @@ times the error.
 
 The volts are read between the V jack and COM, and the current comes back through COM: they include the drop in the
 current lead and in the meter's own current path - its shunt, fuses, wiring and contacts. On the bench here that was
-74 mOhm from the load's minus to COM, the watts 0.75 % over the load's own at 1 A and 4 % at 5 A; on 10 mA and 100 mA
-the shunts' 3.3 Ohm alone drop 0.33 V at 100 mA, 3 % of 10 V.
+57 mOhm from the load's minus to COM, 0.6 % of 10 V at 1 A and 2.9 % at 5 A; on 10 mA and 100 mA the shunts' 3.3 Ohm
+alone drop 0.33 V at 100 mA, 3 % of 10 V.
 
 DC power's SENSE, a switch in the reading card ([ui.md](../ui.md)), reads them at the load. The V lead carries no
-current, so on the load's plus it already reads the plus there; the low side is Sense LO, a 4-wire jack, on the
-load's minus. The stock's 4-wire rows take Sense HI on PB<2> and Sense LO on PB<5> straight to the chip, as their
-R24 (`SAD1FP`, `SAD1FN`) and R32 (`SOP1P`) tell against the 2-wire rows' - no relay and no divider: Sense HI with
-10 V on it puts AD1 at its rail. AD1, idle in power, reads Sense LO against COM (PB<3>) beside the power converters,
-set up as on DC volts' 1 V range - R22, R23, R28, R25's `AD1IG`, R33's `SFT1` and `SAD1I`, R24 `D5` with its `SDIO`
-kept - so that range's calibration gives the volts a count (`stock_config::power_row`). The watch takes the drop's
-mean over 8 updates off the volts, and the drop times the amps off the watts (`power::PowerWatch`).
+current, so on the load's plus it already reads the plus there; the low side is Sense HI, a 4-wire jack, on the
+load's minus. Not Sense LO: Rigol allows that jack 2 V from LO, and the load's minus is at the supply's voltage when
+the lead to the current jack is off, or the clip lands on the load's plus; Sense HI may be 200 V away.
+
+The stock's 4-wire rows take Sense HI on PB<2> and Sense LO on PB<5> straight to the chip, as their R24 (`SAD1FP`,
+`SAD1FN`) and R32 (`SOP1P`) tell against the 2-wire rows' - no relay and no divider: Sense HI with 10 V on it puts AD1
+at its rail. AD1, idle in power, reads Sense HI against COM (PB<3>) beside the power converters, set up as on DC
+volts' 1 V range - R22, R23, R28, R25's `AD1IG`, R33's `SFT1` and `SAD1I`, R24 `A5` with its `SDIO` kept - so that
+range's calibration gives the volts a count (`stock_config::power_row`). The watch takes the drop off the volts, and
+the drop times the amps off the watts (`power::PowerWatch`): the mean of AD1's two codes before the newest. AD1 has a
+step of the current at once, in one code; the means of AD2 and AD3 take two updates to it, through their low-pass
+filter.
 
 - **AD1 beside AD2 and AD3.** Running, AD1 moves AD2's zero by some 30 counts - 1 mA on 1 A, 8 mA on 3 A and 10 A -
   and as the datasheet warns, AD1's phase against the others at a start put AD1's zero and AD2's each on one of two
   levels, 1.6 mV apart for AD1 and 43 counts for AD2. So AD1 runs in every DC power start, SENSE on or off, and the
   amps' zeros hold its share either way; the start switches it off and on with the other two, the crystal stopped
   (`stock_config::power_start_writes`). Over eight starts the amps' zero then stayed within 6 counts and AD1 on one
-  level. With SENSE off its input is COM on both sides (R24 `B5`): an open Sense LO would charge AD1's pre-filter to
+  level. With SENSE off its input is COM on both sides (R24 `B5`): an open 4-wire jack can charge AD1's pre-filter to
   the rail, which puts DC volts and DC current off for seconds after power
   ([dm858-hy3131.md](../dm858-hy3131.md#the-pre-filter-at-rest)). The zeros are the same within 2 counts.
 - **Its zero.** AD1's count with no current, the converters running, is the drop's zero: `power zero amps` takes it
-  with SENSE on and Sense LO on the load's minus (`calibration::POWER_SENSE_ZERO`); without it DC volts' 1 V zero,
+  with SENSE on and Sense HI on the load's minus (`calibration::POWER_SENSE_ZERO`); without it DC volts' 1 V zero,
   within 0.1 mV of it on this meter.
-- **Sense LO open.** Unplugged, Sense LO floats to AD1's negative rail: the reading is OL with "Sense LO open" and
-  what to do (`Status::SENSE_OPEN`), the amps still shown. A drop more than the current path can make - the range's
-  shunt times 1.2 and 0.5 Ohm, and 20 mV - or one against the current says the same: Sense LO on another point.
+- **Sense HI open.** With AD1 at its rail, or over 0.4 s a drop the current path cannot make at the amps of the same
+  updates, Sense HI is not on the load's minus: the reading is OL with "Sense HI open" and what to do
+  (`Status::SENSE_OPEN`), the amps still shown. The path drops at least 0.8 times its shunt, less 3 mV for the zeros,
+  and at most 1.2 times the shunt and 0.5 Ohm, and 20 mV. A lead that lies at COM, with nothing to read, is so told
+  from 0.4 A up on 1 A to 10 A, from 1.1 mA on 10 mA and 100 mA and from 11 uA below; with less current it leaves the
+  drop in the volts, 25 mV at the most on this bench.
 - **AC power** reads the volts at the jacks: AD1 cannot follow an AC drop.
 
-With a 10 V supply through the DL3031A, the V lead on its plus and Sense LO on its minus, the volts at the load from
-the counts against the load's own terminal reading (which reads some 2.5 mV under the meter's DC volts on one point;
-the power volts' zero not taken):
+With a 3 V supply through the DL3031A, the V lead on its plus and Sense HI on its minus, the drop against HI in DC
+volts less the load's own reading, their difference with no current taken off:
 
-| Current | Drop taken off | At the load less the load's own | At the jacks over the load's own |
+| Current | Drop on Sense HI | Per ampere | HI less the load's own reading |
 |---|---|---|---|
-| 39 uA (the load off, 100 uA range) | 12.2 mV | -1.8 mV | |
-| 1 A | 67.9 mV | -3.0 mV | +0.69 % |
-| 3 A | 204.5 mV | -2.4 mV | +2.20 % |
-| 5 A | 345.5 mV | +0.6 mV | +3.91 % |
+| 1 A | 56.3 mV | 56.3 mOhm | 58.3 mV |
+| 2 A | 113.2 mV | 56.6 mOhm | 117.7 mV |
+| 3 A | 170.4 mV | 56.8 mOhm | 177.6 mV |
+| 5 A | 287.4 mV | 57.5 mOhm | 299.7 mV |
+
+The load reads its volts behind its terminals, whose contacts add the 2.0 to 2.5 mOhm between the two.
 
 ### A start that reads wrong
 
@@ -677,7 +686,7 @@ What the firmware does about it:
 - **The AC volts stage for the volts** (SENSE, OP1, parts outside the chip, PB4): AC-coupled, so no DC; and it needs
   OP1, which the amps use.
 - **AD1 for the DC volts beside the power**: started on one edge with the other two its offset is one level, and that is
-  how it reads Sense LO in DC power ([The volts at the load](#the-volts-at-the-load), with what it does to AD2's zero).
+  how it reads Sense HI in DC power ([The volts at the load](#the-volts-at-the-load), with what it does to AD2's zero).
   Taking the DC volts themselves from it was not tried.
 - **Both enables in one SPI write** (R26 and R34 are not neighbours; a write runs through the registers from its
   first address): the oscillator stop does the same without depending on the bus's timing.
@@ -727,12 +736,12 @@ supply - ---------------- COM jack
 
 The current goes through the load into the current jack and out at COM. The volts are read from the V jack to COM,
 so they include the drop of the current lead and the meter's own current path. With SENSE (DC power) the V jack and
-Sense LO go on the load's own terminals and read the load's volts ([The volts at the load](#the-volts-at-the-load)):
+Sense HI go on the load's own terminals and read the load's volts ([The volts at the load](#the-volts-at-the-load)):
 
 ```
 supply + ------- load + ==== load ==== load - ------- current jack
                    |                     |
-                 V jack               Sense LO
+                 V jack               Sense HI
 
 supply - --------------------------------------------- COM jack
 ```

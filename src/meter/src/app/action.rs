@@ -26,7 +26,7 @@ pub enum Action {
     Key(Function),
     /// The reading card's 4W: resistance 2-wire to 4-wire and back.
     FourWire,
-    /// The reading card's SENSE: DC power's volts at the load, through Sense LO, or at the jacks.
+    /// The reading card's SENSE: DC power's volts at the load, through Sense HI, or at the jacks.
     Sense,
     /// A tap on the counter's other value at the reading card's foot: the period the reading, or the frequency.
     CounterSwap,

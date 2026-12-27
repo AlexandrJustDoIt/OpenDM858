@@ -1837,7 +1837,7 @@ fn power_page(app: &App, job: PowerJob) -> Vec<Group> {
                 None => fact("Volts", "Nominal").note("No volts zero of yours"),
             });
             if let Some((p, t)) = taken(hal::POWER_SENSE_ZERO) {
-                let note = format!("AD1 on Sense LO with no current; {}", lower_word(&when(t)));
+                let note = format!("AD1 on Sense HI with no current; {}", lower_word(&when(t)));
                 now.push(fact("Volts at the load", format!("{} counts", count_text(p.count))).note(note));
             }
         }

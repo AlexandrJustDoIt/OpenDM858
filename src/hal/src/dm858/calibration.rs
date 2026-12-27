@@ -731,7 +731,7 @@ pub const POWER_FILE: u8 = 12;
 pub const POWER_AMPS_RATIO: u8 = 13;
 pub const POWER_VOLTS_SCALE: u8 = 14;
 pub const POWER_VOLTS_ZERO: u8 = 15;
-/// DC power with its volts at the load: AD1's count on Sense LO with no current, the power converters running.
+/// DC power with its volts at the load: AD1's count on Sense HI with no current, the power converters running.
 pub const POWER_SENSE_ZERO: u8 = 16;
 
 /// Power's scales and zeros for an amps range as the calibrations give them: the amps a count by AC current's file
@@ -747,7 +747,7 @@ pub struct PowerCal {
     pub volts_scale: Option<(f64, f64)>,
     /// AD2's reference ratio, the unit's own: its counts at a third of the reference for one at the full reference
     pub amps_ratio: Option<f64>,
-    /// DC power with its volts at the load: AD1's count on Sense LO with no current
+    /// DC power with its volts at the load: AD1's count on Sense HI with no current
     pub sense_zero: Option<f64>,
 }
 
