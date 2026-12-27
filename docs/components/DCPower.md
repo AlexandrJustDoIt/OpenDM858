@@ -584,6 +584,20 @@ keep the converters off their rails (the 1000 V tap at gain 1, reference 1/3 rea
 where the real power should fall to about half of volts times amps; there a phase error matters as tan(45 degrees)
 times the error.
 
+**From 1 A up**, a 10 V supply through the DL3031A, the load switching at 50 Hz, two or three bursts a range. The truth
+is DC volts times DC current less AC volts times AC current, read in the same burst: the supply's volts dip while the
+current is high.
+
+| Range | Current | AC power | DC power | DC power at the mean current, steady |
+|---|---|---|---|---|
+| 1 A | 0.05 to 1.45 A | -0.02 to -0.05 % | -0.04 to -0.11 % | -0.06 % |
+| 3 A | 0.05 to 2.45 A | -0.17 to -0.35 % | -0.24 to -0.35 % | -0.17 % |
+| 10 A | 0.05 to 4.05 A | -0.26 % | -0.27 % | -0.10 % |
+
+The load's current wanders by 0.1 to 0.2 % within a burst. The power factor of such a load is far below 1, 0.73 at
+0.05 to 1.45 A, though its volts hardly move: the power goes with the mean of the current, the apparent power with its
+RMS.
+
 ### The volts at the load
 
 The volts are read between the V jack and COM, and the current comes back through COM: they include the drop in the
@@ -607,8 +621,9 @@ filter.
 
 - **AD1 beside AD2 and AD3.** Running, AD1 moves AD2's zero by some 30 counts - 1 mA on 1 A, 8 mA on 3 A and 10 A -
   and as the datasheet warns, AD1's phase against the others at a start put AD1's zero and AD2's each on one of two
-  levels, 1.6 mV apart for AD1 and 43 counts for AD2. So AD1 runs in every DC power start, SENSE on or off, and the
-  amps' zeros hold its share either way; the start switches it off and on with the other two, the crystal stopped
+  levels, 1.6 mV apart for AD1 and 43 counts for AD2. So AD1 runs in every start of power, DC and AC, SENSE on or
+  off, and the amps' zeros, taken once in DC power, hold its share in all of them; the start switches it off and on
+  with the other two, the crystal stopped
   (`stock_config::power_start_writes`). Over eight starts the amps' zero then stayed within 6 counts and AD1 on one
   level. With SENSE off its input is COM on both sides (R24 `B5`): an open 4-wire jack can charge AD1's pre-filter to
   the rail, which puts DC volts and DC current off for seconds after power
@@ -698,10 +713,12 @@ What the firmware does about it:
 
 ## Still open
 
-- 10 A past 5 A (the supply gave 5 A), and AC power on 1 A to 10 A: a source of AC amperes.
-- The amps' zero from 1 A up moves as the meter runs - 1.1 mA on 1 A over half an hour of currents to 5 A, 1 to
-  3 mA on 3 A and 10 A - and is taken only when the user takes the zeros; whether OP1's chopper holds it.
-- DC current once read 0.97 A for 2 A right after DC power (the ratio step refused it): why.
+- 10 A past 5 A (the supply gave 5 A).
+- The amps' zero from 1 A up once moved as the meter ran - 1.1 mA on 1 A over half an hour of currents to 5 A, 1 to
+  3 mA on 3 A and 10 A - and is taken only when the user takes the zeros. Another night's bursts to 5 A, and the
+  processor 20 degrees warmer, left it within 0.4 mA on 1 A and 2 mA on 3 A: a warm-up from cold is not measured.
+  OP1's own offset is 550 of the 2200 counts on 1 A and 54 of 3 A's 167 (its inputs swapped, R33 `E0`); its chopper
+  (`60`) takes that part out, and whether that part is the one that moves is not known.
 - AC power's volts at the load: a procedure that measures the current path's resistance - the leads, the meter's own -
   so AC power can take the current squared times it off (SENSE is DC power's; AD1 cannot follow an AC drop).
 - Volts past 40 V: the 100 V and 1000 V taps with real voltages, their phase.
