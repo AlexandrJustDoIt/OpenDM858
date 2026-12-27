@@ -322,6 +322,14 @@ impl Hub {
         self.lock().sessions.get(&s).map_or(0, |x| x.outstanding)
     }
 
+    /// Whether a client that ended its side of the connection has its answers: everything it sent is done, its output
+    /// taken. A session opened after it that has work ends its turn, too: a script started anew gets the meter at once.
+    pub fn answered(&self, s: SessionId) -> bool {
+        let g = self.lock();
+        g.sessions.get(&s).is_none_or(|x| x.outstanding == 0 && x.backlog == 0)
+            || g.sessions.iter().any(|(&id, x)| id > s && x.outstanding > 0)
+    }
+
     /// The Status Byte: the loop's, with the session's own message-available bit.
     pub fn stb(&self, s: SessionId) -> u8 {
         self.lock().sessions.get(&s).map_or(0, |x| x.stb | if x.backlog > 0 { 0x10 } else { 0 })

@@ -475,7 +475,7 @@ export global Meter {
     // resistance: 4W at the reading card's foot, lit while it reads 4-wire (`four-wire-on`)
     in property <bool> four-wire-shown;
     in property <bool> four-wire-on;
-    // DC power: SENSE at the reading card's foot, lit while the volts are read at the load through Sense LO
+    // DC power: SENSE at the reading card's foot, lit while the volts are read at the load through Sense HI
     in property <bool> sense-shown;
     in property <bool> sense-on;
     // frequency and period, one measurement: the one that is not the reading, at the card's foot (its name, what a
@@ -485,8 +485,8 @@ export global Meter {
     in property <string> counter-other;
     // the power functions: what the watts came from, in the spec's place - the volts and the amps (DC their
     // means, AC their RMS), each a number right-aligned in the room of `power-shape` with its unit after it; AC
-    // power's power factor and apparent power under them; a reading without a number says why in their place (the
-    // word in the warning colour, what it means under it, a line each)
+    // power's power factor and apparent power under them; then why a reading has no number, or what is wrong with it
+    // (the word in the warning colour, what it means under it, a line each)
     in property <bool> power-column;
     in property <string> power-volts;
     in property <string> power-volts-unit;
@@ -732,15 +732,13 @@ export global Meter {
     // the brightness, in percent (the settings' slider and the curtain's)
     in property <int> brightness: 100;
 
-    // a screen in the body instead of the read-outs (Functions, Math, Trigger, 2ND, Network, About): its title, its
-    // text and its buttons
+    // a screen in the body instead of the read-outs (Functions, 2ND): its title, its text and its buttons
     in property <bool> page-shown;
     in property <string> page-title;
     in property <[PageLine]> page-lines;
     in property <[ButtonData]> page-items;
 
-    // the update browser: the folder, its entries, and the install question with the file it asks about ("": none)
-    // the height of all the entries: more than the listing's room and it scrolls
+    // the install question: the file it asks about ("": none), and its buttons
     in property <string> browse-confirm;
     in property <[ButtonData]> browse-confirm-items;
 
@@ -815,19 +813,25 @@ export global Meter {
     callback brightness-set(int);
     callback browse-confirm-item(int);
 
+    // the question about the fuses (ui/overlays.slint `FusesPopup`): its two answers
+    in property <bool> fuses-shown;
+    callback fuses-cancel();
+    callback fuses-confirm();
+
     // the power key's menu (ui/overlays.slint `PowerDialog`): its three answers
     in property <bool> power-shown;
     callback power-down();
     callback power-restart();
     callback power-cancel();
-    // a newer release on GitHub (src/app/ota.rs `UpdateWords`): the popup, its open tab (0 the release, 1 what is new
-    // in it), its title and what the release is, its facts, its note (what DOWNLOAD does, or how far the download is,
-    // or why it failed) and whether it downloads; its notes as lines, how high they are together and how far they are
-    // scrolled (as the lists above)
+    // a release on GitHub (src/app/ota.rs `UpdateWords`): the popup, its open tab (0 the release, 1 what is new in it),
+    // its title and what the release is, whether it is from before the one running, its facts, its note (what DOWNLOAD
+    // does, or how far the download is, or why it failed) and whether it downloads; its notes as lines, how high they
+    // are together and how far they are scrolled (as the lists above)
     in property <bool> update-shown;
     in property <int> update-tab;
     in property <string> update-title;
     in property <string> update-kind;
+    in property <bool> update-older;
     in property <[CurtainFact]> update-facts;
     in property <string> update-note;
     in property <bool> update-busy;

@@ -1,4 +1,4 @@
-# the front end's temperature and the warm-up indicator in the top bar
+# the front end's temperature, and the warm-up judged by it
 expect warmup unknown
 expect itemp none
 # a cold start: the temperature climbs, the chip says WARMUP

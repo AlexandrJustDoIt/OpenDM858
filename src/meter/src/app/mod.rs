@@ -28,6 +28,7 @@ pub mod calibration;
 mod clock;
 mod files;
 pub mod help;
+mod large_current;
 pub mod limit_sound;
 mod limit_test;
 mod logger;
@@ -77,7 +78,7 @@ pub use text::{
 pub use trend::{ChartAt, TrendScale, TrendSpan};
 pub use usb::{Stick, Usb};
 
-/// Screens of the meter. `Main` shows the readings; the others replace the body under the top tabs.
+/// Screens of the meter. `Main` shows the readings; the others replace the body under the rail.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Screen {
     Main,
@@ -95,7 +96,7 @@ impl Screen {
     }
 }
 
-/// What the section under the reading shows: one of five views on one frame, picked by its tab.
+/// What the section under the reading shows: one of its views on one frame, picked by its tab.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Section {
     /// The readings over time.
@@ -209,11 +210,15 @@ pub struct App {
     pub screen: Screen,
     /// The last reading the meter produced; `None` before the first measurement.
     pub last: Option<Reading>,
+    /// The places the counter's figures were in before it.
+    held: text::CounterPlaces,
     /// The core's newest reading at this frame (the digits change at most every refresh period: `last`).
     pub newest: Option<Reading>,
     /// The bargraph's conversion: the core's, taken when the bar can be drawn (`take_bar`; core/bar.rs).
     pub bar: Option<opendm858_dmm::core::bar::Bar>,
     pub second: Option<Second>,
+    /// The simulated front end offers no 2ND, as the meter's does not (scripts: `second none`; [`App::has_second`]).
+    pub second_hidden: bool,
     /// The beeper's switch (the curtain's, Utility > Beeper), kept in the settings: off, nothing sounds - continuity, a
     /// diode and the limits are judged all the same.
     pub beeper: bool,
@@ -296,7 +301,7 @@ pub struct App {
     pub dimmed: bool,
     /// updates over the network (`ota`)
     pub ota: ota::Ota,
-    /// What System > Hardware shows: the CPU, the SoC temperature, memory, storage, uptime, signal.
+    /// What About > Hardware shows: the CPU, the SoC temperature, memory, storage, uptime, signal.
     pub sys: crate::sysinfo::SysInfo,
     /// When the Hardware figures were last read (once a second is plenty).
     sys_refresh_at: std::time::Instant,
@@ -309,6 +314,8 @@ pub struct App {
     overlays: Vec<Overlay>,
     /// The limit test: its limits, verdict, sound, parts and tunes ([`limit_test::LimitTest`]).
     pub limit: limit_test::LimitTest,
+    /// The time the current has been over 7 A, where Rigol limits it (large_current.rs).
+    large_current: large_current::LargeCurrent,
     /// How often the read-out's digits change (smooth.rs): at most every refresh period.
     display: smooth::Throttle,
     /// The face the big value is drawn in: one of `value_faces`.
@@ -461,9 +468,11 @@ impl App {
             network: network::Network::new(),
             screen: Screen::Main,
             last: None,
+            held: text::CounterPlaces::default(),
             newest: None,
             bar: None,
             second: None,
+            second_hidden: false,
             beeper: true,
             beeper_hz: STOCK_TONE_HZ,
             bar_on: true,
@@ -496,6 +505,7 @@ impl App {
             theme_id: ThemeId::default(),
             theme: Theme::default(),
             limit: limit_test::LimitTest::new(),
+            large_current: large_current::LargeCurrent::default(),
             brightness: 100,
             settings_last: SettingsSection::default(),
             dim_after: 0,
@@ -677,9 +687,14 @@ impl App {
         }
     }
 
-    /// The simulated input of the power functions: volts on the V jack, amps through the current jack.
+    /// The simulated input of the power functions: volts on the V jack, amps through the current jack, DC and AC alike.
     pub fn set_power_input(&mut self, volts: f64, amps: f64) {
-        if let Err(e) = self.meter.set_power_input(volts, amps) {
+        self.set_power_currents(volts, amps, amps);
+    }
+
+    /// The same with a DC of `dc` and an AC of `ac` amps RMS in the current: AC power reads the RMS of both.
+    pub fn set_power_currents(&mut self, volts: f64, dc: f64, ac: f64) {
+        if let Err(e) = self.meter.set_power_input(volts, dc, ac) {
             self.toast = e.into();
         }
     }
@@ -881,11 +896,17 @@ impl App {
         }
     }
 
-    /// The view the section shows: the one picked, where it can be - the 2ND's needs a 2ND measurement (the simulated
-    /// front end's), the energy's a power function; else the trend.
+    /// The front end can measure a second function on the same input: the simulated one, unless it is to look as the
+    /// meter's.
+    pub fn has_second(&self) -> bool {
+        self.meter.is_sim() && !self.second_hidden
+    }
+
+    /// The view the section shows: the one picked, where it can be - the 2ND's needs a 2ND measurement
+    /// ([`App::has_second`]), the energy's a power function, the sensor's SENSOR measuring; else the trend.
     pub fn section_shown(&self) -> Section {
         match self.section {
-            Section::Second if !self.meter.is_sim() => Section::Trend,
+            Section::Second if !self.has_second() => Section::Trend,
             Section::Energy if !self.meter.settings().function.is_power() => Section::Trend,
             Section::Sensor if self.meter.settings().function != Function::Sensor => Section::Trend,
             s => s,

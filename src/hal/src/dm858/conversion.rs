@@ -2,21 +2,19 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 //! A reading is a conversion. The HY3131's acquisition registers hold the last conversion until the next one lands,
-//! and the app's loop reads them far more often than the chip converts: a conversion takes 25-400 ms, the loop asks
-//! every few milliseconds. Taken as they come, one conversion became hundreds of "readings" - counted by TOTAL, the
-//! statistics and the trend, and averaged by the display smoothing as if they were new.
+//! and they can be read far more often than the chip converts. Taken as they come, one conversion would count many
+//! times over: in the averages, the statistics and the trend.
 //!
 //! [`ConversionGate`] lets a read through when the acquisition bytes changed - a new conversion - or, for an input so
 //! steady that two conversions read alike, once 1.5 conversion periods passed without a change.
 //!
-//! The gate serves the driver's own reads (`stock_hw`, polled by `native::polled`): the counters, the capacitance and
-//! the sensor. The DC functions, AC and power are counted by the chip's own conversion flags instead (`native.rs`),
-//! which also see a conversion that reads like the one before.
+//! The gate serves the thermocouples, read by the driver's own `read` (`stock_hw`, polled by `native::polled`). The DC
+//! functions, AC and power are counted by the chip's own conversion flags instead (`native.rs`), which also see a
+//! conversion that reads like the one before; the counters and the capacitance by their windows, gates and charges.
 
 use super::timing::{ad1_ticks, rms_ticks, ticks_ns};
 
-/// The AD1 conversion period of an R22 setting in nanoseconds (see [`ad1_ticks`]). Slow, Medium and Fast of the DC
-/// timing table (0x17, 0x16, 0x06) come out at 400, 200 and 100 ms.
+/// The AD1 conversion period of an R22 setting in nanoseconds (see [`ad1_ticks`]).
 pub fn conversion_period_ns(r22: u8) -> u64 {
     ticks_ns(ad1_ticks(r22))
 }
@@ -80,9 +78,9 @@ mod tests {
 
     #[test]
     fn an_ac_row_converts_at_its_rms_converter_s_period() {
-        // the ACV rows' AD1 runs at 25 ms, the RMS converter they read at 13.3 ms
-        let acv = [0x22, 0x04, 0x26, 0xb0, 0x29, 0xe0];
-        assert_eq!(row_period_ns(&acv), Some(13_333_333));
+        // the ACV rows' AD1 runs at 25 ms, the RMS converter they read at 53.3 ms
+        let acv = [0x22, 0x04, 0x26, 0xb0, 0x29, 0xf0];
+        assert_eq!(row_period_ns(&acv), Some(53_333_333));
         assert_eq!(row_period_ns(&[0x22, 0x02, 0x26, 0x00, 0x29, 0x00]), Some(6_250_000));
         assert_eq!(row_period_ns(&[0x14, 0x00]), None);
     }

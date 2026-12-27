@@ -16,9 +16,10 @@
 #   that cannot be set read-only sends the meter to FEL at once; one that appears late is caught within a second.
 # - With GUARD_NET=1 it starts the FEL guard: a ping to GUARD_HOST every second, and /sbin/reboot-efex when no answer
 #   came in the first GUARD_FIRST seconds after the kernel started, or none for GUARD_QUIET seconds after one. In FEL
-#   the meter waits for fel-boot.sh; a power cycle boots what the eMMC holds. The guard is for the test it covers: a
-#   meter left running on it goes dark at the first short gap in the network (this machine asleep, a link renewed),
-#   so a meter that stays on is booted without it.
+#   the meter waits for fel-boot.sh; a power cycle boots what the eMMC holds. It takes the stock loader in the eMMC,
+#   whose boot0 enters FEL on the flag reboot-efex leaves; with OpenDM858's the meter starts from the eMMC instead.
+#   The guard is for the test it covers: a meter left running on it goes dark at the first short gap in the network
+#   (this machine asleep, a link renewed), so a meter that stays on is booted without it.
 # On the meter, `touch /tmp/guard-off` pauses the guard (a test that takes the network down on purpose), and
 # removing the file arms it again, counting from then. /etc/motd says it is a test image, so ssh logins see it.
 #

@@ -26,7 +26,7 @@ pub fn reading_full_scale(f: Function, r: u8) -> f64 {
     range::reading_full_scale(f.wire(), r as i8)
 }
 
-/// One count of the read-out on range `r` at `rate`: the range's decade over the counts of the rate's digits, so a
+/// One count of the read-out on range `r` at `rate`: the range's decade over the counts of the digits it shows, so a
 /// range that is not a power of ten takes the decade above it (docs/resolution.md). Continuity and the diode read
 /// their fixed 1 kOhm and 2 V; not a number where a function has no range to count on (the counters, a sensor).
 pub fn resolution(f: Function, r: u8, rate: Rate) -> f64 {
@@ -40,7 +40,7 @@ pub fn resolution(f: Function, r: u8, rate: Rate) -> f64 {
         return f64::NAN;
     }
     let decade = (fs.log10() - 1e-9).ceil() as i32;
-    let counts = i32::from(rate.resolution_halves(f).saturating_sub(1) / 2);
+    let counts = i32::from(rate.shown_halves(f).saturating_sub(1) / 2);
     10f64.powi(decade - counts)
 }
 
@@ -76,8 +76,8 @@ pub fn overloads(f: Function, r: u8, v: f64) -> bool {
 }
 
 /// The reading a range set by hand shows up to: where its converter is measured linear past its overload point - the
-/// DC volt 100 mV and 1 V ranges to 140 % (`range::shown_to`) - else its overload point. Autorange keeps to the
-/// overload point; between the two a reading is outside the data sheet.
+/// DC volt ranges to 10 V to 140 % (`range::shown_to`) - else its overload point. Autorange keeps to the overload
+/// point; between the two a reading is outside the data sheet.
 pub fn shown_to(f: Function, r: u8) -> f64 {
     if count(f) == 0 || matches!(f, Function::Freq | Function::Period) {
         return f64::INFINITY;
@@ -90,6 +90,20 @@ pub fn overloads_shown(f: Function, r: u8, v: f64) -> bool {
     v.is_nan() || v.abs() > shown_to(f, r)
 }
 
+/// How much of a converter's end the peaks may take for autorange to go down to a range: they may grow.
+pub const PEAK_ROOM: f64 = 0.8;
+
+/// The lowest range whose converter takes a current that goes `peak` from zero, with room to spare; 0 for a conversion
+/// without one.
+pub fn takes(f: Function, peak: Option<f64>) -> u8 {
+    let top = auto_top(f);
+    let fits = |r: u8, p: f64| p <= PEAK_ROOM * range::peak_to(f.wire(), r as i8);
+    peak.map_or(0, |p| (0..top).find(|&r| fits(r, p)).unwrap_or(top))
+}
+
+/// The lowest current range on the 9 mOhm shunt, which takes all the jack does; under it the small shunts.
+pub const BIG_SHUNT: u8 = 4;
+
 /// The highest range autorange takes: a function's top - for the current functions and power the range a search starts
 /// on, so a large current never meets the small shunts.
 pub fn auto_top(f: Function) -> u8 {
@@ -97,15 +111,18 @@ pub fn auto_top(f: Function) -> u8 {
 }
 
 /// The range autorange moves to from `r` after a reading of `v` there (`saturated`: the converter's code was at its
-/// rail, so the value says only "too much"). Frequency and period stay on their first range: theirs is the input
-/// amplitude, not the reading.
+/// rail, so the value says only "too much"). Frequency and period stay: theirs is the input's amplitude, not the
+/// reading, and the front end says when to leave it (`ConvFlags::RANGE_UP`, `RANGE_DOWN`).
 pub fn autorange(f: Function, r: u8, v: f64, saturated: bool) -> u8 {
     let n = count(f);
-    if n <= 1 || matches!(f, Function::Freq | Function::Period) {
+    if n <= 1 {
         return 0;
     }
     let top = auto_top(f);
     let r = r.min(top);
+    if matches!(f, Function::Freq | Function::Period) {
+        return r;
+    }
     let a = v.abs();
     if saturated || !a.is_finite() {
         return (r + 1).min(top);
@@ -162,7 +179,7 @@ mod tests {
                 for r in 0..=top {
                     let t = autorange(f, r, v, false);
                     if f == Function::Freq {
-                        assert_eq!(t, 0);
+                        assert_eq!(t, r);
                         continue;
                     }
                     assert_eq!(autorange(f, t, v, false), t, "{f:?}: {v} from range {r} goes to {t} and moves on");
@@ -197,10 +214,20 @@ mod tests {
         assert_eq!(autorange(Function::Acv, 2, 0.99, false), 1);
     }
 
+    /// The peaks a current's range takes: AD2's end, 2.5 times AC current's full scale and three times that for power
+    /// from 1 A up, less the room.
+    #[test]
+    fn a_range_takes_a_currents_peaks_with_room() {
+        let aci = |p| takes(Function::Aci, Some(p));
+        assert_eq!([aci(0.0), aci(0.19), aci(0.21), aci(1.9), aci(2.1)], [0, 3, 4, 4, 5]);
+        assert_eq!([0.19, 0.21, 5.9, 6.1, 100.0].map(|p| takes(Function::DcPower, Some(p))), [3, 4, 4, 5, 6]);
+        assert_eq!((takes(Function::Dci, Some(9.0)), takes(Function::Aci, None)), (0, 0), "nothing to go by");
+    }
+
     #[test]
     fn fixed_and_counter_functions_stay() {
         assert_eq!(autorange(Function::Cont, 0, 5.0, false), 0);
-        assert_eq!(autorange(Function::Freq, 0, 1e6, false), 0);
+        assert_eq!(autorange(Function::Freq, 3, 1e6, false), 3);
         assert!(!overloads(Function::Freq, 0, 1e6) && !overloads(Function::Cont, 0, 5e3), "the front end flags theirs");
         assert!(overloads(Function::Dcv, 0, f64::NAN), "no number is no reading within the range");
     }
@@ -217,6 +244,11 @@ mod tests {
         assert!(
             near(resolution(Function::Dci, 5, Rate::Slow), 1e-4)
                 && near(resolution(Function::Ohm2, 6, Rate::Slow), 1e3)
+        );
+        assert!(
+            near(resolution(Function::Dci, 6, Rate::Medium), 1e-4)
+                && near(resolution(Function::Aci, 0, Rate::Fast), 1e-9),
+            "a current reads to 5.5 digits at every rate"
         );
         assert!(near(resolution(Function::Cap, 0, Rate::Slow), 1e-13), "capacitance is 4.5 digits at any rate");
         assert!(

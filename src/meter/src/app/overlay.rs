@@ -6,9 +6,8 @@
 //!
 //! The top of the stack takes the taps and the Back key; what is below it waits. The screen draws the stack bottom to
 //! top, so what is drawn on top is always what a tap reaches. Every rule about opening and closing lives here:
-//! - a list from the rail replaces whatever is open, and so does the LIMITS panel (the keyboard opens over it); a
-//!   list of the settings opens over them and replaces a sibling list, and so does one opened from the curtain (its
-//!   Theme tile);
+//! - a list from the rail replaces whatever is open; a list of the settings opens over them and replaces a sibling
+//!   list, and so does one opened from the curtain (its Theme tile);
 //! - the settings are one entry, with the section or the page they show; they open over the bare screen, the
 //!   curtain's place included;
 //! - the curtain is one entry, with the pane it shows in the messages' place; it opens over the bare screen;
@@ -22,11 +21,11 @@ use super::{App, Page, Pane};
 /// A list that drops from a control, picks one value and closes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ListKind {
-    /// The ranges, from the top bar's AUTO button.
+    /// The ranges, from the rail's AUTO button.
     Range,
-    /// The reading rates, from the top bar's rate button.
+    /// The reading rates, from the rail's rate button.
     Rate,
-    /// The calculations the read-out shows, from the top bar's MATH button (and the panel's MATH key).
+    /// The calculations the read-out shows, from the rail's MATH button (and the panel's MATH key).
     Math,
     /// The sensor types, from the AUTO button in the Sensor function.
     Sensor,
@@ -101,10 +100,10 @@ pub enum Overlay {
     /// The settings, on a section or a page under one.
     Settings(Page),
     Keyboard(Keyboard),
-    /// The update browser's "install this file?" question, with the file's name.
+    /// The question before an update is installed, with the file's name, or the version's of a download.
     InstallConfirm(String),
-    /// A newer release on GitHub: Later, What's new, Download (`App::ota`).
-    UpdateFound,
+    /// The popup about a release on GitHub, by its version: a newer one on offer, or an older one picked (`App::ota`).
+    Update(crate::ota::Version),
     /// The curtain, with the pane open in its messages' place.
     Curtain(Option<Pane>),
     /// The front panel's power key was pressed: SHUT DOWN, RESTART or CANCEL, over everything else.
@@ -113,6 +112,8 @@ pub enum Overlay {
     Measure,
     /// A user's sensor's point popup, over the settings (its keypads over it): `app.us_pop`.
     UserPoint,
+    /// The question before the ranges of current and power go to 10 A, over the settings: are both fuses for it?
+    Fuses,
     /// The date's picker and the time's, over the settings (`app::pickers`).
     DatePick(super::pickers::DatePick),
     TimePick(super::pickers::TimePick),
@@ -126,12 +127,13 @@ impl Overlay {
             Overlay::Settings(p) => format!("settings:{}", p.word()),
             Overlay::Keyboard(_) => "keyboard".into(),
             Overlay::InstallConfirm(_) => "confirm".into(),
-            Overlay::UpdateFound => "update".into(),
+            Overlay::Update(_) => "update".into(),
             Overlay::Curtain(None) => "curtain".into(),
             Overlay::Curtain(Some(p)) => format!("curtain:{}", p.word()),
             Overlay::PowerMenu => "power".into(),
             Overlay::Measure => "measure".into(),
             Overlay::UserPoint => "point".into(),
+            Overlay::Fuses => "fuses".into(),
             Overlay::DatePick(_) => "datepick".into(),
             Overlay::TimePick(_) => "timepick".into(),
         }
@@ -230,7 +232,12 @@ impl App {
         }
     }
 
-    /// The file the update browser asks about, while it asks.
+    /// The question about the fuses is open.
+    pub fn fuses_open(&self) -> bool {
+        self.overlays.iter().any(|o| matches!(o, Overlay::Fuses))
+    }
+
+    /// What the install question asks about, a file or a version, while it asks.
     pub fn install_confirm(&self) -> Option<&str> {
         self.overlays.iter().rev().find_map(|o| match o {
             Overlay::InstallConfirm(name) => Some(name.as_str()),

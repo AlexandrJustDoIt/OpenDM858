@@ -1,9 +1,11 @@
 // Copyright (C) 2026 OpenDM858
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-//! The meter's screen in a web browser: `--serve [ADDR]` runs the app like `--live`, but instead of the panel it
-//! serves the screen over HTTP and turns the browser's mouse into the touch screen. A developer tool: look at and
-//! drive the UI without a meter and without a framebuffer - the same code paths a finger on the panel takes.
+//! The meter's screen in a web browser: the frames go out over HTTP, and the browser's mouse and fingers come back
+//! as the touch screen's, on the same code paths a finger on the panel takes. `--live` serves it beside the panel -
+//! the meter's remote page, which uses the meter only while Settings > Network > Remote access lets it.
+//! `--serve [ADDR]` runs the app like `--live` with the page in the panel's place: the UI looked at and driven on a
+//! PC. Nothing is persisted there: the app runs without a settings file.
 //!
 //! The page asks `/frame?since=N` for the screen: the rectangles that changed after its frame N, run-length encoded,
 //! as soon as a newer frame is drawn (or the whole screen when it is new or too far behind); it posts its fingers'
@@ -11,8 +13,7 @@
 //! where, in panel coordinates, 1024 x 600), one request at a time so they arrive in order, and `/cmd` runs one
 //! script line (`src/script.rs`: `input 1.2`,
 //! `press FREQ`, `expect function DCV`, ...); its answer is the error, if any. `/trend.csv` downloads the readings the
-//! trend holds (`opendm858_dmm::core::csv`), for anyone who sees the screen. Nothing is persisted: the app runs
-//! without a settings file.
+//! trend holds (`opendm858_dmm::core::csv`), for anyone who sees the screen.
 
 use log::{error, info, warn};
 use std::collections::VecDeque;

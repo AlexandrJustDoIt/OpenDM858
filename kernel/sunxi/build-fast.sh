@@ -5,7 +5,8 @@
 #
 # Unlike build.sh (full: extract + defconfig + zImage + modules), this reuses the
 # volume's build tree: it unpacks the source again (the files keep their dates),
-# applies the patches and runs an incremental make (no modules).
+# applies the patches and runs an incremental make of the zImage, the DTB and the
+# modules, then packs the initramfs again (initramfs.sh).
 # Run build.sh once first so the volume has the full tree + .config.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)

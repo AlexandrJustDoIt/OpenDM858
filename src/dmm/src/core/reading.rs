@@ -42,11 +42,12 @@ impl Status {
     /// DC volts, 100 mV range: the HY3131's comparator saw the input's peaks reach +-162 mV within the reading, near
     /// where the range's x10 amplifier clips (from about 185 mV) - before the converter averages, so the value could
     /// be silently wrong (mains hum on a high-impedance source, a ripple). The reading is an OVERLOAD too; this says
-    /// why. A smaller swing is averaged as any reading.
+    /// why. A smaller swing is averaged as any reading. AC volts, AC current and the power functions' amps: a wave
+    /// whose crest AD2 clips. Frequency and period: an input over the range, whose count can be wrong.
     pub const PEAKS_OVER: Status = Status(1 << 12);
-    /// DC volts, a range from 10 V up within about 2 s of being switched to (`Timing::tail_ns`): the input filter's
-    /// dielectric absorption may still hold a few counts of the input it had before. The reading is right to within
-    /// them, not yet to the specification.
+    /// DC volts from 10 V up and DC current, within about 2 s of the range or the function being switched to
+    /// (`Timing::tail_ns`): the input filter's dielectric absorption may still hold a few counts of the input it had
+    /// before. The reading is right to within them, not yet to the specification.
     pub const SETTLING: Status = Status(1 << 13);
     /// Power: the load changes in a way the converters' filters hide - at 6 to 12 Hz - so the value may be more than
     /// about 1 % off (hal::dm858::power). The reading is an OVERLOAD too; this says why.
@@ -54,12 +55,17 @@ impl Status {
     /// The input lies below what the range measures (a capacitor too small for a charge ramp): no value. The reading
     /// is an OVERLOAD too, in that it has no number; this says which way.
     pub const UNDERRANGE: Status = Status(1 << 15);
-    /// DC power with its volts at the load: Sense LO reads a drop the current path cannot make - unwired, or on
+    /// DC power with its volts at the load: Sense HI reads a drop the current path cannot make - unwired, or on
     /// another point - so the volts at the load are not known. The reading is an OVERLOAD too; this says why.
     pub const SENSE_OPEN: Status = Status(1 << 16);
     /// Within the limit test's limits: its PASS. Only while the test is on, so a reading the test never judged says
     /// nothing either way.
     pub const LIMIT_PASS: Status = Status(1 << 17);
+    /// Current and power on a range set by hand with too much current for it: measured on a range that takes it, the
+    /// range's own shunt out of its way (`Acquisition::watch_current`). The reading is an OVERLOAD too, of the range
+    /// set, and PEAKS_OVER where only the current's peaks are too much for it; its value, or the amps of its parts, is
+    /// the current that flows.
+    pub const OFF_RANGE: Status = Status(1 << 18);
 
     pub const fn bits(self) -> u32 {
         self.0

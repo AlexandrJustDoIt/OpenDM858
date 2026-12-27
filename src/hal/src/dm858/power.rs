@@ -301,12 +301,14 @@ pub struct Out {
     pub watts: f64,
     pub parts: PowerParts,
     pub flags: ConvFlags,
+    /// How far from zero the amps went ([`Conversion::peak`](super::frontend::Conversion::peak)).
+    pub peak: f64,
     pub band_share: f64,
 }
 
-/// The power functions' reading of every update (docs/components/DCPower.md, The design): the converters' zero on AGND
-/// after each start, the inputs, then a conversion per update by the rebuild; AC power takes its amps' RMS in windows
-/// of the upper chain on X squared.
+/// The power functions' reading of every update (docs/components/DCPower.md, The firmware): the converters' zero on
+/// AGND after each start, the inputs, then a conversion per update by the rebuild; AC power takes its amps' RMS in
+/// windows of the upper chain on X squared.
 #[derive(Clone, Debug)]
 pub struct PowerWatch {
     ac: bool,
@@ -322,7 +324,7 @@ pub struct PowerWatch {
     xx: Option<f64>,
     /// the recent updates' means over the AGND zero, measuring (Debug::PowerCounts)
     recent: Vec<(f64, f64)>,
-    /// DC power with its volts at the load: AD1's counts on Sense LO in the recent updates, and whether it stood at its
+    /// DC power with its volts at the load: AD1's counts on Sense HI in the recent updates, and whether it stood at its
     /// rail in the latest
     drops: Vec<f64>,
     sense_rail: bool,
@@ -337,19 +339,49 @@ pub struct PowerWatch {
     redone: bool,
     /// the last check's finding, for the log
     suspect: Option<Suspect>,
+    /// the updates for which a clipped sample still counts, the amps' and the volts'
+    clipped: (u8, u8),
+    /// how far the amps' samples went from their mean in the recent updates, counts
+    swing: Swing,
+    swings: Vec<f64>,
+}
+
+/// How far AD2's samples go from their mean by the peak hold, counts. Its lowest sample is now and then one that never
+/// was - in one result of 75, short of the converter's end (docs/dm858-hy3131.md, The peak hold) - so a swing down
+/// counts once the result before had it too.
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct Swing {
+    down: f64,
+}
+
+impl Swing {
+    /// The swing of a result with its lowest and highest sample.
+    pub(super) fn take(&mut self, mean: f64, (lo, hi): (i32, i32)) -> f64 {
+        let down = mean - f64::from(lo);
+        (f64::from(hi) - mean).max(down.min(std::mem::replace(&mut self.down, down)))
+    }
 }
 
 /// Updates the counts over the AGND zero are the mean of (1.7 s).
 const COUNTS_OVER: usize = 32;
-/// DC power with its volts at the load: the updates the drop is the mean of (0.4 s - AD1 converts about every 26 ms,
-/// so each update finds one), what a drop may stray past the current path's (its zero and noise, AD1's offset with
-/// the power converters running), and AD1's rail on DC volts' 1 V set-up (about 1.40 V).
-const DROPS_OVER: usize = 8;
-const SENSE_SLACK_V: f64 = 0.02;
+/// DC power with its volts at the load: the updates whose drop is held against the current path (0.5 s - AD1 converts
+/// about every 26 ms, so each update finds one) and those it is taken from, what a drop may stray under and past the
+/// path's (its zero and noise, the amps' zero, AD1's offset with the power converters running), and AD1's rail on DC
+/// volts' 1 V set-up (about 1.40 V).
+const DROPS_OVER: usize = 9;
+const DROPS_TAKEN: usize = 2;
+const SENSE_SLACK_V: (f64, f64) = (0.003, 0.02);
 const AD1_RAIL: i32 = 8_300_000;
 /// Conversions whose power the band is weighed against (13.7 s): the load's power over several of its cycles, not
 /// the part of one a window of the band holds.
 const POWER_HALVES: usize = 256;
+/// A clipped sample spoils the updates whose windows hold it: DC power's, two halves behind a filter of four; AC power's
+/// until the amps' RMS is taken anew, [`AC_XY_RUN`] and the windows of X squared around it.
+const CLIPPED_DC: u8 = 4;
+const CLIPPED_AC: u8 = 28;
+/// Updates the amps' peaks are the largest of: 1.07 s, so that autorange does not go down between two pulses of a load
+/// that draws one a second.
+const SWINGS_OVER: usize = 20;
 
 impl PowerWatch {
     /// A watch on converters the caller has just started on AGND ([`Act::Start`]).
@@ -372,6 +404,9 @@ impl PowerWatch {
             checked: false,
             redone: false,
             suspect: None,
+            clipped: (0, 0),
+            swing: Swing::default(),
+            swings: Vec::new(),
         }
     }
 
@@ -399,7 +434,7 @@ impl PowerWatch {
         })
     }
 
-    /// DC power with its volts at the load: AD1's mean count on Sense LO over the recent updates.
+    /// DC power with its volts at the load: AD1's mean count on Sense HI over the recent updates.
     pub fn sense_count(&self) -> Option<f64> {
         (!self.drops.is_empty()).then(|| self.drops.iter().sum::<f64>() / self.drops.len() as f64)
     }
@@ -424,6 +459,7 @@ impl PowerWatch {
             if self.recent.len() > COUNTS_OVER {
                 self.recent.remove(0);
             }
+            self.peaks(b);
             if let (Some(code), Some(_)) = (b.sense, self.scales.sense) {
                 self.sense_rail = code.abs() >= AD1_RAIL;
                 self.drops.push(f64::from(code));
@@ -531,12 +567,50 @@ impl PowerWatch {
         }
     }
 
+    /// An update's peaks, one converter's: whether a sample is at the rail, and how far the amps' went.
+    fn peaks(&mut self, b: &PowerBlock) {
+        let held = if self.ac { CLIPPED_AC } else { CLIPPED_DC };
+        let (lo, hi) = (f64::from(b.peak.0), f64::from(b.peak.1));
+        let clips = lo.abs().max(hi.abs()) >= self.scales.rail - RAIL_MARGIN;
+        let next = |left: u8, watched: bool| if watched && clips { held } else { left.saturating_sub(1) };
+        self.clipped = (next(self.clipped.0, !b.volts_peaks), next(self.clipped.1, b.volts_peaks));
+        if !b.volts_peaks {
+            self.swings.push(self.swing.take(f64::from(b.x), b.peak));
+            if self.swings.len() > SWINGS_OVER {
+                self.swings.remove(0);
+            }
+        }
+    }
+
     /// The first conversion's update, when it looks wrong: AD3's mean at its rail, or - DC power, whose volts hold
     /// still - their noise far over the zero's.
     fn suspect_of(&self, b: &PowerBlock) -> Option<Suspect> {
         let rail = f64::from(b.y).abs() >= MEAN_RAIL;
         let noisy = !self.ac && b.yy as f64 > NOISE_OVER_ZERO * self.zero_noise.max(NOISE_FLOOR);
         (rail || noisy).then_some(Suspect { y: b.y, noise: b.yy, zero_noise: self.zero_noise, again: false })
+    }
+
+    /// DC power with its volts at the load: the drop from the load's minus to COM as AD1 reads it on Sense HI, and
+    /// whether Sense HI is open: AD1 at its rail, or a drop the current path cannot make - less than its shunt alone,
+    /// more than its ohms, or against the current. AD1 has a change of the drop an update before the means have it,
+    /// through their low-pass filter: the newest code waits.
+    fn sense_drop(&self) -> Option<(f64, bool)> {
+        let sc = self.scales.sense?;
+        let codes = self.drops.split_last()?.1;
+        let volts = |codes: &[f64]| (codes.iter().sum::<f64>() / codes.len() as f64 - sc.zero) * sc.volts_per_count;
+        let taken = codes.get(codes.len().checked_sub(DROPS_TAKEN)?..)?;
+        // the path against the amps of as many updates: a step of the current among these moves the two means apart by
+        // up to an update's share
+        let over = &self.recent[self.recent.len().saturating_sub(codes.len())..];
+        let amps = over.iter().map(|p| (p.0 - self.scales.amps_offset) * self.scales.amps_per_count);
+        let (low, high) = amps.clone().fold((f64::MAX, f64::MIN), |(l, h), a| (l.min(a), h.max(a)));
+        let n = over.len() as f64;
+        let through = amps.sum::<f64>() / n;
+        let apart = sc.ohms.1 * (high - low) / n;
+        let least = sc.ohms.0 * through.abs() - SENSE_SLACK_V.0 - apart;
+        let most = sc.ohms.1 * through.abs() + SENSE_SLACK_V.1 + apart;
+        let open = self.sense_rail || !(least..=most).contains(&(volts(codes) * through.signum()));
+        Some((volts(taken), open))
     }
 
     /// A conversion from an update on X times Y: the rebuilt mean products with the true zeros taken out.
@@ -552,26 +626,25 @@ impl PowerWatch {
         let amps = (x - x0) * s.amps_per_count;
         let mut watts = power * s.amps_per_count * s.volts_per_count;
         let mut flags = ConvFlags::NONE;
-        // DC power with its volts at the load: less the drop from the load's minus to COM that AD1 reads on Sense LO,
-        // the watts less what the current puts into it; Sense LO open when AD1 stands at its rail, or reads a drop the
-        // current path cannot make - more than its ohms at the amps, or against the current
-        if let (Some(sc), Some(count)) = (s.sense, self.sense_count()) {
-            let drop = (count - sc.zero) * sc.volts_per_count;
+        // DC power with its volts at the load: less the drop to COM, the watts less what the current puts into it
+        if let Some((drop, open)) = self.sense_drop() {
             volts -= drop;
             watts -= drop * amps;
-            let most = sc.ohms * amps.abs() + SENSE_SLACK_V;
-            if self.sense_rail || drop.abs() > most || drop * amps.signum() < -SENSE_SLACK_V {
+            if open {
                 flags.insert(ConvFlags::SENSE_OPEN);
             }
         }
         // a sample at the rail is clipping; a mean never gets there - the low-pass filter's stop short of it - so the
-        // means count from MEAN_RAIL
-        let at_rail = |v: i32| f64::from(v).abs() >= s.rail - RAIL_MARGIN;
+        // means count from MEAN_RAIL. The range is the amps': the volts' end is no reason for another one. DC power's
+        // peak hold stays on the amps: its volts' peaks are told by their mean and their RMS, as a sine's
         let mean_at_rail = |v: i32| f64::from(v).abs() >= MEAN_RAIL;
-        if at_rail(b.peak.0) || at_rail(b.peak.1) || mean_at_rail(b.x) || mean_at_rail(b.y) {
+        if mean_at_rail(b.x) {
             flags.insert(ConvFlags::SATURATED);
+        } else if self.clipped.0 > 0 {
+            flags.insert(ConvFlags::PEAKS_OVER);
         }
-        if volts.abs() > s.volts_limit {
+        let ripple = (2.0 * (yy - y * y).max(0.0)).sqrt();
+        if mean_at_rail(b.y) || self.clipped.1 > 0 || y.abs() + ripple >= s.rail || volts.abs() > s.volts_limit {
             flags.insert(ConvFlags::OVERLOAD);
         }
         if !s.calibrated {
@@ -596,7 +669,9 @@ impl PowerWatch {
             },
         };
         let band_share = band.0 * band.1 / mean_power.max(f64::MIN_POSITIVE);
-        Some(Out { watts, parts, flags, band_share })
+        let swing = self.swings.iter().fold(0.0, |m: f64, v| m.max(*v)) * s.amps_per_count.abs();
+        let peak = amps.abs() + (swing - s.amps_noise).max(0.0);
+        Some(Out { watts, parts, flags, peak, band_share })
     }
 }
 
@@ -615,6 +690,8 @@ mod tests {
         /// the chains' halves: X times Y, Y squared, X squared
         s: Vec<(f64, f64)>,
         sx: Vec<f64>,
+        /// the halves' lowest and highest sample: the amps', the volts'
+        ends: Vec<[(f64, f64); 2]>,
         /// the samples' noise (counts RMS) and the generator's state
         noise: f64,
         seed: u64,
@@ -636,6 +713,7 @@ mod tests {
                 outputs: Vec::new(),
                 s: Vec::new(),
                 sx: Vec::new(),
+                ends: Vec::new(),
                 noise,
                 seed: 0x9E37_79B9_7F4A_7C15,
             }
@@ -653,15 +731,21 @@ mod tests {
             (-2.0 * u1.ln()).sqrt() * (2.0 * std::f64::consts::PI * u2).cos()
         }
 
-        /// One half of the signals (functions of time in seconds); the update at its end.
+        /// One half of the signals (functions of time in seconds), each sample within the data word; the update at its
+        /// end.
         fn half(&mut self, x: &dyn Fn(f64) -> f64, y: &dyn Fn(f64) -> f64) -> Update {
             let j = self.sums.len();
             let t0 = j as f64 * HALF_S;
             let dt = HALF_S / POINTS as f64;
             let mut m = [0.0; 5];
+            let mut ends = [(f64::INFINITY, f64::NEG_INFINITY); 2];
             for i in 0..POINTS {
                 let t = t0 + (i as f64 + 0.5) * dt;
                 let (xv, yv) = (x(t) + self.noise * self.gauss(), y(t) + self.noise * self.gauss());
+                let (xv, yv) = (xv.clamp(-262_144.0, 262_143.0), yv.clamp(-262_144.0, 262_143.0));
+                for (e, v) in ends.iter_mut().zip([xv, yv]) {
+                    *e = (e.0.min(v), e.1.max(v));
+                }
                 m[0] += xv;
                 m[1] += yv;
                 m[2] += xv * yv;
@@ -672,6 +756,7 @@ mod tests {
                 *v /= POINTS as f64;
             }
             self.sums.push(m);
+            self.ends.push(ends);
             // what the high-pass subtracts in this half: the output two updates back, nothing before there is one
             let (a, b) = if j >= 2 { self.outputs[j - 2] } else { (0.0, 0.0) };
             let s = m[2] - b * m[0] - a * m[1] + a * b;
@@ -685,9 +770,11 @@ mod tests {
             Update { x: out.0, y: out.1, xy: ((ps.0 + s) / 2.0).round(), yy: ((ps.1 + sy) / 2.0).round() }
         }
 
-        /// The last update as the front end reads it, the upper chain on X times Y (`xy`) or X squared.
-        fn block(&self, xy: bool) -> PowerBlock {
+        /// The last update as the front end reads it, the upper chain on X times Y (`xy`) or X squared, the peaks the
+        /// last half's: the amps' or the `volts`'.
+        fn block(&self, xy: bool, volts: bool) -> PowerBlock {
             let j = self.sums.len() - 1;
+            let peak = self.ends[j][usize::from(volts)];
             let (x, y) = self.outputs[j];
             let pair = |k: usize| if j >= 1 { (k, j - 1) } else { (k, j) };
             let (_, i) = pair(j);
@@ -698,7 +785,8 @@ mod tests {
                 y: y as i32,
                 yy: ((self.s[i].1 + self.s[j].1) / 2.0).round() as i64,
                 xy,
-                peak: (y as i32, y as i32),
+                peak: (peak.0 as i32, peak.1 as i32),
+                volts_peaks: volts,
                 sense: None,
             }
         }
@@ -900,7 +988,7 @@ mod tests {
                 if j < DROPPED {
                     continue;
                 }
-                let b = chip.block(false);
+                let b = chip.block(false, false);
                 rb.push(f64::from(b.x), f64::from(b.y));
                 if let Some(v) = rb.xx(b.upper as f64) {
                     first.get_or_insert(j - 1);
@@ -921,6 +1009,7 @@ mod tests {
             volts_offset: 486.0,
             rail: 262_143.0,
             volts_limit: 20.0,
+            amps_noise: 0.0,
             calibrated: true,
             sense: None,
         }
@@ -942,7 +1031,7 @@ mod tests {
         wrong: (u32, Box<dyn Fn(f64) -> f64>),
         /// the starts made again (`Act::Restart`)
         restarts: u32,
-        /// AD1's count on Sense LO in every block (DC power with its volts at the load)
+        /// AD1's count on Sense HI in every block (DC power with its volts at the load)
         sense: Option<i32>,
     }
 
@@ -987,7 +1076,9 @@ mod tests {
                     self.chip.half(&xs, &ys)
                 };
                 let _ = up;
-                let b = PowerBlock { sense: self.sense, ..self.chip.block(self.xy) };
+                // AC power's peak hold is on the volts in every second update
+                let volts = w.ac && self.chip.sums.len().is_multiple_of(2);
+                let b = PowerBlock { sense: self.sense, ..self.chip.block(self.xy, volts) };
                 let (out, act) = w.update(self.chip.sums.len() as u64, &b);
                 outs.extend(out);
                 match act {
@@ -1028,12 +1119,13 @@ mod tests {
         assert_eq!(o.flags, ConvFlags::NONE);
     }
 
-    /// DC power with its volts at the load: the drop AD1 reads on Sense LO comes off the volts, and the current times
-    /// it off the watts; a drop the current path cannot make - more than its ohms at the amps, against the current,
-    /// AD1 at its rail - is Sense LO open.
+    /// DC power with its volts at the load: the drop AD1 reads on Sense HI comes off the volts, and the current times
+    /// it off the watts; a drop the current path cannot make - less than its shunt alone, more than its ohms, against
+    /// the current, AD1 at its rail - is Sense HI open.
     #[test]
     fn dc_power_at_the_load_takes_the_drop_off() {
-        let sc = super::super::frontend::SenseScale { zero: 18_221.0, volts_per_count: 1.0 / 5_947_824.0, ohms: 3.5 };
+        let sc =
+            super::super::frontend::SenseScale { zero: 18_221.0, volts_per_count: 1.0 / 5_947_824.0, ohms: (2.7, 4.5) };
         let s = PowerScales { sense: Some(sc), ..scales() };
         // 4.5 V and 9.57 mA over the true zeros
         let (x, y) = (300.0 + 147.0 + 9830.0, 1700.0 + 486.0 + 56007.0);
@@ -1052,14 +1144,47 @@ mod tests {
         assert!((o.parts.volts - (volts - d)).abs() < 1e-5, "{o:?}");
         assert!((o.watts - (volts - d) * amps).abs() < 1e-8, "{} W", o.watts);
         assert_eq!(o.flags, ConvFlags::NONE);
-        assert_eq!(run(code(3.6 * amps + 0.025)).flags, ConvFlags::SENSE_OPEN, "more than the path's ohms");
+        assert_eq!(run(code(4.5 * amps + 0.021)).flags, ConvFlags::SENSE_OPEN, "more than the path's ohms");
+        assert_eq!(run(code(2.7 * amps - 0.002)).flags, ConvFlags::NONE, "the shunt alone");
+        assert_eq!(run(code(0.0)).flags, ConvFlags::SENSE_OPEN, "nothing dropped: Sense HI at COM");
         assert_eq!(run(code(-0.03)).flags, ConvFlags::SENSE_OPEN, "against the current");
         assert_eq!(run(8_388_607).flags, ConvFlags::SENSE_OPEN, "AD1 at its rail");
         let mut bench = Bench::new(move |_| x, move |_| y);
         let mut w = PowerWatch::new(false, scales());
         bench.sense = Some(code(1.0));
         let o = *bench.run(&mut w, START_DROP as usize + ZERO_TAKE + SWITCH_DROP as usize + 24).last().unwrap();
-        assert!((o.parts.volts - volts).abs() < 1e-5, "no scale for Sense LO: the volts at the jacks");
+        assert!((o.parts.volts - volts).abs() < 1e-5, "no scale for Sense HI: the volts at the jacks");
+    }
+
+    /// The current comes on and goes off: AD1 has the drop's change at once, the means an update or two later. No
+    /// reading says Sense HI open for it, and from the third update on the volts are the load's.
+    #[test]
+    fn the_drop_goes_with_a_step_of_the_current() {
+        let sc = super::super::frontend::SenseScale { zero: 0.0, volts_per_count: 1.0 / 5_947_824.0, ohms: (2.7, 4.5) };
+        let s = PowerScales { sense: Some(sc), ..scales() };
+        let (x0, y0) = (300.0 + s.amps_offset, 1700.0 + s.volts_offset);
+        // no current, then 95.7 mA and the 325 mV they drop in the current path, then none: 4.5 V at the load
+        let (amps, volts) = (98_300.0, 56007.0 * s.volts_per_count);
+        let drop = 3.4 * amps * s.amps_per_count;
+        for ahead in 0..=1 {
+            let mut w = PowerWatch::new(false, s);
+            let mut bench = Bench::new(move |_| x0, move |_| y0 + 56007.0);
+            bench.sense = Some(0);
+            bench.run(&mut w, START_DROP as usize + ZERO_TAKE + SWITCH_DROP as usize + 24);
+            for on in [true, false] {
+                bench.sense = Some(if on { (drop / sc.volts_per_count).round() as i32 } else { 0 });
+                let mut outs = bench.run(&mut w, ahead);
+                let (x, y) = if on { (amps, drop / s.volts_per_count) } else { (0.0, 0.0) };
+                bench.x = Box::new(move |_| x0 + x);
+                bench.y = Box::new(move |_| y0 + 56007.0 + y);
+                outs.extend(bench.run(&mut w, 24));
+                for (n, o) in outs.into_iter().enumerate() {
+                    let which = format!("on {on}, {ahead} ahead, conversion {n}: {o:?}");
+                    assert!(!o.flags.contains(ConvFlags::SENSE_OPEN), "{which}");
+                    assert!(n < 3 || (o.parts.volts - volts).abs() < 0.01 * drop, "{which} for {volts} V");
+                }
+            }
+        }
     }
 
     #[test]
@@ -1136,7 +1261,7 @@ mod tests {
         let mut bench = Bench::new(|_| 10_000.0, |_| 262_143.0);
         let mut w = PowerWatch::new(false, s);
         let o = *bench.run(&mut w, 2 * FIRST + 3).last().unwrap();
-        assert!(o.flags.contains(ConvFlags::SATURATED));
+        assert_eq!(o.flags, ConvFlags::OVERLOAD, "the volts' rail: no reason for another range of the amps");
         assert_eq!(bench.restarts, 1);
         // the amps driven past their range: the mean stops short of the data word's rail, as the meter's do
         let mut w = PowerWatch::new(false, s);
@@ -1145,6 +1270,67 @@ mod tests {
         let mut w = PowerWatch::new(false, PowerScales { calibrated: false, ..s });
         let o = *Bench::new(|_| 10_000.0, |_| 50_000.0).run(&mut w, 40).last().unwrap();
         assert_eq!(o.flags, ConvFlags::UNCAL);
+    }
+
+    /// A current whose peaks clip while its mean fits - pulses - is PEAKS_OVER for as long as the clipped samples are
+    /// in the windows, and no longer; the conversions carry how far the current went.
+    #[test]
+    fn a_current_whose_peaks_clip_is_flagged() {
+        let s = PowerScales { amps_noise: 500.0 * scales().amps_per_count, ..scales() };
+        let volts = 1700.0 + 486.0 + 56007.0;
+        for ac in [false, true] {
+            let held = usize::from(if ac { CLIPPED_AC } else { CLIPPED_DC });
+            // 100 Hz, a tenth of the time on: until `end` past the converter, then 200 000 counts high
+            let end = 120.0 * HALF_S;
+            let pulses = move |t: f64| match ((t * 100.0).fract() < 0.1, t < end) {
+                (true, true) => 400_000.0,
+                (true, false) => 200_000.0 + 447.0,
+                _ => 5_000.0,
+            };
+            let mut bench = Bench::new(pulses, move |_| volts);
+            let mut w = PowerWatch::new(ac, s);
+            let outs = bench.run(&mut w, 120);
+            assert!(outs.len() > 40 && outs.iter().all(|o| o.flags == ConvFlags::PEAKS_OVER), "{ac}: {:?}", outs[0]);
+            assert!(outs.iter().all(|o| o.peak > 250_000.0 * s.amps_per_count), "{ac}: at least the rail");
+            let still = bench.run(&mut w, held + 1);
+            assert!(still.iter().any(|o| o.flags == ConvFlags::PEAKS_OVER), "{ac}: the windows still hold them");
+            let outs = bench.run(&mut w, 60);
+            assert!(outs.iter().all(|o| o.flags == ConvFlags::NONE), "{ac}: {:?}", outs[0]);
+            // (over the zeros, 447 counts, less the noise's 500; the mean moves with the pulses' beat)
+            let peak = outs.last().unwrap().peak / s.amps_per_count;
+            assert!((peak / 199_500.0 - 1.0).abs() < 0.03, "{ac}: {peak} counts from zero");
+        }
+    }
+
+    /// A lowest sample that never was - one result in a row - is no swing; one that comes again is, and a highest is at
+    /// once.
+    #[test]
+    fn a_lone_lowest_sample_is_no_swing() {
+        let mut s = Swing::default();
+        let of = |s: &mut Swing, lo, hi| s.take(2_400.0, (lo, hi));
+        assert_eq!(of(&mut s, 2_150, 2_650), 250.0);
+        assert_eq!(of(&mut s, 368, 2_640), 250.0, "the peak hold's false one");
+        assert_eq!(of(&mut s, 2_160, 2_650), 250.0);
+        assert_eq!(of(&mut s, 2_160, 20_000), 17_600.0);
+        of(&mut s, -15_000, 2_650);
+        assert_eq!(of(&mut s, -15_100, 2_650), 17_400.0, "a current that swings down");
+    }
+
+    /// The volts' peaks past their converter are an overload, AC power's as the peak hold sees them, DC power's by
+    /// their mean and their RMS: an AC on the volts.
+    #[test]
+    fn volts_whose_peaks_clip_are_an_overload() {
+        let w50 = 2.0 * std::f64::consts::PI * 50.0;
+        for ac in [false, true] {
+            for (level, over) in [(150_000.0, false), (180_000.0, true)] {
+                let mut bench = Bench::new(|_| 10_000.0, move |t| 100_000.0 + level * (w50 * t).sin());
+                let mut w = PowerWatch::new(ac, scales());
+                let outs = bench.run(&mut w, 140);
+                let flagged = outs.iter().filter(|o| o.flags.contains(ConvFlags::OVERLOAD)).count();
+                assert!(outs.iter().all(|o| !o.flags.intersects(ConvFlags::PEAKS_OVER | ConvFlags::SATURATED)));
+                assert_eq!((outs.is_empty(), flagged), (false, if over { outs.len() } else { 0 }), "{ac}, {level}");
+            }
+        }
     }
 
     /// A start whose first conversion reads the volts at AD3's rail - the path came up wrong

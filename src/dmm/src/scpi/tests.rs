@@ -61,6 +61,7 @@ impl Instrument for TestMeter {
             Change::Function(f) => Command::Function(f),
             Change::Range(r) => Command::Range(r),
             Change::Rate(r) => Command::Rate(r),
+            Change::Gate(r) => Command::Gate(r),
             Change::Rel(on) => Command::Rel(on),
             Change::Reference(v) => Command::Reference(v),
             Change::Calc(c) => Command::Calc(c),
@@ -436,6 +437,28 @@ fn each_function_keeps_its_own_settings() {
 }
 
 #[test]
+fn the_counters_gate_is_the_programs_aperture() {
+    let mut r = Rig::with_input(Language::Truevolt, 1000.0);
+    r.cmd("CONF:VOLT:DC");
+    let nplc = r.num("VOLT:DC:NPLC?");
+    r.cmd("CONF:FREQ");
+    assert_eq!(r.num("FREQ:APER?"), 0.4, "the meter's own");
+    r.cmd("FREQ:APER 0.02");
+    assert_eq!(r.num("FREQ:APER?"), 0.025);
+    assert!((r.num("READ?") - 1000.0).abs() < 1e-6);
+    assert_eq!(r.num("PER:APER?"), 0.4, "period has its own");
+    // another function's rate is not the gate, and the gate is there again with the function
+    r.cmd("FUNC 'VOLT:DC'");
+    assert_eq!(r.num("VOLT:DC:NPLC?"), nplc);
+    r.cmd("FUNC 'FREQ'");
+    assert_eq!(r.num("FREQ:APER?"), 0.025);
+    // chosen for the function that measures not yet
+    r.cmd("PER:APER 0.1");
+    assert_eq!((r.num("PER:APER?"), r.num("FREQ:APER?")), (0.1, 0.025));
+    assert!(r.errors(1).is_empty());
+}
+
+#[test]
 fn integration_times_round_up_to_the_meters_own() {
     let mut r = Rig::new(Language::Truevolt);
     r.cmd("VOLT:NPLC 1");
@@ -541,6 +564,40 @@ fn a_session_closing_in_a_read_aborts_it_and_the_last_hands_the_meter_back() {
     r.input(2, Input::Closed);
     assert_eq!(r.meter.mode, RemoteMode::Local);
     assert_ne!(r.meter.core.snapshot().trigger, TriggerState::Idle, "running free again");
+}
+
+/// A message received whole runs in its turn, even if its client is gone by then (`echo "CONF:VOLT" | nc`); a query that
+/// would wait has nobody to answer and ends, and what came after it still runs. The session ends after its last one.
+#[test]
+fn what_a_session_sent_before_it_closed_still_runs() {
+    let mut r = Rig::new(Language::Truevolt);
+    r.send(1, "CONF:RES 1000");
+    r.input(1, Input::Closed);
+    assert_eq!(r.meter.mode, RemoteMode::Remote, "still at work for it");
+    r.tick(1);
+    assert_eq!(r.meter.core.snapshot().setup.function, Function::Ohm2);
+    assert_eq!((r.exec.sessions(), r.meter.mode), (0, RemoteMode::Local));
+    // a READ? of a thousand readings in between
+    for m in ["SAMP:COUN 1000", "READ?", "CONF:CURR:DC 1"] {
+        r.send(2, m);
+    }
+    r.input(2, Input::Closed);
+    r.tick(1);
+    assert!(!r.exec.busy());
+    assert_eq!(r.meter.core.snapshot().setup.function, Function::Dci);
+    assert_eq!((r.exec.sessions(), r.meter.mode), (0, RemoteMode::Local));
+    // behind another session's READ?, which goes on
+    r.out.clear();
+    r.cmd("SAMP:COUN 20");
+    r.send(1, "READ?");
+    r.send(3, "CONF:DIOD");
+    r.input(3, Input::Closed);
+    r.tick(1);
+    assert_eq!(r.meter.core.snapshot().setup.function, Function::Dci, "in its turn");
+    r.run();
+    assert!(matches!(r.take(1), Some(Output::Done { response: Some(_), .. })), "session 1 got its readings");
+    assert_eq!(r.meter.core.snapshot().setup.function, Function::Diode);
+    assert_eq!(r.exec.sessions(), 1);
 }
 
 #[test]

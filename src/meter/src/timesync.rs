@@ -1,7 +1,7 @@
 // Copyright (C) 2026 OpenDM858
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-//! How chronyd keeps the clock, for System > Hardware (docs/components/RTC.md). A thread asks `chronyc -c -n
+//! How chronyd keeps the clock, for About > Hardware (docs/components/RTC.md). A thread asks `chronyc -c -n
 //! tracking` every ten seconds - a process start would cost the UI a frame - and keeps the last answer; the
 //! parser and the row are pure functions so the tests do not need a meter. Live runs start the thread; scripts
 //! and tests do not, so their pages read the same everywhere.

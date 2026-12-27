@@ -16,7 +16,10 @@ pub(super) fn install_package(pkg: &Path) -> Result<String, String> {
     if std::env::var_os("OPEN_DM_NO_INSTALL").is_some() {
         return Err("installs are off in this run (OPEN_DM_NO_INSTALL)".into());
     }
-    install_package_on(&BootDisk::meter(), pkg, Path::new("/tmp/opendm858-update"))
+    let install = || install_package_on(&BootDisk::meter(), pkg, Path::new("/tmp/opendm858-update"));
+    #[cfg(target_os = "linux")]
+    let install = || crate::guard::while_writing(install);
+    install()
 }
 
 /// Install an update on the meter `d`, unpacking a package in `tmp`: the loader of its release first (kept in the
@@ -149,11 +152,16 @@ impl App {
             return Err(format!("{path}: no such file"));
         }
         update_file_kind(&name)?;
-        self.pending_install = Some(p.to_path_buf());
+        self.ask_install(p.to_path_buf(), name);
+        Ok(())
+    }
+
+    /// The question "Install this update?" about the update at `path`, which it calls `name`.
+    pub(super) fn ask_install(&mut self, path: std::path::PathBuf, name: String) {
+        self.pending_install = Some(path);
         // (the question is drawn under the curtain: the curtain goes)
         self.close_curtain();
         self.push_overlay(Overlay::InstallConfirm(name));
-        Ok(())
     }
 }
 

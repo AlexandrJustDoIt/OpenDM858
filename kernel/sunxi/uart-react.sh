@@ -6,13 +6,14 @@
 #
 #   kernel/sunxi/uart-react.sh KEY PROMPT [seconds] [logfile]
 #
-# The boot windows are two seconds long ("Hit any key to enter efex", "Hit any key to stop
+# The stock loader's windows are two seconds long ("Hit any key to enter efex", "Hit any key to stop
 # autoboot") and their countdown redraws over one line with \r - so this reads raw chunks with a
 # short timeout and reacts on the prompt text itself, not on line ends. The prompts show up
-# within a few seconds of power-on, so 10 seconds of watching is plenty (the default). Examples:
+# within a few seconds of power-on, so 10 seconds of watching is plenty (the default). Example:
 #
-#   uart-react.sh x "stop autoboot"         # -> the U-Boot shell (then uart-key.sh)
-#   uart-react.sh x "enter efex"            # -> FEL (then fel-boot.sh)
+#   uart-react.sh x "stop autoboot"         # -> the U-Boot shell (then uart-key.sh; `efex` there enters FEL)
+#
+# The "enter efex" window takes no key from the console (docs/dm858-boot.md, Rescue over the UART).
 set -eu
 key=${1:?usage: uart-react.sh KEY PROMPT [seconds] [logfile]}
 prompt=${2:?usage: uart-react.sh KEY PROMPT [seconds] [logfile]}

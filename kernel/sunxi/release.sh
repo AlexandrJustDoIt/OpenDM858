@@ -44,8 +44,8 @@ fi
 
 rm -rf "$out"
 mkdir -p "$out"
+kit=$root/utilities/restore-stock
 cp "$here/out/opendm858-boot.img" "$here/out/OpenDM858Update.GEL" "$here/uboot/out/u-boot-sunxi-with-spl.bin" \
-	"$here/emmc-install.sh" "$root/restore-stock/dm858-stock-loader.img" "$root/restore-stock/restore-stock.sh" \
-	"$root/restore-stock/restore-stock.bat" "$out/"
+	"$here/emmc-install.sh" "$kit/dm858-stock-loader.img" "$kit/restore-stock.sh" "$kit/restore-stock.bat" "$out/"
 echo "release.sh: $out ($about)"
 (cd "$out" && sha256sum -- *)

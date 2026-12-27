@@ -116,7 +116,7 @@ pub struct Config {
     pub chop: bool,
     /// The DC volt input (ignored by the other functions).
     pub dcv_input: DcvInput,
-    /// DC power: the volts at the load - less the drop from Sense LO to COM, which AD1 reads beside the power
+    /// DC power: the volts at the load - less the drop from Sense HI to COM, which AD1 reads beside the power
     /// converters (ignored by the other functions).
     pub power_sense: bool,
 }
@@ -132,10 +132,14 @@ pub struct RawReading {
     pub function: WireFunction,
     pub range: i8,
     pub value: f64,
-    /// The front end reported an overload for the selected range.
+    /// The front end reported an overload for the selected range. On frequency and period: the input's volts are over
+    /// it (ConvFlags::RANGE_UP).
     pub overload: bool,
     /// Monotonic timestamp in nanoseconds.
     pub timestamp_ns: u64,
+    /// Frequency and period: how long the gate ran, or was open for a signal that did not come; None: the timing
+    /// table's period.
+    pub aperture_ns: Option<u64>,
     /// Duty cycle in percent (0..100) when the counter measures frequency/period; None otherwise.
     pub duty_pct: Option<f64>,
     /// The chip's internal (cold-junction) temperature in degrees C when the front end sampled it - the Sensor
@@ -143,10 +147,15 @@ pub struct RawReading {
     pub internal_temp_c: Option<f64>,
     /// DC volts on 100 mV: the input's peaks reached where the range's amplifier clips (ConvFlags::PEAKS_OVER).
     pub peaks_over: bool,
+    /// AC current: how far from zero it went ([`Conversion::peak`]).
+    pub peak: Option<f64>,
+    /// AC volts: the input's DC moves too much under the signal for a value (ConvFlags::UNSTEADY).
+    pub unsteady: bool,
     /// The count lies past the range's outermost calibration points: the value extends their outer segment.
     pub extrapolated: bool,
     /// The input lies below what the range measures, the value says nothing (ConvFlags::UNDERRANGE): a capacitor too
-    /// small for a charge ramp, which runs past AD1's range before the ramp's end.
+    /// small for a charge ramp, which runs past AD1's range before the ramp's end. On frequency and period: the input
+    /// asks for the range under it (ConvFlags::RANGE_DOWN).
     pub under: bool,
     /// The count the calibration's points decoded into the value, in the files' count space (AD1's code; AC's RMS
     /// root x 100; capacitance's count): what a calibration step averages. None where no points decode the value.
@@ -161,9 +170,12 @@ impl RawReading {
             value,
             overload: false,
             timestamp_ns,
+            aperture_ns: None,
             duty_pct: None,
             internal_temp_c: None,
             peaks_over: false,
+            peak: None,
+            unsteady: false,
             extrapolated: false,
             under: false,
             count: None,
@@ -171,10 +183,8 @@ impl RawReading {
     }
 }
 
-/// Raw HY3131 acquisition data (unpacked bytes as returned by `AcqData`/`ReadData`).
-///
-/// `AD1`/`AD2` field meanings and scaling are not yet fully validated; this carries the raw bytes
-/// for debug/UI display and best-effort labeled slices.
+/// The HY3131's results as `AcqData`/`ReadData` return them, the registers from 00h up: AD1, the fast converters, the
+/// low-pass filter and the RMS converter (docs/dm858-hy3131.md, From the datasheet).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct AdRaw {
     pub bytes: [u8; 16],
@@ -234,7 +244,7 @@ impl std::error::Error for FrontEndError {}
 
 /// Anything that can measure: the real HY3131, the simulator, or a replay source.
 pub trait FrontEnd {
-    /// Applies a function/range/rate selection. Autorange is resolved inside the front end or by the engine.
+    /// Applies a function/range/rate selection; the range is a concrete one, as the core resolves autorange.
     fn configure(&mut self, config: Config) -> Result<(), FrontEndError>;
     /// Reads one sample with the current configuration.
     /// A reading, or None when a phased read has not produced one yet (the UI keeps the last).
@@ -312,8 +322,8 @@ pub trait FrontEnd {
 
     /// Starts a reading of the converter chip's own temperature (the HY3131's die sensor) in place of the
     /// measurement: `true` - it runs now, and the reads give nothing until it ended and the measurement settled
-    /// again; `false` - none to start, the temperature comes with the readings (the Sensor function's cold junction).
-    /// Default: no such sensor.
+    /// again; `false` - none runs, and the reads go on (capacitance's charge ranges need the converter for
+    /// themselves). Default: no such sensor.
     fn start_die_probe(&mut self) -> Result<bool, FrontEndError> {
         Err(FrontEndError::Unsupported)
     }
@@ -428,17 +438,23 @@ impl ConvFlags {
     /// The same code as the conversion before: a steady input, or a new conversion a phase tracker could not tell.
     pub const SAME_CODE: ConvFlags = ConvFlags(1 << 5);
     /// DC volts on 100 mV: since the conversion before, the input's peaks reached where the range's x10 amplifier
-    /// clips - the HY3131's comparator on its output saw them (stock_hw::peaks_seen) - so the value may be wrong.
+    /// clips - the HY3131's comparator on its output saw them (stock_hw::peaks_seen) - so the value may be wrong. AC
+    /// volts, AC current and power's amps: AD2's samples reached its rail.
     pub const PEAKS_OVER: ConvFlags = ConvFlags(1 << 6);
     /// Power: the load changes in a way the converters' filters hide - at 6 to 12 Hz for DC power, its DC level
-    /// moving for AC power - so the value may be more than about 1 % off.
+    /// moving for AC power - so the value may be more than about 1 % off. AC volts: the input's DC still drains after
+    /// a step or an overload, or keeps moving, and what that adds to the value is too much to take off (`drain.rs`).
     pub const UNSTEADY: ConvFlags = ConvFlags(1 << 7);
     /// The input lies below what the range measures (a capacitor too small for a charge ramp): no value, and a smaller
     /// range is the one to take.
     pub const UNDERRANGE: ConvFlags = ConvFlags(1 << 8);
-    /// DC power with its volts at the load: Sense LO reads more than the current path can drop - unwired, or on
+    /// DC power with its volts at the load: Sense HI reads a drop the current path cannot make - unwired, or on
     /// another point - so the volts at the load are not known.
     pub const SENSE_OPEN: ConvFlags = ConvFlags(1 << 9);
+    /// Frequency and period, whose value says nothing of their range, the input's volts: the input is over this range,
+    /// an overload on one set by hand; and it asks for the range under this one, what was counted stands.
+    pub const RANGE_UP: ConvFlags = ConvFlags(1 << 10);
+    pub const RANGE_DOWN: ConvFlags = ConvFlags(1 << 11);
 
     pub const fn contains(self, other: ConvFlags) -> bool {
         self.0 & other.0 == other.0
@@ -488,6 +504,9 @@ pub struct Conversion {
     pub aux: Option<f32>,
     /// The power functions' parts: the volts and the amps the watts came from.
     pub power: Option<PowerParts>,
+    /// AC current and power: how far from zero the current went since the conversion before, amps, its DC and its
+    /// peaks together - at least that, what the converter's own offset and noise may add taken off.
+    pub peak: Option<f64>,
     /// The count the calibration's points decoded into `value` ([`RawReading::count`]).
     pub count: Option<f64>,
     /// From a simulator only.
@@ -543,9 +562,10 @@ pub struct PowerBlock {
     pub yy: i64,
     /// The upper chain held X times Y (`SVXI`), not X squared.
     pub xy: bool,
-    /// The peak hold's lowest and highest sample of AD2 (the amps) since the last block.
+    /// The peak hold's lowest and highest sample since the last block: AD2's (the amps), or AD3's (the volts).
     pub peak: (i32, i32),
-    /// DC power with its volts at the load: AD1's latest count on Sense LO against COM.
+    pub volts_peaks: bool,
+    /// DC power with its volts at the load: AD1's latest count on Sense HI against COM.
     pub sense: Option<i32>,
 }
 
@@ -562,20 +582,22 @@ pub struct PowerScales {
     pub rail: f64,
     /// The largest volts the path takes.
     pub volts_limit: f64,
+    /// How far the amps' samples stray from their mean by themselves (`range::peak_doubt`).
+    pub amps_noise: f64,
     /// Both zeros and the volts' scale are the unit's own (the power calibration); otherwise nominal.
     pub calibrated: bool,
-    /// DC power with its volts at the load: how AD1 reads Sense LO.
+    /// DC power with its volts at the load: how AD1 reads Sense HI.
     pub sense: Option<SenseScale>,
 }
 
-/// DC power's drop from the load's minus to COM, as AD1 reads it on Sense LO set up as on DC volts' 1 V range: the
-/// count at 0 V and the volts a count by that range's calibration, and the most the current path drops an amp - the
-/// range's shunt, with room for the fuse, the current lead and their contacts.
+/// DC power's drop from the load's minus to COM, as AD1 reads it on Sense HI set up as on DC volts' 1 V range: the
+/// count at 0 V and the volts a count by that range's calibration, and the least and the most the current path drops
+/// an amp - the range's shunt alone, and with room for the fuse, the current lead and their contacts.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SenseScale {
     pub zero: f64,
     pub volts_per_count: f64,
-    pub ohms: f64,
+    pub ohms: (f64, f64),
 }
 
 impl Conversion {
@@ -665,7 +687,7 @@ pub struct PowerCounts {
     pub volts: f64,
     pub n: u32,
     pub range: i8,
-    /// DC power with its volts at the load: AD1's mean count on Sense LO over the recent updates.
+    /// DC power with its volts at the load: AD1's mean count on Sense HI over the recent updates.
     pub sense: Option<f64>,
 }
 
@@ -681,7 +703,7 @@ pub trait Converter {
 
     /// Reads the converter chip's own temperature (its die sensor) in place of the measurement, between two readings:
     /// `Some` - the measurement paused, and a new epoch starts as after a configure of the same configuration; `None`
-    /// - read without a pause. Default: no such sensor.
+    /// - nothing paused: read on the side, or not at all where the function cannot be paused. Default: no such sensor.
     fn probe_die(&mut self, _now_ns: u64) -> Result<Option<Configured>, FrontEndError> {
         Err(FrontEndError::Unsupported)
     }

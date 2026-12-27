@@ -1,10 +1,10 @@
 // Copyright (C) 2026 OpenDM858
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-//! What the screens show and where: the lists, the settings' rows, the buttons of the screens in the body, the update
-//! browser and the keyboard's keys, each with its label, its action and its place in the window (1024 x 600). The
-//! Slint UI draws them (`bind/`), and a tap on one runs its action. The top bar, the read-outs and the function row
-//! are laid out in `ui/*.slint` itself.
+//! What the screens show and where: the lists, the settings' rows, the buttons of the screens in the body and of the
+//! install question, the curtain's tiles and panes, each with its label, its action and its place in the window
+//! (1024 x 600). The Slint UI draws them (`bind/`), and a tap on one runs its action. The rail, the read-outs, the
+//! section and the function keys are laid out in `ui/*.slint` itself.
 
 use opendm858_dmm::{Calculation, Function, Range, Rate};
 use opendm858_hal::dm858::range as hw_range;
@@ -500,10 +500,7 @@ pub fn curtain_pane(app: &App, pane: Pane) -> PaneView {
         Pane::Accuracy => {
             let (state, warn) = app.accuracy_state();
             v.facts.push(("State".into(), state, warn));
-            let model = match opendm858_hal::dm858::model::model() {
-                opendm858_hal::dm858::model::Model::DM858 => "DM858",
-                opendm858_hal::dm858::model::Model::DM858E => "DM858E",
-            };
+            let model = opendm858_hal::dm858::model::model().name();
             v.facts.push(fact("Spec in use", format!("{model} data sheet, 1 year, 23 \u{b1} 5 \u{b0}C")));
             if let Some(t) = app.front_end_text() {
                 v.facts.push(fact("Front end", t));
@@ -1130,7 +1127,9 @@ mod tests {
         app.network.wifi_networks = crate::net::fake_networks();
         app.network.config.wifi_on = true;
         let mut pages: Vec<Page> = SettingsSection::ALL.iter().map(|s| Page::section(*s)).collect();
-        pages.extend([Sub::Wired, Sub::Wifi, Sub::Remote, Sub::Programs, Sub::Hardware].map(Page::sub));
+        pages.extend(
+            [Sub::Wired, Sub::Wifi, Sub::Remote, Sub::Programs, Sub::OlderVersions, Sub::Hardware].map(Page::sub),
+        );
         for page in pages {
             app.run(Action::SettingsOpen(page));
             let v = settings_view(&app, page);

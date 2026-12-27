@@ -16,8 +16,8 @@ stays in DRAM. U-Boot generates it from the fex on the fly (`update dtb dram`), 
    - the output is text, 4 words per line, at most PAGE_SIZE per read (~1 KB of useful data).
    - **Important:** in the stock mksh `printf "%x"` is broken and makes the dumper fail - generate
      the `echo '0x..,0x..'` commands on the host and feed them in a single `adb shell` line.
-3. Join the words into a binary, then run `dtc -I dtb -O dts`. Ready-made script: `/tmp/opencode/collect-live.sh`
-   (pulls the DTB + CCU/PIO/PWM/TCON0/DSI/DPHY + debugfs).
+3. Join the words into a binary, then run `dtc -I dtb -O dts`. The registers of the CCU, PIO, PWM, TCON0, DSI and DPHY
+   below were read through the same dumper.
 
 ## Stock lcd0 node (exact values)
 
@@ -38,10 +38,10 @@ boot_disp = 0x10a;  screen0_output_type=1 (LCD), screen0_output_mode=4 (DSI)
 fb0_format=9, fb0 1024x600
 ```
 
-Conclusion: the timings already match ours. What is missing is driving the PA16/PA17/PI5 lines (the stock sets them to
-1).
+Our device tree has the same timings and holds PA16, PA17 and PI5 high
+([dm858-display.md](dm858-display.md)).
 
-**Important (clarified):** `default_lcd` is a stub with an EMPTY `LCD_panel_init`, i.e. the kernel
+**Important:** `default_lcd` is a stub with an EMPTY `LCD_panel_init`, i.e. the kernel
 does NOT send the panel init sequence. In the stock system the bootloader (boot0/U-Boot) brings up the panel
 before handing control to the kernel - that is why BOOTLOGO.BMP is visible. With chain loading via FEL
 the bootloader does not run, and the panel stays in sleep (the backlight is on, there is no image). So the

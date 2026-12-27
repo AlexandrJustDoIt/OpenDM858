@@ -6,11 +6,13 @@
 //! it ends when the connection does.
 //!
 //! A connection has a reader, which cuts the stream into messages, and a writer, which sends each response as the
-//! meter has it. A client that never reads its responses is cut off once they pile up past a limit.
+//! meter has it. A client that never reads its responses is cut off once they pile up past a limit. One that ends its
+//! side of the connection, as `echo "READ?" | nc -q 1` does, still gets the answers to what it sent.
 
 use std::io::{Read, Write};
 use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -120,6 +122,9 @@ pub(crate) fn accept_loop(
     }
 }
 
+/// Longest a client that ended its side of the connection gets for its last queries to end and be answered.
+const LAST_ANSWERS: Duration = Duration::from_secs(10);
+
 /// One socket client.
 pub(crate) fn client(stream: TcpStream, addr: SocketAddr, hub: Arc<Hub>, ctl: Arc<Control>, limits: Limits) {
     let Some(token) = ctl.register(&stream, 1, limits.max_clients) else {
@@ -129,37 +134,50 @@ pub(crate) fn client(stream: TcpStream, addr: SocketAddr, hub: Arc<Hub>, ctl: Ar
     };
     tune(&stream);
     let s = hub.open(Kind::Socket, &addr.ip().to_string());
+    // nothing is sent on it: it ends with the writer, whose last answer is out by then
+    let (writing, written) = mpsc::channel::<()>();
     let writer = match stream.try_clone() {
         Ok(mut out) => {
             let hub = Arc::clone(&hub);
             let ctl = Arc::clone(&ctl);
             std::thread::Builder::new()
                 .name("scpi-writer".into())
-                .spawn(move || loop {
-                    match hub.wait_data(s, Instant::now() + Duration::from_millis(200)) {
-                        Wait::Data => {
-                            let c = hub.read(s, usize::MAX, None);
-                            if out.write_all(&c.data).is_err() {
-                                let _ = out.shutdown(Shutdown::Both);
-                                return;
+                .spawn(move || {
+                    let _writing = writing;
+                    loop {
+                        match hub.wait_data(s, Instant::now() + Duration::from_millis(200)) {
+                            Wait::Data => {
+                                let c = hub.read(s, usize::MAX, None);
+                                if out.write_all(&c.data).is_err() {
+                                    let _ = out.shutdown(Shutdown::Both);
+                                    return;
+                                }
                             }
+                            Wait::Closed => return,
+                            _ if ctl.stopped() => return,
+                            _ => {}
                         }
-                        Wait::Closed => return,
-                        _ if ctl.stopped() => return,
-                        _ => {}
                     }
                 })
                 .ok()
         }
-        Err(_) => None,
+        Err(_) => {
+            drop(writing);
+            None
+        }
     };
     let mut input = stream;
     let mut split = Splitter::new(limits.max_message);
     let mut buf = [0u8; 4096];
     let mut pieces = Vec::new();
+    let mut ended = false;
     loop {
         let n = match input.read(&mut buf) {
-            Ok(0) | Err(_) => break,
+            Ok(0) => {
+                ended = !ctl.stopped();
+                break;
+            }
+            Err(_) => break,
             Ok(n) => n,
         };
         split.feed(&buf[..n], false, &mut pieces);
@@ -174,7 +192,15 @@ pub(crate) fn client(stream: TcpStream, addr: SocketAddr, hub: Arc<Hub>, ctl: Ar
             break;
         }
     }
+    let until = Instant::now() + if ended { LAST_ANSWERS } else { Duration::ZERO };
+    let left = || until.saturating_duration_since(Instant::now());
+    while !(left().is_zero() || hub.answered(s) || ctl.stopped()) {
+        if written.recv_timeout(Duration::from_millis(20)) == Err(RecvTimeoutError::Disconnected) {
+            break;
+        }
+    }
     hub.close(s);
+    let _ = written.recv_timeout(left());
     let _ = input.shutdown(Shutdown::Both);
     if let Some(w) = writer {
         let _ = w.join();

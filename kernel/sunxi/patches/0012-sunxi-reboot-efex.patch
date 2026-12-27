@@ -55,9 +55,9 @@ index 000000000000..333333333333
 +/*
 + * Allwinner sunxi FEL/efex reboot command handler.
 + *
-+ * Writing 0x5AA5A55A to RTC data register + 0x108 before reset makes the
-+ * BROM enter FEL mode on R40/sun8iw11p1 (and other sunxi SoCs using the
-+ * same layout).
++ * Writes 0x5AA5A55A to the SoC's RTC at + 0x108 before the reset. The boot0
++ * of Allwinner's loader reads it there and jumps to the boot ROM's FEL mode
++ * (R40/sun8iw11p1); mainline U-Boot's SPL does not look for it.
 + */
 +
 +#include <linux/io.h>

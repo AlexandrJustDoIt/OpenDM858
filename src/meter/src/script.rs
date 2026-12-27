@@ -4,24 +4,40 @@
 //! Test scripts for the meter UI: one command per line, run headless, with screenshots and checks.
 //!
 //! ```text
-//!   key NAME            a front-panel key (dcv, acv, dci, aci, 2wr, 4wr, cap, cont, diode, freq, period, sensor,
-//!                       auto, up, down, rate, runhold, run, single, math, trig, measure, display, utility, 2nd,
-//!                       swap, back)
-//!   calc NAME           math: none, rel, db, dbm, min, max, average, total (same as the Math screen)
-//!   second NAME|off     the 2ND measurement: a function name, or off
-//!   zero                REL/dB reference from the current reading
+//!   key NAME            a key of the front panel, or what a control of the screen does: dcv, acv, dci, aci, dcw, acw,
+//!                       2wr, 4wr, cap, cont, diode, freq, period, sensor, auto, up, down, rate, runhold, run, single,
+//!                       trig (single too), math, measure, display, utility, 2nd, swap, sense, beeper, power, back
+//!   calc NAME           a calculation of the rail's MATH: none, db, dbm, min, max, average
+//!   rel on|off          REL, the rail's switch
+//!   second NAME|off|none  the 2ND measurement: a function name, off, or none offered (the screen as the meter has it)
+//!   theme NAME          the theme, by its name (dark, light, ...)
+//!   local               LOCAL: the panel takes the meter back from a program
 //!   readad              read raw HY3131 acquisition data and print it (diagnostics): AD1 (R00-R02), the fast
 //!                       converters' register AD2 (R03-R05: AD2, or AD3 with SDO23), the low-pass filter (R06-R08)
+//!   dbg                 print the trace of the front end's last decode, and its last error (diagnostics)
+//!   reg RR [VV]         read HY3131 register RR, or write VV to it (hex; diagnostics)
+//!   rawcfg ROW XX       write a whole configuration row, its 26 register and value pairs as 104 hex digits, and the
+//!                       relay byte XX (diagnostics)
 //!   patch RR VV | patch relays XX | patch clear
 //!                       registers, or the relay byte, that stay as set over every row the front end writes - a
 //!                       configure, the die probe's return, rawcfg - until `patch clear` puts each back as it was
 //!                       (diagnostics; `reg` writes are undone by the next row, or kept where no row holds the
 //!                       register)
+//!   power zero [volts|amps] | power volts V | power amps A | power counts
+//!                       power's calibration by hand, which Settings > Calibration > Power does in steps: the zeros
+//!                       (the inputs open), the volts' scale, the amps' reference ratio; or the counts alone, nothing
+//!                       kept (diagnostics)
+//!   power fault RR VV [late]
+//!                       at the next switch of power's amplifiers to the inputs, write VV to register RR behind the
+//!                       front end's record of its writes: the guard of the start tried (diagnostics)
+//!   sense_hi open|wired   the simulated Sense HI: open, or on the load's minus
+//!   calibrated yes|no     the simulated meter with its calibration, or without one
 //!   tap X Y             touch tap at a pixel of the 1024 x 600 screen
-//!   settings PAGE       the settings on a section (measurement, display, sound, network, time, usb, updates,
-//!                       system, about) or a page under one (network/wifi, about/hardware)
+//!   settings PAGE       the settings on a section (measurement, calibration, display, sound, network, time, usb,
+//!                       updates, system, help, about) or a page under one (network/wifi, about/hardware,
+//!                       calibration/dcv-0, help/dcv)
 //!   press LABEL         touch tap on the control labelled LABEL, the topmost if several: works the same whatever
-//!                       the layout (the function row's buttons are DCV, ACV, ...; the settings' button is Menu)
+//!                       the layout (the function keys are DCV, ACV, ...; the rail's settings button is Menu)
 //!   drag X1 Y1 X2 Y2    a finger pressed at X1 Y1, moved to X2 Y2 in eight steps and lifted there (a slider)
 //!   finger ID STEP X Y  one step of finger ID (0-9): down, move, up or cancel - several fingers, step by step
 //!   pinch CX CY FROM TO h|v|d
@@ -33,19 +49,24 @@
 //!   doubletap X Y       two taps at one spot with no time between them (a double tap)
 //!   update fixture PATH GitHub's list of releases from a file, as if the meter had asked (a script never goes on the
 //!                       network: Check now and Download say so); a newer release pops up once nothing is open
-//!   update check|download|later   System > Updates' Check now, the popup's Download and Later (the FIFO on the
+//!   update check|download|later   Settings > Updates' Check now, the popup's Download and Later (the FIFO on the
 //!                       meter goes to GitHub)
+//!   install PATH        the question "Install this update?" on a file that is on the meter
 //!   input VALUE         simulated input, in display units (volts, amps, ohms, farads, hertz, degrees), both meters
-//!   input VOLTS AMPS    the power functions' input: volts on the V jack, amps through the current jack
+//!   input VOLTS AMPS    the power functions' input: volts on the V jack, amps through the current jack, DC as AC
+//!   input VOLTS DC AC   the same with so much DC and so much AC in the current; AC power reads the RMS of both
 //!   noise F             simulated noise: each conversion off by F of the range's full scale, rms (dm858 profile)
 //!   sim profile P       the simulated meter: ideal (exact, settled at once; the default) or dm858 (its timing,
 //!                       settling, noise, lost conversions); starts the meter afresh, so it goes first
+//!   model 858|858e      the model the simulator stands in for; without a word, print it
+//!   usens load PATH | usens use ID
+//!                       the user's sensors from a file as the meter keeps them; SENSOR reads by one of them
 //!   frames N            N frames without a control, each FRAME of time on the meter's clock
 //!   swing LO HI PERIOD FRAMES
 //!                       FRAMES frames with the simulated input swinging between LO and HI as a sine, PERIOD frames a
 //!                       cycle, from their middle upwards: a trend with a shape, for the pictures
 //!   itemp C [MINUTES]   simulated internal temperature: C degrees for the next MINUTES (default one 5 s sample);
-//!                       refused on the meter, which reads its SoC sensor
+//!                       refused on the meter, which reads its converter's own
 //!   warmup              print the warm-up state, the internal temperature and its drift
 //!   net none | net [lan IP] [wifi SSID IP [DBM]]
 //!                       the network's links as the script says them (Wi-Fi with its signal, -62), not those of the
@@ -57,38 +78,45 @@
 //!   shot PATH           write the screen as PNG (PATH relative to the working directory)
 //!   expect visible|hidden LABEL
 //!                       check: a control labelled LABEL is on screen and not scrolled out of its list, or not
-//!   expect WHAT VALUE   check: function, range (auto | index N | label TEXT), rate (S|M|F, the one in effect), calc,
-//!                       screen, hold (true|false), display (main read-out text, e.g. "100.00 mV"), spec (the block
-//!                       beside it, its lines joined by " | "), power_column (the power functions' volts and
-//!                       amps in its place, the same way; none elsewhere), energy (the Energy view, its cells joined
-//!                       so), counter (a frequency's or a period's other value, duty cycle and pulse width; or none),
-//!                       second (name or off), second_display (2ND read-out text), beeper (on|off), toast (contains),
-//!                       warmup (unknown|warming|settled), itemp (internal temperature, one decimal, or none),
-//!                       overlays (what is open, bottom first:
-//!                       list:range|rate|math|sensor|face|theme|span|filter|calmeas, measure, limits
-//!                       (the LIMITS panel), settings:SECTION or settings:SECTION/PAGE, keyboard, confirm; or none),
-//!                       settings (what they show: measurement, calibration, display, sound, network, time, usb,
-//!                       updates, system, about, network/wifi, about/hardware, calibration/dcv-0 (a range's points),
-//!                       calibration/dcv-0/step (the step measuring a point of it); or none), brightness (percent),
-//!                       section (the view under the reading: trend|histogram|statistics|second|energy), trend_span
-//!                       (the span's name: 1 min, 37 s), trend_points (readings in the trend's history), trend_view
-//!                       (live|paused), trend_cursors (0, 1 or 2), trend_scale (auto|range|hold), trend_zoom Z [TOL]
-//!                       (the values' magnification over their fitted scale, within TOL, 1e-9 by default), update (not
-//!                       checked, checking, up to date, VERSION available, downloading N%, failed, ...), filter (its
-//!                       name: Off, Moving 10, ...), readings (the core's readings so far), lost (conversions the core
+//!   expect WHAT VALUE   check one of these:
+//!     the measurement: function, range (auto | index N | label TEXT), rate (S|M|F, the one in effect), calc, rel
+//!                       (on|off), hold (true|false), sense (on|off: DC power's SENSE), filter (its name: Off, Moving
+//!                       10, ...), second (name or off), readings (the core's so far), lost (conversions the core
 //!                       missed), stats_n (readings in the statistics), stats_mean V [TOL] (their mean within TOL, 1e-9
-//!                       by default), curtain (shut | open | its pane: accuracy, network, usb, software, power),
-//!                       messages (how many the curtain lists), message (one contains), lock (on|off), logging
-//!                       (on|off), remote (on|off), stick (its name, or none), clock (2026-01-15 09:30, or lost),
-//!                       offset (+02:00), cal_mine RANGE N (the user's calibration points of a range, dcv-0), cal_pop
-//!                       (none|set|measuring|done), tune (the limit test's last tune: chime, fail or none), tunes (how
-//!                       many it has played)
+//!                       by default), warmup (unknown|warming|settled), itemp (internal temperature, one decimal, or
+//!                       none), power (the power functions' newest reading in numbers: watts, V, A, V rms, A rms, the
+//!                       status bits)
+//!     the reading card: display (main read-out text, e.g. "100.00 mV"), spec (the block beside it, its lines joined by
+//!                       " | "), power_column (the power functions' volts and amps in its place, the same way; none
+//!                       elsewhere), counter (a frequency's or a period's other value, duty cycle and pulse width; or
+//!                       none), input (the input line and its warning, or none), second_display (2ND read-out text),
+//!                       bar (on|off), card_band (yes|no: the bar graph's band is there)
+//!     the section: section (trend|histogram|statistics|second|energy|limits|sensor), energy (the Energy view, its
+//!                       cells joined by " | "), trend_span (the span's name: 1 min, 37 s), trend_points (readings in
+//!                       the trend's history), trend_view (live|paused), trend_cursors (0, 1 or 2), trend_scale
+//!                       (auto|range|hold), trend_zoom Z [TOL] (the values' magnification over their fitted scale,
+//!                       within TOL, 1e-9 by default)
+//!     what is open: screen (main|functions|second), overlays (bottom first, or none:
+//!                       list:range|rate|math|sensor|face|theme|span|filter|ntc|rtd|commands|calmeas|file|reads,
+//!                       settings:SECTION or settings:SECTION/PAGE, keyboard, confirm, update, curtain or
+//!                       curtain:PANE, power, measure, point, fuses, datepick, timepick), settings (the section or the
+//!                       page they show, or none), curtain (shut | open | its pane: accuracy, network, usb, software,
+//!                       power)
+//!     the calibration: cal_mine RANGE N (the user's points of a range, dcv-0), cal_pop (none|set|measuring|done),
+//!                       power_cal (a power step: none|set|measuring|done|refused), power_points (how many of power's
+//!                       points are the user's)
+//!     the rest: beeper (on|off), tune (the limit test's last tune: chime, fail or none), tunes (how many it has
+//!                       played), brightness (percent), toast (contains), messages (how many the curtain lists),
+//!                       message (one contains), lock (on|off), logging (on|off), remote (on|off), control
+//!                       (local|remote|lockout: the panel or a program has the meter), stick (its name, or none), clock
+//!                       (2026-01-15 09:30, or lost), offset (+02:00), update (not checked, checking, up to date,
+//!                       VERSION available, downloading N%, failed, ...)
 //!   echo TEXT           print a line
-//!   toast TEXT          show TEXT in the message bar until the next key
+//!   toast TEXT          show TEXT in the toast until the next key
 //!   # ...               comment
 //! ```
 //!
-//! After a line that acts on the meter (key, press, tap, drag, finger, pinch, pan2, doubletap, calc, zero, second,
+//! After a line that acts on the meter (key, press, tap, drag, finger, pinch, pan2, doubletap, calc, rel, second,
 //! input, sim) the script waits, as a person reading the display does, until each running read-out shows a reading
 //! taken after it (ten frames at most). Two taps at one spot on the trend less than 400 ms apart are a double tap:
 //! `frames 5` between them keeps them two.
@@ -314,7 +342,7 @@ fn command(app: &mut App, view: &mut dyn View, line: &str) -> Result<(), String>
             // volts' alone, the V jack open; `power volts 4.51234` with that many volts on the V jack, the volts'
             // scale; `power amps 2.0042` on a range from 1 A up, its zero taken, with that many amps flowing (as DC
             // current reads them), AD2's reference ratio for all of them; `power counts` the counts alone, nothing
-            // kept. A zero of the amps in DC power with SENSE on, Sense LO on the load's minus, takes AD1's offset
+            // kept. A zero of the amps in DC power with SENSE on, Sense HI on the load's minus, takes AD1's offset
             // there too. The next start of the function reads by them.
             use opendm858_hal::dm858::calibration::{self as cal, Point};
             let counts = match app.meter.debug(Debug::PowerCounts).map_err(|e| format!("power: {e}"))? {
@@ -327,7 +355,7 @@ fn command(app: &mut App, view: &mut dyn View, line: &str) -> Result<(), String>
                     let which = w.get(2).copied();
                     if which != Some("volts") {
                         app.cal.set_power(counts.range.max(0) as u8, Point { count: counts.amps, reference: 0.0 }, now);
-                        // with the volts at the load: AD1's offset on Sense LO with no current, the converters running
+                        // with the volts at the load: AD1's offset on Sense HI with no current, the converters running
                         if let Some(c) = counts.sense {
                             app.cal.set_power(cal::POWER_SENSE_ZERO, Point { count: c, reference: 0.0 }, now);
                         }
@@ -337,7 +365,7 @@ fn command(app: &mut App, view: &mut dyn View, line: &str) -> Result<(), String>
                     }
                 }
                 "amps" => {
-                    use opendm858_hal::dm858::{frontend::WireFunction, model, range, stock_config};
+                    use opendm858_hal::dm858::{frontend::WireFunction, range, stock_config};
                     let a: f64 = arg(2)?.parse().map_err(|_| "power amps: A is not a number")?;
                     let r = counts.range;
                     if !stock_config::power_drops_ad2rg(r) {
@@ -345,7 +373,7 @@ fn command(app: &mut App, view: &mut dyn View, line: &str) -> Result<(), String>
                     }
                     let zero = app.cal.user.of(cal::POWER_FILE, r.max(0) as u8).last().map(|p| p.point.count);
                     let zero = zero.ok_or("power amps: take the range's zero first (power zero amps)")?;
-                    let per = cal::power_cal(r, model::model(), &app.cal.user).map(|c| c.amps_per_count);
+                    let per = cal::power_cal(r, &app.cal.user).map(|c| c.amps_per_count);
                     let per = per.ok_or("power amps: no AC current calibration for the range")?;
                     let full = range::full_scale(WireFunction::Aci, r);
                     let point = cal::power_amps_ratio_point(counts.amps - zero, per, a, full)
@@ -468,18 +496,22 @@ fn command(app: &mut App, view: &mut dyn View, line: &str) -> Result<(), String>
             view.press(app, label)?;
         }
         "second" => {
-            let f = match arg(1)?.to_ascii_lowercase().as_str() {
-                "off" => None,
+            let word = arg(1)?.to_ascii_lowercase();
+            app.second_hidden = word == "none";
+            let f = match word.as_str() {
+                "off" | "none" => None,
                 name => Some(function(name).ok_or_else(|| format!("unknown function {name}"))?),
             };
             app.run(Action::Second(f));
         }
         "input" => {
             let v: f64 = arg(1)?.parse().map_err(|_| "input is not a number")?;
-            match w.get(2) {
+            let amps = |i: usize| w.get(i).map(|a| a.parse().map_err(|_| "input: the amps are not a number"));
+            match (amps(2).transpose()?, amps(3).transpose()?) {
                 // the power functions' volts and amps
-                Some(a) => app.set_power_input(v, a.parse().map_err(|_| "input: the amps are not a number")?),
-                None => app.set_input(v),
+                (Some(dc), Some(ac)) => app.set_power_currents(v, dc, ac),
+                (Some(amps), None) => app.set_power_input(v, amps),
+                _ => app.set_input(v),
             }
             app.measure();
         }
@@ -634,8 +666,7 @@ fn command(app: &mut App, view: &mut dyn View, line: &str) -> Result<(), String>
             "fixture" => {
                 let path = arg(2)?;
                 let json = std::fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
-                let found = crate::ota::pick(&json, app.ota.channel, crate::ota::Version::running())?;
-                app.ota_found(found, false);
+                app.ota_found(crate::ota::read(&json)?, false);
                 app.poll_ota();
             }
             "check" => app.run(Action::UpdateCheck),
@@ -644,11 +675,17 @@ fn command(app: &mut App, view: &mut dyn View, line: &str) -> Result<(), String>
             other => return Err(format!("update fixture PATH, check, download or later - not {other}")),
         },
         "echo" => println!("{}", w[1..].join(" ")),
-        // the simulated Sense LO: `sense_lo open` unwired, `sense_lo wired` on the load's minus
-        "sense_lo" => match arg(1)? {
+        // the simulated Sense HI: `sense_hi open` unwired, `sense_hi wired` on the load's minus
+        "sense_hi" => match arg(1)? {
             "open" => app.meter.set_sense_open(true)?,
             "wired" => app.meter.set_sense_open(false)?,
-            other => return Err(format!("sense_lo: open or wired, not {other}")),
+            other => return Err(format!("sense_hi: open or wired, not {other}")),
+        },
+        // a simulated meter without calibration: every reading from a nominal scale
+        "calibrated" => match arg(1)? {
+            "yes" => app.meter.set_calibrated(true)?,
+            "no" => app.meter.set_calibrated(false)?,
+            other => return Err(format!("calibrated: yes or no, not {other}")),
         },
         // the user's sensors: `usens load PATH` takes them from a file as the meter keeps them (sensors.txt),
         // `usens use ID` has SENSOR read by one
@@ -744,8 +781,7 @@ fn expect(app: &App, w: &[&str]) -> Result<(), String> {
             }
         }
         "rate" => {
-            // the rate in effect, as the rate button shows it: a function's own where the manual fixes it
-            let c = match Rate::fixed_for(s.function).unwrap_or(s.rate) {
+            let c = match app.meter.rate_in_force() {
                 Rate::Slow => "S",
                 Rate::Medium => "M",
                 Rate::Fast => "F",

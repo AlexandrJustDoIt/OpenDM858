@@ -32,8 +32,8 @@ pub enum Calculation {
     Min,
     Max,
     Average,
-    /// Pass/fail: the stock's limit operation. Here it is the limit test (Measurement > Limit test, LIMITS on the rail)
-    /// beside any calculation, not a read-out of its own.
+    /// Pass/fail: the stock's limit operation. Here it is the limit test (the section's Limits tab, and Settings >
+    /// Measurement) beside any calculation, not a read-out of its own.
     Pf,
 }
 

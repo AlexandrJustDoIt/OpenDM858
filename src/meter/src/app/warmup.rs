@@ -188,7 +188,7 @@ impl App {
 
     /// The `itemp` script command: the simulated internal temperature is `celsius` for the next `minutes`.
     /// That is one sample at the next sample time, then one every [`WARMUP_SAMPLE_S`] until `minutes` have passed.
-    /// Refused on the meter, where the temperature is the SoC sensor's, and for more than a day of minutes.
+    /// Refused on the meter, where the temperature is the converter's own, and for more than a day of minutes.
     pub fn feed_internal_temp(&mut self, celsius: f64, minutes: f64) -> Result<(), String> {
         if !self.meter.is_sim() {
             return Err("itemp: the meter reads its own front end's temperature".into());

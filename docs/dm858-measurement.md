@@ -21,26 +21,31 @@ changed once made, and it carries:
   with the reading before: a configure, a hold, a trigger wait), LOST (conversions were missed before it),
   LIMIT_LO/HI/PASS (the limit test's verdict, while it is on),
   RANGE_SET (the first reading on a range that was set by hand, at once or by the search autorange starts with:
-  the trend's scale starts over there; a range autorange takes while it measures marks nothing), PEAKS_OVER (DC
-  volts on 100 mV, with OVERLOAD: the input's peaks within the reading reached where the range's amplifier comes
-  near clipping - why it is an overload; below);
+  the trend's scale starts over there; a range autorange takes while it measures marks nothing), PEAKS_OVER (with
+  OVERLOAD, why it is one: the input's peaks within the reading reached where DC volts' 100 mV range comes near
+  clipping, ran the converter of AC volts, AC current or power's amps to its rail, or are over the range a frequency
+  or a period is counted on; below), OFF_RANGE (with OVERLOAD: too much current for the range set by hand, measured
+  off its shunt, [FrontEnd.md](components/FrontEnd.md#too-much-current));
 - `aux`: a thermocouple's cold junction, a counter's duty cycle.
 
 ## The rate: an averaging window
 
-A reading averages the conversions of a window: Fast 25 ms, Medium 100 ms, Slow 400 ms (`core/timing.rs`). Medium
-and Slow are whole cycles of both 50 Hz and 60 Hz, so mains hum picked up by the input averages out wherever the meter
-is used; Fast is not, and does not reject it. The converter's period per configuration comes from the register rows
-the stock writes and the datasheet's rate formulas (`src/hal/src/dm858/timing.rs`, held to the rows by a test; the
-digits each rate shows are in [resolution.md](resolution.md)): DCV
-converts every 6.25 ms (16 conversions a Medium reading), DCI every 25 ms, ohms 200 ms at Slow and 25 ms otherwise
-(the chopped rows: 25.8 ms measured), continuity every 1.56 ms (the chip's fastest, the stock's row: the beeper judges
-each conversion, so a short contact is heard), ACV every 13.3 ms and ACI every 53.3 ms (the RMS converter's results, as
-measured on the meter). The counters (frequency, period, capacitance) count over a gate of the window's length that ends
-on a whole input cycle; frequency and period take the HY3131's crystal as timed against NTP (`timing::counter_clock_hz`,
-docs/components/RTC.md). AC readings combine
-their conversions in quadrature, periods and capacitance as a harmonic mean, the rest as a mean, each weighted by its
-aperture.
+A reading averages the conversions of a window: Fast 25 ms, Medium 100 ms, Slow 400 ms (`core/timing.rs`). Medium and
+Slow are whole cycles of both 50 Hz and 60 Hz, so mains hum picked up by the input averages out wherever the meter is
+used; Fast is not, and does not reject it. The converter's period per configuration comes from the register rows the
+stock writes and the datasheet's rate formulas (`src/hal/src/dm858/timing.rs`, held to the rows by a test; the digits
+each rate shows are in [resolution.md](resolution.md)): DCV converts every 6.25 ms (16 conversions a Medium reading),
+DCI every 25 ms, ohms 200 ms at Slow and 25 ms otherwise (the chopped rows: 25.8 ms measured), continuity every 1.56 ms
+(the chip's fastest, the stock's row: the beeper judges each conversion, so a short contact is heard), ACV and ACI every
+53.3 ms (the RMS converter's results, as measured on the meter: one a reading at Fast and Medium, seven at Slow; why no
+faster: [dm858-hy3131.md](dm858-hy3131.md#the-filters-of-the-rms-converter)). Frequency and period take a reading from
+each gate of the counter, which is as long as the window and runs on to the end of the input's cycle. The gate is the
+counter's own (`Setup::gate`): Slow's from the front panel, whatever the rate, while SCPI's aperture sets the others
+until another function is chosen. Its ticks are the HY3131's crystal's, as timed against NTP
+(`timing::counter_clock_hz`, [components/RTC.md](components/RTC.md)). Capacitance has no rate: it takes a reading from
+each gate that ends on a whole cycle (0.85 s), or from a charge on 1 mF and 10 mF
+([dm858-hy3131.md](dm858-hy3131.md#how-each-function-is-measured)). AC readings combine their conversions in quadrature,
+periods and capacitance as a harmonic mean, the rest as a mean, each weighted by its aperture.
 
 ## Settling, autorange, losses
 
@@ -53,7 +58,10 @@ coming from the 1 V range read 0.5 V high on 1 V. 10 V waits 400 ms, 100 V and 1
 filter's dielectric absorption, about a thousandth of the step on it: after 1 V to 10 V on 1 V the first reading is a
 few millivolts high (3 mV at Medium, 2.5 mV at Slow), fading over a second or two. The readings begun within 2 s of a
 switch to one of these ranges - another function or range, not a rate - carry `SETTLING` (the tail in the timing table,
-`Timing::tail_ns`), and the specification block says Settling in place of the figure until then.
+`Timing::tail_ns`), and the specification block says Settling in place of the figure until then. DC current's readings
+carry it on every range: its shunts give the filter 0.3 V at most and 27 mV at 3 A, so what a voltage measured before
+left there shows. The functions that do not read through the filter leave nothing on it
+([dm858-hy3131.md](dm858-hy3131.md#the-pre-filter-at-rest)).
 
 Autorange is a search across conversions: the first settled conversion on a range decides whether it is the range. A
 range overloads above its full scale times the smaller of its overrange (120 %, none on the top ranges) and its
@@ -61,7 +69,17 @@ converter's ceiling (the ACV RMS rail); autorange moves up on an overload - stra
 value is known, one range up when the converter's code is at its rail - and down after a reading that fits a smaller
 range (its full scale, or 90 % of its overload point where that is lower), so no input bounces between two ranges. A
 conversion of a range being left is never part of a reading, so an autoranged reading is never an overload below the
-top range.
+top range. Power looks for its range on the current function, whose conversions come sooner than power's own
+([components/DCPower.md](components/DCPower.md#the-firmware)).
+
+Frequency and period are ranged by the input's volts, which their value says nothing of. The front end looks at the
+input beside the counter, finds the thresholds that count it, and asks for the range over this one or under it, with a
+count or without (`RANGE_UP`, `RANGE_DOWN`); autorange takes that step. On a range set by hand an input over it is an
+OVERLOAD, PEAKS_OVER saying why, as its count can be wrong
+([dm858-hy3131.md](dm858-hy3131.md#how-each-function-is-measured)). Their ranges are AC volts', so they start on the one
+AC volts or the other counter was on, from another function on the top one. The front end waits for the input itself -
+100 ms, or 500 ms for the coupling capacitor when it comes from a function that lets DC through - and then looks for its
+edges. A count during which the input changed is not a reading.
 
 **Peaks over the 100 mV range.** The 100 mV range amplifies ten times (OP1) before the converter. A steady input is
 linear to within 0.1 mV up to +-140 mV and the converter's counts end at +-143 mV (an overload, loud: the counts are
@@ -95,8 +113,10 @@ shows to 140 % as 100 mV does (`range::shown_to`). It clips a swing the same way
 range's 185 mV is the same 1.85 V or so at the converter's input), and no watch for it is built yet: the comparator on
 PB<0> trips on a steady +1.6 V or -1.7 V but misses a 50 Hz peak of 2 V; on OP1 made a follower of PB<0> it catches
 the swings but trips at +1.3 V and only from -1.7 V; AD2 with its peak hold would see the peaks but running it moves
-the 1 V reading by 0.6 % ([todo.md](todo.md)). The 10 V range carries a 50 Hz swing to +-10 V peaks (the generator's
-most) as the 100 V range reads it, within 1.5 mV; past 10 V it is not measured and stays at the data sheet's 120 %.
+the 1 V reading by 0.6 % ([todo.md](todo.md)). The 10 V range reads a steady voltage within 0.7 mV of the 100 V range
+up to 14.2 V (from a supply, so positive only), 1.2 mV low at 14.6 V, and is at its rail by 15 V: set by hand it shows
+to 140 % too, where Rigol's software reads OL from 12 V. It carries a 50 Hz swing to +-10 V peaks (the generator's most)
+as the 100 V range reads it, within 1.5 mV; a swing past 10 V is not measured.
 
 **AC volts.** The 100 mV and 1 V ranges are linear to 140 % on a 1 kHz sine, within 0.02 % against the range over
 them, and set by hand show that far; autorange keeps the data sheet's 120 %. AD2's samples reach their rail
@@ -108,7 +128,24 @@ crest factor of 4 at half scale and 2 at full scale, then fall away - 16 % low a
 cleared with each RMS result): a sample at the rail marks the result PEAKS_OVER, an OL on a range set by hand and a
 step up in autorange as in DC volts - where the range over it reads the pulses right (0.995 V on 10 V) - and the box
 says "Peaks over range". An RMS shows no peaks, so autorange goes back by the readings' count alone, waiting longer
-each time it meets them again.
+each time it meets them again. DC past the range counts as peaks too: the converter then sits at its end and its RMS is
+0.
+
+**AC current** has the same converter and the same watch: AD2's samples reach their rail at 2.6 times a range's full
+scale, the DC under the AC included. Pulses from 10 mA to 0.5 A, a tenth of the time, 147 mA RMS, are an OL on 100 mA,
+where the clipped wave would read 73 mA. Autorange reads them on 1 A, within 0.1 %. A current's conversions say how far
+from zero it went, so autorange goes down only to a range whose rail is over that by a quarter, without trying. What
+the converter's offset and noise may add to the peaks is taken off first (`range::peak_doubt`): 0.24 A on 1 A, 0.4 A
+on 3 A and 10 A. DC within that is found by the range under it, whose peaks watch sends autorange up again.
+
+**AC volts while the input's DC moves.** AC volts settle for 200 ms, which the relays, the amplifier and the RMS
+converter's filters take (measured). After a step of the DC under the signal, or an overload, the input's coupling
+capacitor drains for a second or so longer, and part of that is in the RMS. The front end takes it off, and marks a
+result UNSTEADY where that is not good to the data sheet's tolerance
+([dm858-hy3131.md](dm858-hy3131.md#the-filters-of-the-rms-converter)). Such a result makes no reading and moves no
+range: the core waits for the next. After 3 s of them, the time the data sheet asks for after connecting, it is no drain
+but the input itself, changing below 20 Hz: the reading is an OVERLOAD, UNSTEADY saying why, and the box says "Unsteady
+input".
 
 A conversion the front end could not hand over in time is lost: the front end's index jumps, the core counts it,
 drops the block it falls in, and marks the next reading LOST. The core runs on a thread of its own (real-time
@@ -147,8 +184,9 @@ reach the threshold at all - the input network itself settles too. The rules:
 - **Diode:** within 30 mV of zero (until 40 mV) the same continuous beep; a good junction, 30 mV to 2 V (until it
   leaves 25 mV to 2.05 V), one 100 ms chirp once two conversions in a row say so - a conversion caught while the
   probes land on a short or leave it does not chirp.
-- **Limits:** a reading outside them sounds until one is inside or the limits go off.
 - Another function ends a beep at once; HOLD ends it, as no conversion is taken.
+- The limit test's sounds are not the core's but the app's: one after a verdict has held
+  (`src/meter/src/app/limit_sound.rs`, [ui.md](ui.md#the-limit-test)).
 - The curtain's Beeper switch mutes all of it (kept in the settings): the rules run on, and what they tell the
   buzzer goes through a gate the app holds (`src/meter/src/app/beep.rs`), so a beep that was sounding stops at once and
   one that is due when the switch goes on again sounds.
@@ -191,7 +229,7 @@ up by the system missed is counted lost, never handed over twice. Frequency, per
 the driver's own reads, which gate them by themselves (`native/polled.rs`: a reading of the driver is a conversion,
 its overload on a ranged function the rail, 0 Hz no signal, a missing calibration flagged). With `OPEN_DM_NATIVE_STATS`
 set the reader writes a line every 2 s: its looks, the results found and taken, probes, skips, phases lost, the latest
-look and the period it measures. `OPEN_DM_FE_TRACE` logs the driver's every step (each counter window harvested, each
+look and the period it measures. `OPEN_DM_FE_TRACE` logs the driver's every step (each RMS result, each gate, each
 capacitance overload); without it the log, which lives in RAM, holds only what happens rarely and stays small over days
 of measuring. The simulator (`sim.rs`) has two profiles: Ideal (exact, settled at once, nothing lost; the UI
 scripts run on it) and DM858 (the converter's timing, settling, noise, mains hum, one result register that loses
@@ -212,10 +250,8 @@ the integration time in power-line cycles: `[SENSe:]<function>:NPLC 0.4|5|20` (F
 rounds up, beyond 20 is 20 and -222), a resolution the fastest rate that reaches it on the range in use. Each function
 keeps its own range, rate and null on SCPI's side, the present function's following the core.
 
-## Checked on the meter, still to come
+## Tests
 
-The core and the trend are tested in simulation (properties under timing jitter and stalls, the settle and discard
-rules mutation-checked). On the meter: the converter's periods and settling per range, the noise per range and rate,
-mains rejection, accuracy against the stock and a reference meter (the top ohm range's calibration units among them,
-see [dm858-hy3131.md](dm858-hy3131.md#calibration-files-and-the-decode)), the autorange and overload points, and a
-native HY3131 front end (conversions from the chip's `INTF` flags, the counter's reciprocal gates).
+The core and the trend are tested in simulation: properties under timing jitter and stalls, the settle and discard
+rules mutation-checked. What was measured on a meter is in
+[dm858-reference-measurements.md](dm858-reference-measurements.md) and [resolution.md](resolution.md).

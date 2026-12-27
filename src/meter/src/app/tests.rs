@@ -147,6 +147,28 @@ fn the_rate_dropdown_sets_the_hy3131_polling() {
     assert_eq!(app.toast, "Rate: Slow");
 }
 
+/// Frequency and period count for 400 ms whatever the rate, as the rate button says; a program's aperture shows there
+/// too. The rate is back with the next function.
+#[test]
+fn the_counters_say_their_own_gate() {
+    let mut app = App::new();
+    press(&mut app, Action::RateSet(Rate::Fast));
+    press(&mut app, Action::Key(Function::Freq));
+    assert_eq!(app.meter.rate_in_force(), Rate::Slow);
+    assert_eq!(app.meter.snapshot().setup.rate_in_force(), Rate::Slow);
+    {
+        use opendm858_dmm::scpi::{Change, Instrument};
+        super::Remote { app: &mut app, frame: None }.apply(Change::Gate(Rate::Medium)).unwrap();
+    }
+    assert_eq!((app.meter.rate_in_force(), app.meter.settings().rate), (Rate::Medium, Rate::Fast));
+    press(&mut app, Action::CounterSwap);
+    assert_eq!(app.meter.rate_in_force(), Rate::Slow);
+    press(&mut app, Action::Key(Function::Dcv));
+    assert_eq!(app.meter.rate_in_force(), Rate::Fast);
+    press(&mut app, Action::Key(Function::Cont));
+    assert_eq!(app.meter.rate_in_force(), Rate::Fast, "fixed by the manual");
+}
+
 #[test]
 fn math_is_refused_in_auto_and_for_current_db() {
     let mut app = App::new();
@@ -497,16 +519,111 @@ fn dc_volts_says_why_peaks_over_the_range_are_ol() {
     let mut r = Reading::new(0.05, Function::Dcv, Range::Index(0), true, 0);
     r.status.insert(Status::PEAKS_OVER | Status::OVERLOAD);
     app.last = Some(r);
-    assert_eq!(app.input_line().and_then(|(_, w)| w), Some("Peaks over range"));
+    assert_eq!(app.input_line().and_then(|(_, w)| w).as_deref(), Some("Peaks over range"));
     assert_eq!(app.spec().text(), "Overload");
-    // AC volts: a crest AD2 clips - the warning alone, no impedance line
-    press(&mut app, Action::Function(Function::Acv));
-    app.last = Some(Reading::new(0.5, Function::Acv, Range::Index(1), false, 0));
-    assert_eq!(app.input_line(), None);
+    // AC volts and AC current: a crest AD2 clips - the warning alone, no impedance line
+    for f in [Function::Aci, Function::Acv] {
+        press(&mut app, Action::Function(f));
+        app.last = Some(Reading::new(0.05, f, Range::Index(1), false, 0));
+        assert_eq!(app.input_line(), None);
+        let mut r = Reading::new(0.05, f, Range::Index(1), true, 0);
+        r.status.insert(Status::PEAKS_OVER | Status::OVERLOAD);
+        app.last = Some(r);
+        assert_eq!(app.input_line(), Some((String::new(), Some("Peaks over range".into()))));
+    }
+    // ... and an input that does not stay where it is
     let mut r = Reading::new(0.5, Function::Acv, Range::Index(1), true, 0);
-    r.status.insert(Status::PEAKS_OVER | Status::OVERLOAD);
+    r.status.insert(Status::UNSTEADY | Status::OVERLOAD);
     app.last = Some(r);
-    assert_eq!(app.input_line(), Some((String::new(), Some("Peaks over range"))));
+    assert_eq!(app.spec().text(), "Unsteady input | it changes below 20 Hz");
+}
+
+/// Too much current for the range set by hand: an overload that says how much flows, once the front end has gone to a
+/// range that takes it; the range on show stays the one set. Over 7 A the time left, in DC current as in DC power.
+#[test]
+fn too_much_current_says_how_much_flows() {
+    let clock = Clock::sim(std::time::Duration::from_millis(100));
+    let mut app = App::start(CoreMeter::stepped(Profile::Ideal, SIM_INPUT), None, clock);
+    let line = |app: &mut App, amps: f64, frames: usize| {
+        app.set_power_input(5.0, amps);
+        for _ in 0..frames {
+            app.measure();
+        }
+        app.input_line().and_then(|(_, w)| w)
+    };
+    press(&mut app, Action::Function(Function::Dci));
+    press(&mut app, Action::Range(3));
+    assert_eq!(line(&mut app, 0.1, 20), None);
+    assert_eq!(line(&mut app, 0.15, 40).as_deref(), Some("Too much current: 150 mA"));
+    assert!(crate::app::is_overload(&app.main_parts().0) && app.meter.snapshot().range == 3);
+    assert_eq!(line(&mut app, -2.0, 20).as_deref(), Some("Too much current: 2.00 A"));
+    assert_eq!(line(&mut app, 0.1, 20), None);
+    assert!(!crate::app::is_overload(&app.main_parts().0));
+    press(&mut app, Action::Range(6));
+    assert_eq!(line(&mut app, 7.0, 50), None);
+    assert_eq!(line(&mut app, 8.0, 100).as_deref(), Some("Over 7 A: switch off in 21 s"));
+    assert_eq!(line(&mut app, 8.0, 300).as_deref(), Some("Over 7 A: switch off now"));
+    press(&mut app, Action::Function(Function::DcPower));
+    assert_eq!(line(&mut app, 8.0, 100), None);
+    let t = app.power_text().unwrap();
+    assert!(t.why.starts_with("Over 7 A: switch off") && t.means.is_empty() && t.amps.0.starts_with('8'), "{t:?}");
+}
+
+/// The counters' range is the input's volts, their reading hertz or seconds: one that is OL for its input says so, and
+/// shows nothing that came with the count.
+#[test]
+fn the_counters_say_their_input_is_over_the_range() {
+    use opendm858_dmm::core::Status;
+    let mut app = App::new();
+    for function in [Function::Freq, Function::Period] {
+        press(&mut app, Action::Function(function));
+        app.last = Some(Reading::new(50.0, function, Range::Index(0), false, 0));
+        assert_eq!(app.input_line(), None);
+        let mut r = Reading::new(50.0, function, Range::Index(0), true, 0);
+        r.status.insert(Status::PEAKS_OVER | Status::OVERLOAD);
+        r.duty_pct = Some(50.0);
+        app.last = Some(r);
+        assert_eq!(app.input_line(), Some((String::new(), Some("Peaks over range".into()))));
+        assert_eq!(app.spec().text(), "Overload");
+        let came = app.counter_text().unwrap();
+        assert_eq!((came.other.as_str(), came.duty, came.width), ("---", None, None));
+    }
+}
+
+/// A frequency or period at a power of ten: its point and its prefix do not move with every reading, nor do those of
+/// the figures beside it.
+#[test]
+fn the_point_stays_when_a_counter_s_value_is_at_a_power_of_ten() {
+    let mut app = App::new();
+    let read = |app: &mut App, v: f64| {
+        app.set_input(v);
+        app.settle();
+        app.settle();
+        app.main_text()
+    };
+    press(&mut app, Action::Function(Function::Freq));
+    let shown = [99_999.9, 100_000.0, 99_999.9, 100_000.2, 99_999.4, 95_000.4].map(|v| read(&mut app, v));
+    assert_eq!(shown, ["99.9999 kHz", "100.000 kHz", "100.000 kHz", "100.000 kHz", "99.999 kHz", "95.000 kHz"]);
+    assert_eq!(app.places().map(|p| (p.int, p.dec)), Some((3, 3)), "the statistics' and the chart's too");
+    assert_eq!(read(&mut app, 94_999.0), "94.9990 kHz", "it has moved away");
+    assert_eq!(read(&mut app, 99_999.9), "99.9999 kHz");
+    // the prefix
+    let shown = [999.999, 1000.0, 999.999, 960.0, 949.0, 5.0].map(|v| read(&mut app, v));
+    assert_eq!(shown, ["999.999 Hz", "1.00000 kHz", "1.00000 kHz", "0.96000 kHz", "949.000 Hz", "5.00000 Hz"]);
+    // what stands beside it
+    let beside = [99_990.0, 100_010.0].map(|v| {
+        read(&mut app, v);
+        app.counter_text().unwrap().text()
+    });
+    assert_eq!(beside[0], "Period 10.001 \u{b5}s | Duty cycle 50.0 % | Pulse width 5.0005 \u{b5}s");
+    assert_eq!(beside[1], "Period 9.999 \u{b5}s | Duty cycle 50.0 % | Pulse width 4.9995 \u{b5}s");
+    // nothing on the input, then a new one: in its own places
+    assert_eq!([0.0, 99_999.9].map(|v| read(&mut app, v)), ["---", "99.9999 kHz"]);
+    // the period
+    read(&mut app, 100_000.0);
+    press(&mut app, Action::Function(Function::Period));
+    let shown = [1e-5, 9.99999e-6, 9.4e-6].map(|v| read(&mut app, v));
+    assert_eq!(shown, ["10.0000 \u{b5}s", "10.0000 \u{b5}s", "9.40000 \u{b5}s"]);
 }
 
 #[test]
@@ -616,7 +733,7 @@ fn pressing_the_current_function_again_keeps_the_trend() {
 
 #[test]
 fn clear_also_clears_the_engine_statistics() {
-    // the Math page's Clear: the trend's numbers and MIN/MAX/AVERAGE are one set of statistics to the user
+    // the section's CLEAR: the trend's numbers and MIN/MAX/AVERAGE are one set of statistics to the user
     let mut app = App::new();
     app.set_input(0.05);
     for _ in 0..5 {
@@ -1286,6 +1403,12 @@ fn every_range_reads_to_its_resolution() {
     // 4.5 (Medium, Fast): a place less
     assert_eq!(read(F::Dcv, 0, -0.012_34, Rate::Medium), p("- 12.34", "mV"));
     assert_eq!(read(F::Acv, 4, 750.0, Rate::Fast), p(" 750.0", "V"));
+    // but a current's 5.5 at every rate
+    for rate in [Rate::Slow, Rate::Medium, Rate::Fast] {
+        assert_eq!(read(F::Dci, 3, -0.084_598_2, rate), p("- 84.598", "mA"));
+        assert_eq!(read(F::Dci, 6, 5.006_93, rate), p("  5.0069", "A"));
+        assert_eq!(read(F::Aci, 0, 50e-6, rate), p("  50.000", "\u{b5}A"));
+    }
     // the fixed ones: continuity, the diode and capacitance 4.5, the counters 5.5 in significant digits
     assert_eq!(read(F::Cont, 0, 1.3, Rate::Medium), p("    1.3", "\u{3a9}"));
     assert_eq!(read(F::Diode, 0, 0.6123, Rate::Slow), p(" 0.612", "V"));
@@ -1322,6 +1445,10 @@ fn the_spec_is_the_data_sheets_and_says_when_it_does_not_hold() {
         trust(&at(F::Dcv, 0, 0.06452), Rate::Fast, DM858E, W::Settled).text(),
         "\u{b1} 63 \u{b5}V | 0.06 % + 0.004 % | + 2 counts | 1 year"
     );
+    // a current shows a digit more than these rates' rating: the same allowance, in counts of what it shows
+    for (rate, counts) in [(Rate::Medium, "+ 10 counts"), (Rate::Fast, "+ 20 counts")] {
+        assert_eq!(trust(&at(F::Dci, 3, 0.05), rate, DM858, W::Settled).lines[1], counts);
+    }
     // above 500 V the sheet's extra term has its own line, shared with the counts where both apply
     assert_eq!(
         trust(&at(F::Dcv, 4, 800.0), Rate::Slow, DM858, W::Settled).text(),
@@ -1518,7 +1645,7 @@ fn the_range_label_belongs_to_the_reading_on_show() {
 }
 
 /// The range table of docs/resolution.md is what the read-out shows: every range of every ranged function, at each
-/// rating, so the guide and the code cannot drift apart.
+/// rate, so the guide and the code cannot drift apart.
 #[test]
 fn the_resolution_guide_matches_the_read_out() {
     use opendm858_dmm::{Function as F, Rate};
@@ -2179,9 +2306,10 @@ fn the_lxi_identification_names_the_meter_and_its_addresses() {
     assert!(app.lxi_identification().contains("<Hostname>a&lt;b&amp;c</Hostname>"));
 }
 
-/// While the read-out awaits a reading of the input's new path it runs the busy pattern, from half a second after
-/// the move - capacitance's window takes seconds to its first reading - a step a frame here, two neighbouring segments
-/// of a ring running clockwise; the reading ends it. Held, the meter measures nothing and the pattern does not run.
+/// While a measurement runs and the read-out has no reading of the input's path to show, it runs the busy pattern - at
+/// once after another function, whose readings start with none (capacitance's window takes seconds to its first), half
+/// a second after a range set by hand - a step a frame here, two neighbouring segments of a ring running clockwise;
+/// the reading ends it. Held, the meter measures nothing: dashes, and nothing runs.
 #[test]
 fn a_new_path_without_a_reading_runs_the_busy_pattern() {
     let ring: Vec<u32> = (0..6).map(|s| busy_glyph(s) as u32 - 0xE000).collect();
@@ -2195,22 +2323,19 @@ fn a_new_path_without_a_reading_runs_the_busy_pattern() {
     assert_eq!(app.busy_step(), None, "DC volts read");
     app.run(Action::Function(Function::Cap));
     let mut steps = Vec::new();
-    for _ in 0..80 {
-        match app.busy_step() {
-            Some(s) => {
-                assert_eq!(app.main_text(), text::MEASURING);
-                steps.push(s);
-            }
-            None if app.last.is_some() => break,
-            None => {}
-        }
+    while let Some(s) = app.busy_step() {
+        assert_eq!(app.main_text(), text::MEASURING);
+        steps.push(s);
+        assert!(steps.len() < 80, "no reading: {steps:?}");
         app.measure();
     }
     assert_eq!(app.main_text(), "23.00 µF", "capacitance's first reading ends it: {steps:?}");
-    assert!(steps.len() >= 10, "seconds without a reading: {steps:?}");
+    assert!(steps.len() >= 15, "seconds without a reading: {steps:?}");
+    assert!(steps[0] <= 1, "from the change on, not half a second later: {steps:?}");
     assert!(steps.windows(2).all(|w| w[1] == w[0] + 1), "a step a frame: {steps:?}");
-    // a range by hand starts another wait; held, nothing is measured and nothing runs
+    // a range by hand keeps the reading for half a second; held, nothing is measured and nothing runs
     app.run(Action::Range(6));
+    assert_eq!((app.busy_step(), app.main_text().as_str()), (None, "23.00 µF"));
     for _ in 0..8 {
         app.measure();
     }
@@ -2219,6 +2344,23 @@ fn a_new_path_without_a_reading_runs_the_busy_pattern() {
     app.measure();
     assert!(app.meter.is_holding());
     assert_eq!(app.busy_step(), None, "held");
+    app.run(Action::Function(Function::Cap));
+    app.run(Action::Function(Function::Dcv));
+    app.measure();
+    assert_eq!((app.busy_step(), app.main_text().as_str()), (None, "---"), "held, nothing measured");
+    // a Single measures: the pattern until its reading, which stays on show
+    app.run(Action::Function(Function::Cap));
+    app.measure();
+    assert_eq!((app.busy_step(), app.main_text().as_str()), (None, "---"));
+    app.run(Action::Single);
+    let mut steps = 0;
+    while app.busy_step().is_some() {
+        steps += 1;
+        assert!(steps < 80, "no reading");
+        app.measure();
+    }
+    assert!(steps >= 10, "a Single's reading takes seconds: {steps} steps");
+    assert_eq!(app.main_text(), "23.00 µF");
 }
 
 /// A capacitor too small for the range's charge ramp reads as UL - no number, the other way from OL - and the block

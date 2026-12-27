@@ -148,7 +148,7 @@ impl CoreMeter {
     pub fn simulated(profile: Profile, input: f64) -> Result<Self, String> {
         let sim = Self::simulator(profile, input);
         let remote = sim.remote();
-        let core = runtime::spawn(sim, Setup::default(), || {}, None).map_err(|e| e.to_string())?;
+        let core = runtime::spawn(sim, Setup::default(), || {}, || {}, None).map_err(|e| e.to_string())?;
         Ok(Self { profile: Some(profile), input, ..Self::with(Arc::new(core), Some(remote), None) })
     }
 
@@ -176,26 +176,26 @@ impl CoreMeter {
         Ok(())
     }
 
-    /// The power functions' input: `volts` on the V jack, `amps` through the current jack - every function reads the
-    /// volts, the current functions (and power's amps) the amps.
-    pub fn set_power_input(&mut self, volts: f64, amps: f64) -> Result<(), &'static str> {
+    /// The power functions' input: `volts` on the V jack, a DC of `dc` and an AC of `ac` amps RMS through the current
+    /// jack - every function reads the volts, the current functions their part, AC power's amps the RMS of both.
+    pub fn set_power_input(&mut self, volts: f64, dc: f64, ac: f64) -> Result<(), &'static str> {
         let sim = self.sim.as_ref().ok_or("input is only supported with the simulated front end")?;
         sim.set_all(volts);
-        for f in [Function::Dci, Function::Aci] {
-            sim.set_input(f.wire(), amps);
-        }
+        sim.set_input(Function::Dci.wire(), dc);
+        sim.set_input(Function::Aci.wire(), ac);
         self.input = volts;
         Ok(())
     }
 
-    /// A front end on a thread of its own; `on_start` runs on that thread first (real-time priority on the meter), and
-    /// the beeper tells `sound` from it.
-    pub fn spawn<C, F>(fe: C, on_start: F, sound: Option<Sound>) -> Result<Self, String>
+    /// A front end on a thread of its own; `on_start` runs on that thread first (real-time priority on the meter),
+    /// `on_turn` at each of its turns (the meter's guard told), and the beeper tells `sound` from it.
+    pub fn spawn<C, F, T>(fe: C, on_start: F, on_turn: T, sound: Option<Sound>) -> Result<Self, String>
     where
         C: Converter + Send + 'static,
         F: FnOnce() + Send + 'static,
+        T: FnMut() + Send + 'static,
     {
-        let core = runtime::spawn(fe, Setup::default(), on_start, sound).map_err(|e| e.to_string())?;
+        let core = runtime::spawn(fe, Setup::default(), on_start, on_turn, sound).map_err(|e| e.to_string())?;
         Ok(Self::with(Arc::new(core), None, None))
     }
 
@@ -203,11 +203,17 @@ impl CoreMeter {
     /// where the meter allows it: a slow frame or a busy socket cannot make it miss a conversion.
     #[cfg(target_os = "linux")]
     pub fn hardware(spi_path: &str, actuate_hy3131: bool, actuate_595: bool) -> Result<Self, String> {
+        use opendm858_hal::dm858::model::{set_model, stored_model, Model};
         use opendm858_hal::dm858::native::Native;
         use opendm858_hal::dm858::stock_hw::{ActuationPolicy, Noop595, Shift595, StockFrontEnd, Sysfs595};
+        // a meter that does not name its model counts as the one with the smaller fuses, as in the stock's program
+        if stored_model().is_none() {
+            set_model(Model::DM858E);
+        }
         let policy = ActuationPolicy { hy3131: actuate_hy3131, shift595: actuate_595 };
         let shift: Box<dyn Shift595> = if actuate_595 {
-            Box::new(Sysfs595::new_default().map_err(|e| format!("cannot init 595 sysfs GPIO (PE8/9/10): {e}"))?)
+            let relays = Sysfs595::new_default().map_err(|e| format!("cannot init 595 sysfs GPIO (PE8/9/10): {e}"))?;
+            Box::new(crate::guard::Told(relays))
         } else {
             Box::new(Noop595::default())
         };
@@ -216,7 +222,7 @@ impl CoreMeter {
             .map_err(|e| format!("cannot open SPI {spi_path}: {e}"))?;
         let mute = super::beep::Mute::default();
         let buzzer = super::beep::buzzer().map(|sound| mute.gate(sound));
-        Ok(Self { mute, cal, ..Self::spawn(Native::new(hw), realtime, buzzer)? })
+        Ok(Self { mute, cal, ..Self::spawn(Native::new(hw), realtime, crate::guard::beat(), buzzer)? })
     }
 
     /// The beeper on or off: off, nothing sounds - neither the core's beeps nor the limit test's tunes (the core
@@ -388,6 +394,20 @@ impl CoreMeter {
         let _ = self.call(Command::Rate(rate));
     }
 
+    /// The counter's gate, as a program asks for it, until another function is chosen.
+    pub fn set_gate(&mut self, rate: Rate) {
+        let _ = self.call(Command::Gate(rate));
+    }
+
+    /// The rate in force, as the rate button shows it: the counter's gate, a function's own where the manual fixes it,
+    /// else the one set.
+    pub fn rate_in_force(&self) -> Rate {
+        match self.settings.function {
+            Function::Freq | Function::Period => self.snap.setup.gate,
+            f => Rate::fixed_for(f).unwrap_or(self.settings.rate),
+        }
+    }
+
     pub fn set_sensor_type(&mut self, ty: SensorType) {
         if ty != self.settings.sensor_type {
             let _ = self.call(Command::Sensor(ty));
@@ -444,15 +464,22 @@ impl CoreMeter {
         let _ = self.call(Command::InputZ(z));
     }
 
-    /// DC power's volts at the load, through Sense LO, or at the jacks.
+    /// DC power's volts at the load, through Sense HI, or at the jacks.
     pub fn set_power_sense(&mut self, on: bool) {
         let _ = self.call(Command::PowerSense(on));
     }
 
-    /// The simulated Sense LO: unwired, or on the load's minus.
+    /// The simulated Sense HI: unwired, or on the load's minus.
     pub fn set_sense_open(&mut self, open: bool) -> Result<(), &'static str> {
         let sim = self.sim.as_ref().ok_or("sense is only supported with the simulated front end")?;
         sim.set_sense_open(open);
+        Ok(())
+    }
+
+    /// The simulated meter with its calibration, or without one.
+    pub fn set_calibrated(&mut self, yes: bool) -> Result<(), &'static str> {
+        let sim = self.sim.as_ref().ok_or("a meter without calibration is only for the simulated front end")?;
+        sim.set_calibrated(yes);
         Ok(())
     }
 

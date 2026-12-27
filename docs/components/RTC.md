@@ -1,8 +1,8 @@
 # The clock: two RTCs and NTP
 
 The meter keeps the time in two real-time clocks and sets it from NTP when it is on a network; one that is never on
-one has it typed in. The time stamps the readings' CSV rows (`GET /trend.csv`, a log on a USB stick), names the
-files the meter saves and shows on the curtain and on System > Hardware > Clock. This page is what the hardware is,
+one has it set by hand. The time stamps the readings' CSV rows (`GET /trend.csv`, a log on a USB stick), names the
+files the meter saves and shows on the curtain and in *Settings > Date & time*. This page is what the hardware is,
 how the stock firmware uses it, how ours does, and what was measured.
 
 ## The two clocks
@@ -67,32 +67,32 @@ booted far off once and slews after, copes with a network that comes and goes, a
 (`chronyc tracking`). Its rate discipline is also what a frequency timebase calibrated against NTP needs: the
 HY3131's crystal measured against a clock whose rate chronyd holds to well under a ppm.
 
-**System > Hardware > Clock** shows the *Date* and the *Time* in the meter's own time (below), its *UTC offset*,
-*Time sync* (`Synced` with the offset, `Not synced (RTC)`, `Waiting for chronyd`, `No NTP client`) and *Time
-server*, from `chronyc -c -n tracking` every 10 s on a thread of its own (`src/meter/src/timesync.rs`); the Hardware
-page's *Clock* row shows the time of day.
+**Settings > Date & time** shows the *Date* and the *Time* in the meter's own time (below) and its *Offset from UTC*,
+and under *Network time* the *State* (`Synced` with how far off, `Not synced (RTC)`, `Waiting for chronyd`, `No NTP
+client`) and the *Server*, from `chronyc -c -n tracking` every 10 s on a thread of its own
+(`src/meter/src/timesync.rs`).
 
 ## The meter's own time
 
 The system clock and both RTCs hold UTC, as chronyd and the stock need them. What a person reads is the meter's own
-time: UTC and one setting, the **offset from UTC** (*UTC offset* on the Clock page, typed as `+02:00`, `-5` or
+time: UTC and one setting, the **offset from UTC** (*Offset from UTC* in Date & time, typed as `+02:00`, `-5` or
 `5:30`; `utc_offset=` in the settings, in minutes). The meter holds no table of time zones, so summer time is a
 change of the offset by hand.
 
-- **Everywhere:** the curtain's head, the Clock and Hardware pages, the times of the curtain's messages, the names
-  of the files saved to a USB stick (`2026-12-12_140502.png`).
+- **Everywhere:** the curtain's head, Date & time, the times of the curtain's messages, the names of the files saved
+  to a USB stick (`2026-12-12_140502.png`).
 - **In a CSV** a time stamp carries the offset, so it means the same wherever it is read:
   `2026-12-12T14:05:02.000+02:00`, and `Z` while the offset is none (`src/dmm/src/core/csv.rs`).
 
-**Set by hand** (a meter that is never on a network): the *Date* and *Time* rows of the Clock page each open a
-number pad (`2026-12-12`, `14:05` or `14:05:30`). What is typed is the meter's own time: the app sets the system
-clock (`clock_settime`) and writes the RX8010 at once (`RTC_SET_TIME` on `rtc0`), so the time is there after a
-power cut (`src/meter/src/app/clock.rs`). chronyd corrects it again once it follows a source. With the simulated front
-end - a PC - the clock is not the meter's to set, and a try says so.
+**Set by hand** (a meter that is never on a network): the *Date* and *Time* rows each open a picker, a month's calendar
+and a clock's dial, whose TYPE opens the keyboard instead (`2026-12-12`, `14:05`). What is set is the meter's own time:
+the app sets the system clock (`clock_settime`) and writes the RX8010 at once (`RTC_SET_TIME` on `rtc0`), so the time is
+there after a power cut (`src/meter/src/app/clock.rs`). chronyd corrects it again once it follows a source. With the
+simulated front end - a PC - the clock is not the meter's to set, and a try says so.
 
 **A clock that lost its time:** an RX8010 that lost power starts the system long before this firmware was made, so
 a system time earlier than the firmware's own build date is no time at all. The curtain then shows `--:--` and a
-message, *The clock is not set*, whose SET opens the Clock page; the rows read `not set`; and a time typed there
+message, *The clock is not set*, whose SET opens Date & time; the rows read `not set`; and a time set there
 without a date is taken for the first day on which that time is not before the build.
 
 ## The counter's timebase
@@ -125,9 +125,9 @@ and times its own crystal against NTP:
 - **What follows it.** The counter takes the value at once (`timing::counter_clock_hz`): frequency, period and pulse
   width. The duty cycle is a ratio, and the capacitance ranges are calibrated with the crystal in them (their cal
   files): neither changes.
-- **About > Hardware** shows it as *Counter clock*: the crystal's error in ppm, measured on this run, `(kept)` from an
-  earlier one, `(factory)` from the factory's calibration, or `(nominal)`; *Clock at calibration* beside it shows the
-  factory's figure.
+- **Settings > Calibration > Frequency** shows it: *In use* is the crystal's error in ppm and where it comes from,
+  *Timed against NTP* this run's measurement or an earlier run's, *The factory's* the calibration file's. *Your figure*
+  there, typed in ppm, goes before the meter's own until RESET takes it away.
 
 What else the clock can calibrate:
 

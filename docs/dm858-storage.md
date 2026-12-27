@@ -1,7 +1,7 @@
 # DM858 storage: the stock eMMC partition table
 
-Read from a running DM858 (`/proc/partitions`, `/proc/mounts`, `blkid`, `by-name` links, `busybox fdisk -l`). This is
-the table the stock system uses; nothing here has been written to the unit.
+Read from a running DM858 (`/proc/partitions`, `/proc/mounts`, `blkid`, `by-name` links, `busybox fdisk -l`). OpenDM858
+keeps this table as it is. How a meter boots from it, and what an install writes, is in [dm858-boot.md](dm858-boot.md).
 
 ## The medium
 
@@ -15,8 +15,10 @@ the table the stock system uses; nothing here has been written to the unit.
   (read-only, 2026-12-09): sectors 0-13 the partition table (the MBR and 13 extended records, one per logical
   partition); the stock boot0 (32 KiB) at 8 KiB, where the boot ROM starts, and its spare copy at 128 KiB; the stock
   U-Boot package (`sunxi-package`, ~1.1 MiB) at 12 MiB and its copy at ~16 MiB; 64 KiB of stock data at 20 MiB;
-  zeros in between and up to p2. Details and what OpenDM858 writes there: dm858-boot.md, Back to the stock loader.
-- The partitions follow each other with no gaps, and p1 ends with the eMMC.
+  zeros in between and up to p2. Details and what OpenDM858 writes there:
+  [dm858-boot.md](dm858-boot.md#back-to-the-stock-loader).
+- The partitions follow each other with no gaps, and p1 ends with the eMMC. The table gives p1 more than there is: the
+  stock kernel says `p1 size 21512192 extends beyond EOD, truncated`, which does no harm.
 
 ## Partitions
 
@@ -27,12 +29,12 @@ Sizes from `/proc/partitions` (KiB). `by-name` links are the names the stock ini
 | p1 | UDISK | 39 657 472 | 10.21 GiB | vfat, `T3` | `/data/media/sdcard` | user storage (FAT), not an SD slot |
 | p2 | bootloader | 73 728 | 32 MiB | vfat (msdos), `Volumn` | `/bootloader` | FAT16 |
 | p3 | (extended) | 1 | 18.9 GiB | container | | holds p5..p17 |
-| p5 | env | 139 264 | 16 MiB | raw | | boot environment, probably U-Boot env |
-| p6 | boot | 172 032 | 32 MiB | raw | | Android `boot.img`: kernel, ramdisk and the **stock DTB** |
+| p5 | env | 139 264 | 16 MiB | raw | | the stock U-Boot's environment |
+| p6 | boot | 172 032 | 32 MiB | raw | | the stock's Android boot image: kernel and ramdisk |
 | p7 | system | 237 568 | 1.5 GiB | ext4, `system` | `/system` (ro) | Android system |
-| p8 | data | 3 383 296 | 16 GiB | ext4 | `/data` | application data |
-| p9 | misc | 36 937 728 | 16 MiB | raw | | bootloader messages |
-| p10 | recovery | 36 970 496 | 32 MiB | raw | | recovery image |
+| p8 | data | 3 383 296 | 16 GiB | ext4 | `/data` | application data; OpenDM858's folder is `/data/opendm858` |
+| p9 | misc | 36 937 728 | 16 MiB | raw | | messages to the loader: `boot-recovery` sends it to p10 |
+| p10 | recovery | 36 970 496 | 32 MiB | raw | | the stock's recovery image; OpenDM858's boot image once installed |
 | p11 | cache | 37 036 032 | 768 MiB | ext4 | `/cache` | |
 | p12 | metadata | 38 608 896 | 16 MiB | raw | | |
 | p13 | private | 38 641 664 | 16 MiB | raw | | |
@@ -44,38 +46,39 @@ Sizes from `/proc/partitions` (KiB). `by-name` links are the names the stock ini
 Sectors are from `busybox fdisk -l` (the second listing, in 512-byte units). The first listing in cylinders gives the
 same starts after rounding.
 
-## What this means for the port
+## What OpenDM858 does with it
 
-- **The stock DTB is in p6.** An Android boot image carries the DTB, so reading p6 gives the DTB the DTS skeleton is
-  waiting for: DRAM, PMIC, eMMC pins and bus width, Ethernet, USB, display, and the front-panel and relay GPIOs.
-- **p5 (env) and the unpartitioned area** hold the stock boot chain. OpenDM858's loader replaces only the stock
-  boot0 and its spare copy (8 KiB to 558 KiB), after keeping the first 4 MiB (dm858-boot.md).
-- **p2 is a FAT16 partition with a boot-related label.** Its files are not read yet.
-- **p15 `rigol`** holds data that a replacement must keep if the user wants to return to stock: calibration and
-  licence files, `data/productconfig.ini` with the model and serial number (`[PRODUCT]`, `SN = ...`, `MODEL = 8458`
-  for the DM858 or `8459` for the DM858E), and `data/mac.conf` with the meter's factory MAC (Rigol's prefix
-  `00:19:AF`) and a host name (`Host Name = rigol`, `Mac Addr = 0019AF...`). The stock sets that MAC at boot
-  (`/system/bin/eth.sh`, from the `nic_monitor` service), and so does OpenDM858's init, which names the meter
-  `DM858-<serial>` or `DM858E-<serial>` from productconfig.ini. Do not format or overwrite it.
+- **p10 (recovery)** takes OpenDM858's boot image. **p9 (misc)** and the first bytes of **p6 (boot)** hold the flags
+  that tell the stock loader which system to start. The stock system itself, in p6 and p7, stays whole.
+- **The unpartitioned area** holds the stock's boot0 and U-Boot, and in U-Boot the **stock device tree**: the boot image
+  in p6 has none. OpenDM858's loader replaces only the stock boot0 and its spare copy (8 KiB to 558 KiB), after keeping
+  the first 4 MiB. **p5 (env)** holds the stock loader's commands and is only read.
+- **p8 (data)** holds OpenDM858's settings, its copy of the calibration and its backups, all in `/data/opendm858`.
+- **p15 (rigol)** holds what a return to the stock needs, and is mounted read-only: calibration and licence files,
+  `data/productconfig.ini` with the model and serial number (`[PRODUCT]`, `SN = ...`, `MODEL = 8458` for the DM858 or
+  `8459` for the DM858E), and `data/mac.conf` with the meter's factory MAC (Rigol's prefix `00:19:AF`) and a host name
+  (`Host Name = rigol`, `Mac Addr = 0019AF...`). The stock sets that MAC at boot (`/system/bin/eth.sh`, from the
+  `nic_monitor` service), and so does OpenDM858's init, which names the meter `DM858-<serial>` or `DM858E-<serial>` from
+  productconfig.ini. Do not format or overwrite it.
+- **p2 (bootloader)** is a FAT16 partition with a boot-related label. OpenDM858 does not use it.
 - Three partitions (p8, p11, p17) share one filesystem UUID. Mount them by device path, never by UUID.
-- Partition sizes are enough for the OOS kernel (Image about 5.8 MB, DTB 21 KB) in p6 (32 MiB), but a new layout
-  is a separate decision. The stock recovery (p10) and misc (p9) should be left alone until the boot path is known.
 
-## Read-only dumps to take first
+## Read-only dumps
 
-Run on the unit with root, to a removable card or to `/data/media/sdcard`. They do not write to the eMMC.
+What to copy for a look at the stock's boot parts, or for a backup of them. Run it on the unit with root, to a USB stick
+or to `/data/media/sdcard`. It does not change the partitions it reads.
 
 ```sh
-dd if=/dev/block/mmcblk0p6 of=/data/media/sdcard/dm858-boot.img        # stock boot.img, DTB inside
+dd if=/dev/block/mmcblk0p6 of=/data/media/sdcard/dm858-boot.img        # stock boot image: kernel, ramdisk
 dd if=/dev/block/mmcblk0p5 of=/data/media/sdcard/dm858-env.bin          # environment
 dd if=/dev/block/mmcblk0p2 of=/data/media/sdcard/dm858-bootloader.img   # FAT16 "Volumn"
 dd if=/dev/block/mmcblk0  bs=512 count=73728 of=/data/media/sdcard/dm858-gap.bin   # before the first partition
-dd if=/dev/block/mmcblk0boot0 of=/data/media/sdcard/dm858-boot0.bin
-dd if=/dev/block/mmcblk0boot1 of=/data/media/sdcard/dm858-boot1.bin
 dd if=/dev/block/mmcblk0p9  of=/data/media/sdcard/dm858-misc.bin
-sha256sum /data/media/sdcard/dm858-*.bin
+sha256sum /data/media/sdcard/dm858-*
 ```
 
-Then unpack the boot image (`unpackbootimg` or `abootimg`) and pull the DTB with `dtc -I dtb -O dts`.
+The stock device tree is in `dm858-gap.bin`, inside the U-Boot package: it starts with the bytes `d0 0d fe ed`, and the
+next four (big-endian) are its length. Cut that out and decompile it with `dtc -I dtb -O dts`. There are two; the one
+with `model = "sun8iw11p1"` is the board.
 
 Keep these dumps out of the repository: they contain the device's identifiers and possibly its licence data.

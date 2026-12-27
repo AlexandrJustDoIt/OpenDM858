@@ -46,38 +46,25 @@ segments whatever the value's face: OpenDM858 Segments (`ui/fonts/`, built by `t
 
 ## Screens
 
+What each part shows and does is in [docs/ui.md](../../docs/ui.md); this is how to get there.
+
 | Screen | Opened by | Content |
 |---|---|---|
-| Main | start, Back | the read-out with its bar graph and trend, the 2ND below it when on (tap it to swap) |
+| Main | start, Back | the reading with its bar graph; under it the section's tabs: Trend, Histogram, Statistics, Limits, and Energy, Sensor or 2ND where they apply |
+| Curtain | a tap or a pull on the handle in the middle of the rail | switches, brightness, status, messages |
+| Settings | the rail's last button, key `utility` (`display`: on Display) | a section each: Measurement, Calibration, Display, Sound, Network, Date & time, USB stick, Updates, System, Help, About |
+| Calculations | the rail's MATH, key `math` | a list: none, dB, dBm, MIN, MAX, AVERAGE; REL is the button beside it |
 | Functions | key `measure` | the settings of the current function: the continuity threshold, the sensor type |
-| Math | top bar *Math*, key `math` | NONE, REL, DB, DBM, MIN, MAX, AVERAGE, TOTAL, Clear, ZERO; MAX/MIN/AVG/P-P of the trend |
-| Trigger | top bar *Trigger*, key `trig` | Auto Trig, Single, Hold |
-| 2ND | key `2nd` | Off or any function on the same input |
-| Settings | the rail's last button, key `utility` (`display`: on Display) | the settings, below |
-| Update | *Settings → Updates → Install from the USB stick* | the USB stick's files; an update is installed after a question |
+| 2ND | key `2nd` | Off, or a second function on the same input |
+| Power menu | the power key | SHUT DOWN, RESTART, CANCEL |
 
-The settings ([docs/ui.md](../../docs/ui.md), "The settings"), a section each:
+The 2ND measurement is the simulated front end's only. It has its own meter and simulator, and both see the same
+simulated input, so the 2ND value is that input in its own function. RUN/HOLD and SINGLE act on both.
 
-| Section | What |
-|---|---|
-| Measurement | the filter, AD1 chop, the continuity threshold, the limit test and its limits, the sensor type |
-| Display | the brightness, dim when idle, the theme, the value's face; the trend's span and scale |
-| Sound | the beeper |
-| Network | the wire (DHCP or a fixed address), Wi-Fi (its network, on a page of the networks in range, and password), remote control, SSH; changes wait for APPLY |
-| Date & time | the date, the time, the offset from UTC; network time |
-| USB stick | its name, its room, EJECT |
-| Updates | the version, a release on offer, the channel, check at start, check now, an update from the USB stick |
-| System | what the meter starts with (OpenDM858 or the stock), restart, shut down, every setting back as a new install has it |
-| About | the model, the serial number, the firmware and its build, the front end, the calibration, the accuracy; the hardware on a page |
+Refusals show in a toast and leave the state unchanged, for example math in AUTO range, dB and dBm on a function that
+is not voltage, or a range step on a function without a range table.
 
-With 2ND on, Run/Hold and Single act on both measurements. The 2ND measurement has its own meter and simulator, and
-both see the same simulated input, so the 2ND value is that input in its own function.
+## Not here
 
-Refusals show in a toast under the top bar and leave the state unchanged, for example math in AUTO range, dB/dBm on
-a non-voltage function, or a range step on a function without a range table.
-
-## Not yet
-
-- The beeper has no driver: the setting is kept, but the meter stays silent.
-- The stock's Save/Storage, LXI and the custom menus.
-- The stock colours: the screen uses the OpenDM858 palettes (`src/theme.rs`), not the stock yellow read-out.
+- The stock's *Save*, *Preset* and *Help* keys on the front panel do nothing yet, and neither do *OK* and *Right*.
+- The stock's yellow read-out: the screen has themes of its own (`src/theme.rs`).

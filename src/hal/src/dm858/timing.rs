@@ -4,13 +4,13 @@
 //! The DM858's timing per configuration: the converter's period, how long a configure needs to settle, and how a
 //! reading combines conversions.
 //!
-//! The periods follow from the stock register rows and the datasheet's rate formulas (docs/dm858-hy3131.md, "From the
-//! datasheet"): AD1 converts every OSR1 x 30 SYSCLK ticks, twice that chopped (AD1CHOP = 1x); the RMS converter every
-//! OSR2 x (2 or 4) x OSR4 ticks, twice that with AD2's chopper. A test holds the table to the rows. The counter gates
-//! are ours: the stock gives frequency, period and capacitance no rate, so a gate is the rate's averaging window.
+//! The periods follow from the stock register rows (docs/dm858-hy3131.md, "From the datasheet"): AD1 converts every
+//! OSR1 x 30 SYSCLK ticks, twice that chopped (AD1CHOP = 1x), by the datasheet's formula; the RMS converter every
+//! OSR2 x OSR4 ticks, as measured ([`rms_ticks`]). A test holds the table to the rows. Capacitance has a gate and
+//! charges of its own (`cap.rs`). Frequency and period have no rate on the stock, whose gate is always 0.853 s: here
+//! the counter's gate (`counter.rs`) is the rate's averaging window ([`gate_ticks`]).
 //!
-//! The settle times are provisional seeds, generous for the relays and the input's RC, to be measured on the meter and
-//! tightened per range.
+//! The settle times are measured on DC volts and generous for the relays and the input's RC on the rest ([`settle`]).
 
 use super::cap;
 use super::frontend::{Combine, Config, Timing, WireFunction, WireRate};
@@ -43,8 +43,8 @@ pub const fn ad1_ticks(r22: u8) -> u64 {
 
 /// The RMS converter's period in ticks for an R26 (ENAD2, ENCHOPAD2, AD2RG, SAD2CLK, AD2OSR\[2:0\]) and an R29 (ENRMS,
 /// ENLPF, LPFBW\[5:3\]): OSR2 = 32 x 2^AD2OSR (1024 at most) times OSR4 = 128 x 2^LPFBW SYSCLK ticks. Measured on the
-/// meter: the ACV rows (R26 = B0h, R29 = E0h) give a new RMS result 75 times a second, the ACI rows (80h, F0h) 18.75 -
-/// twice the rate the datasheet's formula gives for AD2 at SYSCLK / 2, and AD2's chopper (on in the ACV rows) does not
+/// meter: R29 = F0h gives a new RMS result 18.75 times a second, E0h 75 - twice the rate the datasheet's formula gives
+/// for AD2 at SYSCLK / 2 - and AD2's chopper, on in AC volts' rows (R26 = B0h) and off in AC current's (80h), does not
 /// halve it. Every stock AC row runs AD2 at SYSCLK / 2 (`SAD2CLK` = 0): / 4 is not measured.
 pub const fn rms_ticks(r26: u8, r29: u8) -> u64 {
     let code = if r26 & 0x07 > 5 { 5 } else { r26 & 0x07 };
@@ -53,7 +53,8 @@ pub const fn rms_ticks(r26: u8, r29: u8) -> u64 {
     osr2 * osr4
 }
 
-/// A counter gate: the rate's averaging window, 25, 100 or 400 ms.
+/// Frequency's and period's gate: the rate's averaging window, 25, 100 or 400 ms. The counter runs on to the end of the
+/// input's cycle in progress.
 pub const fn gate_ticks(rate: WireRate) -> u64 {
     match rate {
         WireRate::Fast => SYSCLK_HZ / 40,
@@ -87,9 +88,8 @@ pub fn period_ticks(cfg: &Config) -> u64 {
         return ad1_ticks(r22);
     }
     match cfg.function {
-        F::Acv => rms_ticks(0xb0, 0xe0),
         // power runs on AC current's row
-        F::Aci | F::DcPower | F::AcPower => rms_ticks(0x80, 0xf0),
+        F::Acv | F::Aci | F::DcPower | F::AcPower => rms_ticks(0x80, 0xf0),
         F::Cap if cap::is_ramp(cfg.range) => SYSCLK_HZ * 2 * cap::ramp_window_ms(cfg.range) / 1000,
         F::Cap => cap::GATE_TICKS,
         _ => gate_ticks(cfg.rate),
@@ -115,8 +115,9 @@ pub fn running_period_ns(cfg: &Config) -> u64 {
     ticks_ns(period_ticks(cfg) + if chopped { CHOP_SETTLE_TICKS } else { 0 })
 }
 
-/// The settling a configure needs (seeds) and the conversions to discard after it: at least one, as the first
-/// conversion after a switch may have begun before it.
+/// The settling a configure needs and the conversions to discard after it: at least one, as the first
+/// conversion after a switch may have begun before it - but a counter's gate, which starts when the front end has seen
+/// the input settled.
 pub fn settle(cfg: &Config) -> (u64, u16) {
     use WireFunction as F;
     match cfg.function {
@@ -140,23 +141,28 @@ pub fn settle(cfg: &Config) -> (u64, u16) {
         },
         // continuity answers fast; its reading is a go/no-go
         F::Cont => (10 * MS, 2),
-        // the input's coupling capacitor and the RMS converter's filter
-        F::Acv | F::Aci => (500 * MS, 1),
+        // the relays, the amplifier and the RMS converter's filters: within 0.1 % after 200 ms (measured). What the
+        // input's coupling capacitor drains for longer the front end takes off (`drain.rs`)
+        F::Acv => (200 * MS, 1),
+        F::Aci => (500 * MS, 1),
         // the converters' start, their zero on AGND and the inputs' settling run in the front end (native::PowerWatch)
         // before its first conversion
         F::DcPower | F::AcPower => (0, 1),
-        F::Freq | F::Period => (200 * MS, 1),
+        // three looks at the input (counter::LOOK_NS); from a function that lets DC through the front end takes longer
+        F::Freq | F::Period => (160 * MS, 0),
         F::Cap => (0, 1),
     }
 }
 
-/// The tail a configure leaves after its settling (`Timing::tail_ns`): on DC volts' divider ranges the input filter's
-/// dielectric absorption, about a thousandth of the step on the filter, takes the readings into the specification
+/// The tail a configure leaves after its settling (`Timing::tail_ns`): the input filter's dielectric absorption, about
+/// a thousandth of the step on the filter. On DC volts' divider ranges it takes the readings into the specification
 /// within about 2 s - measured from 1 V to 10 V on 1 V at Slow: +2.5 mV at 0.9 s, +0.8 mV at 1.7 s (the figure there),
-/// +0.5 mV at 2.1 s. The ranges straight to the converter settle within theirs.
+/// +0.5 mV at 2.1 s. The ranges straight to the converter settle within theirs. DC current's shunts give the filter
+/// 0.3 V at most, 27 mV at 3 A, so what DC volts had on it shows on every range: after 10 V, 10 A reads 0.15 % of the
+/// range high at first, 0.01 % after 1.2 s and 0.004 % after 2 s, 3 A a third of it, the ranges up to 100 mA a tenth.
 pub fn tail(cfg: &Config) -> u64 {
     match (cfg.function, cfg.range) {
-        (WireFunction::Dcv, 2..=4) => 2000 * MS,
+        (WireFunction::Dcv, 2..=4) | (WireFunction::Dci, _) => 2000 * MS,
         _ => 0,
     }
 }
@@ -233,7 +239,7 @@ mod tests {
             assert_eq!(tails, [0, 0, 2000 * MS, 2000 * MS, 2000 * MS]);
         }
         let dci = Config { function: WireFunction::Dci, ..dcv(2, WireRate::Medium) };
-        assert_eq!((settle(&dci), tail(&dci)), ((50 * MS, 2), 0), "DC current has no divider");
+        assert_eq!((settle(&dci), tail(&dci)), ((50 * MS, 2), 2000 * MS), "DC current: no divider, but the tail");
     }
 
     #[test]
@@ -302,15 +308,15 @@ mod tests {
         assert_eq!(ms(cfg(WireFunction::Ohm2, WireRate::Slow)), 200.0);
         assert_eq!(ms(cfg(WireFunction::Ohm2, WireRate::Fast)), 25.0);
         assert_eq!(ms(Config { chop: false, ..cfg(WireFunction::Ohm2, WireRate::Fast) }), 12.5);
-        // continuity at DCV's AD1 rate, not the stock row's 1.5625 ms (stock_config::rate_r22)
+        // continuity at the stock row's AD1 rate, the chip's fastest
         assert_eq!(ms(cfg(WireFunction::Cont, WireRate::Medium)), 1.5625);
         // the chopped rows as the chip runs them: the formula's period and 128 AD1 clocks
         assert_eq!(running_period_ns(&cfg(WireFunction::Ohm2, WireRate::Fast)), 25_781_250);
         assert_eq!(running_period_ns(&cfg(WireFunction::Diode, WireRate::Medium)), 50_781_250);
         assert_eq!(running_period_ns(&cfg(WireFunction::Dcv, WireRate::Medium)), 6_250_000);
         assert_eq!(running_period_ns(&Config { chop: false, ..cfg(WireFunction::Ohm2, WireRate::Fast) }), 12_500_000);
-        // the RMS results as the meter gives them: 32 x 2048 ticks for ACV (75 a second), 32 x 8192 for ACI
-        assert_eq!(timing(&cfg(WireFunction::Acv, WireRate::Medium)).period_ns, 13_333_333);
+        // the RMS results as the meter gives them: 32 x 8192 ticks, 18.75 a second
+        assert_eq!(timing(&cfg(WireFunction::Acv, WireRate::Medium)).period_ns, 53_333_333);
         assert_eq!(timing(&cfg(WireFunction::Aci, WireRate::Medium)).period_ns, 53_333_333);
         assert_eq!(ad1_ticks(0x0e), ad1_ticks(0x06), "AD1CHOP = 01 does not chop");
         for (rate, gate) in [(WireRate::Fast, 25.0), (WireRate::Medium, 100.0), (WireRate::Slow, 400.0)] {
@@ -322,7 +328,8 @@ mod tests {
     fn a_configure_never_trusts_its_first_conversion() {
         for cfg in configs() {
             let t = timing(&cfg);
-            assert!(t.discard >= 1, "{cfg:?}");
+            let counter = matches!(cfg.function, WireFunction::Freq | WireFunction::Period);
+            assert!(t.discard >= 1 || counter, "{cfg:?}");
             assert!(t.period_ns > 0);
         }
     }

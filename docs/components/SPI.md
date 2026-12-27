@@ -97,25 +97,12 @@ to no reading in 2 400 configures that evening.
 Each was found while bits were being lost, and the bits it rests on were among them. None is taken back yet; each needs
 its own test with the fix in place:
 
-- **The counter starts only when R25 is written between ENCTR's edges** - "write-timing races started it at random
-  before" ([dm858-hy3131.md](../dm858-hy3131.md), `cap_ctr_restart`). R25's bit 0 is set in CAP's rows and the
-  counters' range 3, and it goes out at every window restart: a lost bit is a counter that does not start.
 - **CAP:** the frozen counter restarted after 0.5 s, and windows of 95, 97 and 96 uF on one capacitor, now blended;
   CAP's rows carry R21, R23, R25 and R28 with the bit set. Needs a capacitor on the jacks.
-- **"Two quick autorange steps at one OSR read 0.77 V for 1 V"**, which made AD1 restart for a row at the R22 it
-  already runs ([dm858-hy3131.md](../dm858-hy3131.md), `apply`): R28 (AD1's reference) or R24 fits that error.
-- **"AD1's readings after the run were not usable (0.48 V for 4.51 V)"** ([DCPower.md](DCPower.md)).
-- **"The first reading after a probe read 20 uV high on 0.5 V"**, which made the core wait 100 to 200 ms after each
-  probe (`end_die_probe`): the probe writes R28 and puts R25 and R28 back.
-- **Settling:** DC volts' 400 ms and the Settling flag, AC volts' settling, the first reading after a range set by
-  hand - measured over many changes, but one wrong configure among them could have stretched a time.
 - **The noise of every range**, one configure each.
-- **The UI's guards against impossible numbers** - ohms clamped at zero, the trend's buffer before an overload -
-  against spikes on autorange's steps.
 
 Seen the same every time, so not lost bits: power on 3 A and 10 A at its rail (RL3 joined the V jack's supply to the
-input: [DCPower.md](DCPower.md)), continuity 5 % off two-wire ohms, AD3's rise after a start at input gain 2, the
-counters counting on the 100 mV range only.
+input: [DCPower.md](DCPower.md)), continuity 5 % off two-wire ohms, AD3's rise after a start at input gain 2.
 
 ## Still open
 

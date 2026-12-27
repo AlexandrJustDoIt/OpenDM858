@@ -5,9 +5,9 @@
 //! meter's hardware.
 //!
 //! A command the meter cannot carry out - it lacks the hardware (an external trigger input, the VM Comp output, GPIB)
-//! or the feature (state files, a sample timer, histograms) - answers with an error, never quietly: -241 "Hardware
-//! missing", or -203 "Command protected; feature not available on this model" as a Truevolt answers for a feature its
-//! model lacks. The LAN settings are read here and set on the meter's Network page.
+//! or the feature (state files, a sample timer, the histogram and the trend chart over SCPI) - answers with an error,
+//! never quietly: -241 "Hardware missing", or -203 "Command protected; feature not available on this model" as a
+//! Truevolt answers for a feature its model lacks. The LAN settings are read here and set on the meter's Network page.
 
 use crate::core::config::{FilterKind, FilterSpec};
 use crate::core::instrument::Command;

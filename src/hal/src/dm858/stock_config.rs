@@ -1,22 +1,19 @@
 // Copyright (C) 2026 Julian Decker
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-//! Stock `blueDamsel` RE: HY3131 52-byte config + 595 mode byte computation.
+//! The HY3131's row (52 bytes: 26 register and value pairs) and the relays' byte (the 595's) of every function and
+//! range.
 //!
-//! Recovered from static analysis of `CRIGOL_ADC::RIGOL_ADC_UpdateConfig` (0x9adf4)
-//! and `ADCInitial` (0x9a7f0). Tables/selectors/patches extracted from `.rodata`.
-//! See `docs/dm858-blueDamsel-re.md` for the full analysis, caveats, and validation TODOs.
-//!
-//! **Safety:** the 595 map is recovered and working on the unit (DCV, ACV, DIODE, CONT, Ω 2WR
-//! verified; `docs/dm858-595-map.md`). Every range of the DM858 is selectable — the DM858E's 3 A
-//! limit was a software restriction of the stock and the hardware is the same. The 595 latch is
-//! unreadable (the state is only what the caller's cache says).
+//! Recovered from a static analysis of the stock's `blueDamsel`: `CRIGOL_ADC::RIGOL_ADC_UpdateConfig` (0x9adf4) and
+//! `ADCInitial` (0x9a7f0), with its tables, selectors and patches from `.rodata` (docs/dm858-blueDamsel-re.md). Where
+//! what we write differs from the stock's, the place says why; the bytes of every range are in docs/dm858-595-map.md.
+//! The 595's latch cannot be read back: its state is what was written last (`stock_hw`).
 
 #![allow(clippy::too_many_arguments)]
 
-/// 52-byte HY3131 config buffer (26 pairs of {reg, val}) + computed 595 byte.
 use super::frontend::DcvInput;
 
+/// 52-byte HY3131 config buffer (26 pairs of {reg, val}) + computed 595 byte.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StockConfig {
     /// 26 pairs `[reg<<0, val]` in the order written by `ADCInitial` (register field, not shifted).
@@ -28,9 +25,8 @@ pub struct StockConfig {
 
 /// Inputs mirroring what `UpdateConfig` uses from `CRIGOL_ADC` state and `structFuncConfig`.
 ///
-/// Many fields' semantics are not formally bound to UI; this struct carries the values
-/// as they affect the recovered algorithm. Use [`UiConfig`] + [`ui_to_stock`] for a
-/// best-effort mapping from dmm/UI-level selection.
+/// The values as they affect the recovered algorithm; what sets some of the fields in the stock was not traced.
+/// [`ui_to_stock`] fills them in for a selection ([`UiConfig`]).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct StockInput {
     /// `m_eDMMFunc` (this+16 / arg1), 0..11 in stock numbering.
@@ -39,35 +35,35 @@ pub struct StockInput {
     pub range: i32,
     /// `structFuncConfig.cfg_type` (cfg+24), 0..10 selects TBH1/TBH2 paths.
     pub cfg_type: i32,
-    /// `structFuncConfig` +4, compared with range in type2/type3 index selection.
+    /// `structFuncConfig` +4, the function's top range, compared with range in type2/type3 index selection.
     pub cfg4: i32,
-    /// `structFuncConfig` +16, index into patch tables for type4,5,6 paths.
+    /// `structFuncConfig` +16, index into patch tables for type2,4,5 paths.
     pub cfg16: i32,
-    /// `structFuncConfig` +20, index into patch tables for type0/1/2/3/9/10 paths.
+    /// `structFuncConfig` +20, index into patch tables for type0/1/3/9/10 paths.
     pub cfg20: i32,
     /// `bmaincfg` (arg3): if true or config changed, `ADCInitial` is called in stock.
     pub bmaincfg: bool,
-    /// this+72: flag affecting type0 range<=1 595/config selection.
+    /// this+72: DC volts' input impedance (the stock's "10G"), on type0's ranges 0 and 1. Ours is set by [`row_for`].
     pub flag72: bool,
-    /// this+92: flag affecting type2/type3 index selection.
+    /// this+92: `m_Is858`, in type2/type3 index selection.
     pub flag92: bool,
     /// this+96: the board's configuration version (`CFG_VER` of productconfig.ini, `RIGOL_ADC_SetCfgVer`), not 0:
     /// the DC volt 100 mV and 1 V ranges take the T52954_EXT rows instead of T528EC's (they differ in R20, the
     /// comparator's input, and R23 bit 2, AD1RLBUF).
     pub flag96: bool,
-    /// UI/stock scan rate (0=S,1=M,2=F). Not a field of the recovered `UpdateConfig` algorithm (the
-    /// stock's rate mapping is not recovered); [`apply_rate_r22`] maps it to the AD1 timing (R22) of
-    /// the DC/ohm rows on top of the computed row.
+    /// UI/stock scan rate (0=S,1=M,2=F). Not a field of the recovered `UpdateConfig` algorithm: [`apply_rate_r22`]
+    /// sets the AD1 timing (R22) the stock writes for it, on the ohm rows, on top of the computed row.
     pub rate: u8,
 }
 
-/// High-level UI/dmm selection for best-effort mapping.
+/// A selection - function, range, rate - in the stock's numbers, for [`ui_to_stock`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct UiConfig {
     /// Stock function id / WireFunction as u8
     /// (0=DCV,1=ACV,2=DCI,3=ACI,4=Ohm2,5=Ohm4,6=Cap,7=Cont,8=Diode,9=Period,10=Freq,11=Sensor).
     pub func: u8,
-    /// Concrete range index (>=0). Autorange must be resolved to a concrete index before calling.
+    /// Concrete range index (>=0), the stock's (`range::stock_index`). Autorange must be resolved to a concrete index
+    /// before calling.
     pub range: u8,
     /// Rate 0=S,1=M,2=F (stock).
     pub rate: u8,
@@ -276,12 +272,11 @@ const Q1: u8 = 0x02;
 /// with 5 V on the jack and 9 mA through the current jack, against a 34461A in series: the top range, where auto
 /// range starts, read an overload that auto range then never came down from; the 1 A range read double; the
 /// 100 mA range read 0.48 % high. With Q1 off they read the current (the 100 mA range to 0.02 %), and with nothing
-/// on the V jack the top range reads the same either way, as the 10 mA range does with the 5 V there. The 100 uA
-/// and 1 mA ranges go the same way without a measurement of their own: with the V jack open, as in calibration,
-/// Q1 has nothing to let in. AC current keeps the stock's bytes: not measured (docs/components/DCPower.md).
+/// on the V jack the top range reads the same either way, as the 10 mA range does with the 5 V there.
 ///
 /// Why it works, from a traced board: Q1's relay is the V jack's AC/DC coupling. With Q1 at 0 it is pulled in and the
-/// jack sits behind a 100 nF capacitor, so its DC cannot reach the front end; an AC voltage there still can.
+/// jack sits behind a 100 nF capacitor, so its DC cannot reach the front end; an AC voltage there still can, and the
+/// divider's tap in the row keeps that out (`TAP_10K`).
 fn dc_current_byte(stock: u8) -> u8 {
     stock & !Q1
 }
@@ -302,28 +297,11 @@ fn patch_byte(p: &[u8], idx: i32) -> u8 {
 /// Returns `Ok(StockConfig)` when a config buffer is produced. For the TBH2 default path (9b26c)
 /// stock logs and does not call ADCInitial nor update 595; we return `Err(NoConfig)`.
 pub fn compute(input: &StockInput) -> Result<StockConfig, StockError> {
-    compute_for(input, super::model::model())
-}
-
-/// [`compute`] on model `m` (the top current rows differ: `top_current_row`).
-pub fn compute_for(input: &StockInput, m: super::model::Model) -> Result<StockConfig, StockError> {
     if input.range < 0 {
         return Err(StockError::AutoRangeUnresolved);
     }
     let r = input.range as usize;
     let ct = input.cfg_type;
-
-    // The top current range is the 10A circuit. On the DM858E the stock replaces it with a "3A"
-    // programmatically: the fine row (stock index 6) with its factory cali_2_5 scaled to 3 A.
-    // The 10A range itself is the coarse row (stock index 5, ~188 counts/mA — measured against a
-    // DM858 non-E's cali_2_5 to 0.5 %); its 595 byte is the 10A byte for both. The model file
-    // will pick the labels later (docs/dm858-595-map.md).
-    //
-    // ACI is different in one way: the RMS path normalizes every range to one count space (the
-    // cali_3_* adc points all top near 10M), so 3A and 10A share the same row and only the cal
-    // file scales them (cali_3_5 = 3 A, cali_3_6 = 10 A from a non-E).
-    let (byte_i, row_i) = top_current_row(ct, input.range, m).unwrap_or((r, r));
-    let r = byte_i;
 
     // TBH1: select 595 byte sl and dispatch
     let (sl, path): (u8, u8) = match ct {
@@ -338,7 +316,7 @@ pub fn compute_for(input: &StockInput, m: super::model::Model) -> Result<StockCo
         1 => (sel_byte(&SEL_53149, r).ok_or(StockError::RangeOutOfBounds)?, 1),
         2 => (dc_current_byte(sel_byte(&SEL_5314E, r).ok_or(StockError::RangeOutOfBounds)?), 2),
         // ACI routes the same shunts as DCI (the stock observations show 1e/2e/06 there, not the
-        // all-02 SEL_53154 the RE defaults to): the mA/A input path does not care about AC or DC.
+        // all-02 SEL_53154 the RE defaults to): the current's way in is the same for AC and DC.
         3 => (sel_byte(&SEL_5314E, r).ok_or(StockError::RangeOutOfBounds)?, 3),
         4 => (sel_byte(&SEL_53154, r).ok_or(StockError::RangeOutOfBounds)?, 4),
         5 => (sel_byte(&SEL_53154, r).ok_or(StockError::RangeOutOfBounds)?, 5),
@@ -348,9 +326,8 @@ pub fn compute_for(input: &StockInput, m: super::model::Model) -> Result<StockCo
         8 => (0x02, 8),
         9 => (sel_byte(&SEL_53149, r).ok_or(StockError::RangeOutOfBounds)?, 9),
         10 => (sel_byte(&SEL_53149, r).ok_or(StockError::RangeOutOfBounds)?, 10),
-        // SENSOR: the observed auto-entry settles at 0x03 (Q1, Q0) — the DCV-low byte — and the FM
-        // log showed realfunc=1 there. The row choice (the DCV-low path) is provisional until the
-        // stock's sensor rows are matched (docs/dm858-hy3131.md, the mode queue).
+        // SENSOR (a thermocouple): DC volts' 100 mV row and byte. The stock's log has DC volts as its real function,
+        // and its byte settles at 0x03, that of the 100 mV and the 1 V range (docs/dm858-595-map.md)
         11 => (sel_byte(&SEL_53144, 0).ok_or(StockError::RangeOutOfBounds)?, 0),
         _ => (0, 255),
     };
@@ -387,9 +364,9 @@ pub fn compute_for(input: &StockInput, m: super::model::Model) -> Result<StockCo
         }
         2 => {
             // type2 9afee: block 52b5c with index
-            let mut idx = row_i;
+            let mut idx = r;
             if !input.flag92 && input.range == input.cfg4 {
-                idx = row_i + 1;
+                idx = r + 1;
             }
             buf = *T52B5C_EXT.get(idx).ok_or(StockError::RangeOutOfBounds)?;
             let p = patch_byte(&PATCH_528E4, input.cfg16);
@@ -403,9 +380,9 @@ pub fn compute_for(input: &StockInput, m: super::model::Model) -> Result<StockCo
         }
         3 => {
             // type3 9af5c: block 52cc8 with index, patch 528e9[cfg+20] on reg0x29
-            let mut idx = row_i;
+            let mut idx = r;
             if !input.flag92 && input.range == input.cfg4 {
-                idx = row_i + 1;
+                idx = r + 1;
             }
             buf = *T52CC8_EXT.get(idx).ok_or(StockError::RangeOutOfBounds)?;
             let p = patch_byte(&PATCH_528E9, input.cfg20);
@@ -452,8 +429,8 @@ pub fn compute_for(input: &StockInput, m: super::model::Model) -> Result<StockCo
     Ok(StockConfig { hy3131: buf, m595: sl })
 }
 
-/// Best-effort reconstruction of type4/type5 buf[11] patch (reg 0x22) per RE 9b082/9afca.
-/// The RE marks this as needing bitwise validation; this follows the traced disassembly.
+/// Type4/type5's buf[11] patch (reg 0x22) as the disassembly at 9b082/9afca reads. It does not give the 13h the stock
+/// writes at Medium and Fast, so it is not read completely: [`rate_r22`] has the last word on these rows.
 fn patch_type4_5_buf11(orig: u8, p: u8, cfg16: i32) -> u8 {
     // 9b0c2..9b104 (approximate, per RE notes)
     let mut r5 = orig;
@@ -478,13 +455,6 @@ fn patch_type4_5_buf11(orig: u8, p: u8, cfg16: i32) -> u8 {
     r5
 }
 
-/// Best-effort mapping from UI selection to [`StockInput`] based on recovered behavior/observations.
-///
-/// `cfg_type`/flag/field semantics are not fully bound (see RE doc section 9). This mapping uses
-/// `cfg_type == func` as a baseline for 0..10 (matching many observed cases) and applies known
-/// adjustments from observations; it must be validated/extended. Returns `None` for unresolved autorange.
-///
-/// Safety: caller must still enforce 595 actuation policy and forbidden ranges.
 /// The rate's AD1 R22 for the ohm rows, captured on a DM858 stock (strace of `blueDamsel`,
 /// docs/dm858-hy3131.md): the rate writes the chip **only** in the ohm functions — Slow `0x16`,
 /// Medium `0x13`, Fast `0x13` (R22 = AD1OS\[7:5\] AD1CHOP\[4:3\] AD1OSR\[2:0\], chopped at every rate;
@@ -513,15 +483,14 @@ pub fn row_for(cfg: &super::frontend::Config) -> Result<StockConfig, StockError>
     }
     let ui = UiConfig {
         func: cfg.function as u8,
-        range: cfg.range as u8,
+        range: super::range::stock_index(cfg.function, cfg.range),
         rate: cfg.rate as u8,
         autorange: false,
         bmaincfg: true,
     };
     let input = ui_to_stock(&ui).ok_or(StockError::NoConfig)?;
     let mut stock = compute(&input)?;
-    // The scan rate sets the AD1 timing (R22) of the DC/ohm rows: the chip-level FR-05
-    // mapping (the DM858 stock's own rate mapping is not recovered - docs/dm858-hy3131.md).
+    // The scan rate sets the AD1 timing (R22) of the ohm rows, as the stock does (docs/dm858-hy3131.md, The rate)
     apply_rate_r22(&mut stock.hy3131, ui.func, ui.rate);
     if ui.func == 7 {
         set_reg_bits(&mut stock.hy3131, 0x33, SFT1_MASK, CONT_SFT1);
@@ -541,6 +510,14 @@ pub fn row_for(cfg: &super::frontend::Config) -> Result<StockConfig, StockError>
     if ui.func == 0 && cfg.range <= 1 && cfg.dcv_input == DcvInput::High {
         stock.m595 |= Q6_DIVIDER_OFF;
     }
+    // The current ranges: the V jack through the divider's 10 kOhm tap. The stock's rows open every tap, and a voltage
+    // on the jack stands on SENSE undivided, from where it gets into the amps (docs/components/DCPower.md, The V jack
+    // on the current ranges)
+    if matches!(ui.func, 2 | 3) {
+        for (reg, val) in TAP_10K {
+            set_reg_bits(&mut stock.hy3131, reg, 0xff, val);
+        }
+    }
     // The 100 mV range: the comparator watches OP1's output (the x10 amplifier) with both thresholds at their ends,
     // +-162 mV at the input - where a swing's peaks near the amplifier's clipping (stock_hw's peaks_seen). The row's
     // own R20 selects an input for a comparator it leaves off.
@@ -548,71 +525,78 @@ pub fn row_for(cfg: &super::frontend::Config) -> Result<StockConfig, StockError>
         set_reg_bits(&mut stock.hy3131, 0x20, 0xff, CMP_ON_OP1O);
         set_reg_bits(&mut stock.hy3131, 0x21, 0xff, 0x00);
     }
-    // AC volts: the peak hold keeps AD2's highest and lowest sample (stock_hw's AC peaks watch)
-    if ui.func == 1 {
+    // AC volts and AC current, and the counters on AC volts' row: the peak hold keeps AD2's highest and lowest sample
+    // (stock_hw's AC peaks watch, counter::Input)
+    if matches!(ui.func, 1 | 3 | 9 | 10) {
         set_reg_bits(&mut stock.hy3131, 0x29, ENPKH | PKHSEL_MASK, ENPKH);
+    }
+    // the counters' comparator starts at the closest thresholds over the range's noise
+    if matches!(ui.func, 9 | 10) {
+        set_reg_bits(&mut stock.hy3131, 0x21, 0xff, super::counter::thresholds(cfg.range));
+    }
+    // AD1's pre-filter at rest: on COM where the stock's row leaves it across the supply. Its capacitor would give
+    // some of that back for seconds, and DC volts and DC current read high after such a function
+    // (docs/dm858-hy3131.md, The pre-filter at rest)
+    if reg_of(&stock.hy3131, 0x24).is_some_and(|v| v & SAD1F_MASK == FILTER_ON_SUPPLY) {
+        set_reg_bits(&mut stock.hy3131, 0x24, SAD1F_MASK, FILTER_ON_COM);
     }
     Ok(stock)
 }
 
 /// Power's row (docs/components/DCPower.md, The set-up): AC current's for the amps' range - the amps on AD2 through
-/// OP1 - and over it the volts' path: the input divider's 10 kOhm tap with the filter that keeps it flat to 5 kHz
-/// (2Ah-2Fh), the amplifiers on AGND (R32) until the front end has the converters' zero, the peak hold on AD2's
-/// samples (R29). AD3 (R34-R36) is not in the row: the front end starts it with AD2 on one clock edge
-/// (`power_start_writes`).
+/// OP1, the volts divided by 1000 onto SENSE (`TAP_10K`) - and over it the volts' path: the amplifiers on AGND (R32)
+/// until the front end has the converters' zero, the peak hold on AD2's samples (R29). AD3 (R34-R36) is not in the row:
+/// the front end starts it with AD2 on one clock edge (`power_start_writes`).
 fn power_row(cfg: &super::frontend::Config) -> Result<StockConfig, StockError> {
     let aci = super::frontend::Config { function: super::frontend::WireFunction::Aci, ..*cfg };
     let mut stock = row_for(&aci)?;
-    for (reg, val) in POWER_TAP {
-        set_reg_bits(&mut stock.hy3131, reg, 0xff, val);
-    }
     set_reg_bits(&mut stock.hy3131, 0x32, 0xff, POWER_R32_AGND);
     // OP2's negative input as on 100 mA's row, where the volts' path was measured: the 10 mA and 1 A rows switch it
     // (OPS<2>), and the volts read at AD3's rail there
     set_reg_bits(&mut stock.hy3131, 0x25, OPS2, 0);
     set_reg_bits(&mut stock.hy3131, 0x29, ENPKH | PKHSEL_MASK, ENPKH);
-    // 3 A and 10 A: AC current's rows pull RL3 in, which joins the input to the PTC and RLU - in power the V jack
-    // carries the supply there, and the volts read 14.4 V for 10 V with the amps at their rail. Released, as on 1 A's
-    // row: the same 9 mOhm shunt (R21), read alike (measured: linear to 0.002 % from 1 to 5 A)
-    if cfg.range >= 5 {
-        stock.m595 |= RL3_RELEASED;
-    }
     // AD2's reference at 1: AC current's rows from 1 A up set it at a third, and after a start AD2 then often read some
     // 100 counts high, falling over seconds - under the zero taken on AGND in the first second, so each start's amps
     // zero landed on one of two levels (docs/components/DCPower.md, AD2's reference). The amps read fewer counts there
     // by the reference's ratio (`power_drops_ad2rg`).
     set_reg_bits(&mut stock.hy3131, 0x26, AD2RG, 0);
-    // DC power: AD1 on Sense LO (PB<5>) against COM (PB<3>), set up as on DC volts' 1 V range - its rate, reference,
-    // input gain and pre-filter - so that range's calibration reads the drop with the volts at the load. It runs with
-    // them at the jacks too: running, it moves AD2's zero some 30 counts, which the amps' zeros then hold either way
-    if cfg.function == super::frontend::WireFunction::DcPower {
-        let dcv = row_for(&super::frontend::Config {
-            function: super::frontend::WireFunction::Dcv,
-            range: 1,
-            dcv_input: DcvInput::Divider,
-            power_sense: false,
-            ..*cfg
-        })?;
-        let dcv_reg = |r: u8| reg_of(&dcv.hy3131, r);
-        for r in [0x22, 0x23, 0x28] {
-            if let Some(v) = dcv_reg(r) {
-                set_reg_bits(&mut stock.hy3131, r, 0xff, v);
-            }
+    // AD1 beside them, set up as on DC volts' 1 V range - its rate, reference, input gain and pre-filter: with the volts
+    // at the load, DC power's, it reads the drop on Sense HI (PB<2>) against COM (PB<3>) by that range's calibration.
+    // It runs in all of power: running, it moves AD2's zero some 30 counts and AD3's as many, and the zeros are taken
+    // once, in DC power. Without a drop to read its filter stays on COM: an open Sense HI may float to AD1's rail
+    let dcv = row_for(&super::frontend::Config {
+        function: super::frontend::WireFunction::Dcv,
+        range: 1,
+        dcv_input: DcvInput::Divider,
+        power_sense: false,
+        ..*cfg
+    })?;
+    let dcv_reg = |r: u8| reg_of(&dcv.hy3131, r);
+    for r in [0x22, 0x23, 0x28] {
+        if let Some(v) = dcv_reg(r) {
+            set_reg_bits(&mut stock.hy3131, r, 0xff, v);
         }
-        set_reg_bits(&mut stock.hy3131, 0x24, SAD1F_MASK, SENSE_AD1_INPUTS);
-        for (r, mask) in [(0x25, AD1IG_MASK), (0x33, SFT1_SAD1I_MASK)] {
-            if let Some(v) = dcv_reg(r) {
-                set_reg_bits(&mut stock.hy3131, r, mask, v);
-            }
+    }
+    let at_load = cfg.function == super::frontend::WireFunction::DcPower && cfg.power_sense;
+    let filter = if at_load { SENSE_AD1_INPUTS } else { FILTER_ON_COM };
+    set_reg_bits(&mut stock.hy3131, 0x24, SAD1F_MASK, filter);
+    for (r, mask) in [(0x25, AD1IG_MASK), (0x33, SFT1_SAD1I_MASK)] {
+        if let Some(v) = dcv_reg(r) {
+            set_reg_bits(&mut stock.hy3131, r, mask, v);
         }
     }
     Ok(stock)
 }
 
-/// R24's AD1 filter inputs for DC power's volts at the load: SAD1FP PB<5> (Sense LO), SAD1FN PB<3> (COM) - the
-/// datasheet's table, the stock's 4-wire rows taking Sense LO on PB<5>. `SAD1F_MASK` leaves SDIO (bit 3) as it is.
-const SENSE_AD1_INPUTS: u8 = 0xd5;
+/// R24's AD1 filter inputs for DC power's volts at the load: SAD1FP PB<2> (Sense HI), SAD1FN PB<3> (COM) - the
+/// datasheet's table, the stock's 4-wire rows taking Sense HI on PB<2>. Not Sense LO, PB<5>: Rigol allows that jack 2 V
+/// from LO, and a clip on the load's plus end puts the whole supply on it. `SAD1F_MASK` leaves SDIO (bit 3) as it is.
+const SENSE_AD1_INPUTS: u8 = 0xa5;
 const SAD1F_MASK: u8 = 0xf7;
+/// The same inputs both on PB<3>, COM: the filter at rest. The stock's rows that leave AD1 off have them on VDDA and
+/// VSSA, or both on SENSE.
+const FILTER_ON_COM: u8 = 0xb5;
+const FILTER_ON_SUPPLY: u8 = 0x52;
 /// R25's AD1IG (bits 5-4), AD1's input gain; R33's SFT1 and SAD1I (bits 3-0), AD1's pre-filter and input.
 const AD1IG_MASK: u8 = 0x30;
 const SFT1_SAD1I_MASK: u8 = 0x0f;
@@ -637,17 +621,15 @@ pub fn power_drops_ad2rg(range: i8) -> bool {
 /// (`calibration::POWER_AMPS_RATIO`) - 3.033 on the unit measured.
 pub const AD2_REF_RATIO: f64 = 3.0;
 
-/// The 595's Q2: RL3, which pulls in when its bit is 0 (docs/components/FrontEnd.md).
-const RL3_RELEASED: u8 = 0x04;
-
 /// R26's AD2RG: AD2's reference at a third of its own, three times the counts.
 const AD2RG: u8 = 0x10;
 
 /// R25's OPS<2>: OP2's negative input (the pin OP2N or OP2's output).
 const OPS2: u8 = 0x02;
 
-/// Power's volts path: the divider's 10 kOhm tap and its filter (measured flat: 1.001 at 1 kHz, 0.996 at 5 kHz).
-pub const POWER_TAP: [(u8, u8); 4] = [(0x2a, 0x22), (0x2d, 0x0d), (0x2e, 0x28), (0x2f, 0xa0)];
+/// The divider's 10 kOhm tap onto SENSE and its filter: power's volts path (measured flat: 1.001 at 1 kHz, 0.996 at
+/// 5 kHz), and what keeps the V jack out of the current ranges.
+const TAP_10K: [(u8, u8); 4] = [(0x2a, 0x22), (0x2d, 0x0d), (0x2e, 0x28), (0x2f, 0xa0)];
 /// R32: OP2 on SENSE and OP1 on PB1 - the volts and the amps; both on AGND, for the converters' zero.
 pub const POWER_R32_INPUTS: u8 = 0x8d;
 pub const POWER_R32_AGND: u8 = 0xbb;
@@ -667,12 +649,13 @@ pub const POWER_R36: u8 = 0x06;
 /// R33's ENOSC: the crystal oscillator.
 pub const ENOSC: u8 = 0x20;
 
-/// Power's R34 for the upper chain on X times Y (`xy`) or X squared.
-pub const fn power_r34(xy: bool) -> u8 {
-    ENAD3 | AD3RG | SDO23 | if xy { SVXI } else { 0 }
+/// Power's R34 for the upper chain on X times Y (`xy`) or X squared, the registers and the peak hold showing AD3 (the
+/// volts, `volts`) or AD2 (the amps).
+pub const fn power_r34(xy: bool, volts: bool) -> u8 {
+    ENAD3 | AD3RG | if volts { SDO23 } else { 0 } | if xy { SVXI } else { 0 }
 }
 
-/// The writes that start AD2 and AD3 - and AD1, which DC power runs on Sense LO - on one clock edge
+/// The writes that start AD2 and AD3 - and AD1, which reads Sense HI for DC power - on one clock edge
 /// (docs/components/DCPower.md, Starting the converters): all off, SPHACAL and AD3's input set, the crystal stopped,
 /// all enabled, the crystal started - the first edge clocks them all. Without it they start at random against each
 /// other: AD2 and AD3 pair the samples of different instants, and AD1's phase against them moves its own zero and
@@ -689,7 +672,7 @@ pub fn power_start_writes(r23: u8, r26: u8, r33: u8, agnd: bool, xy: bool) -> [(
         (0x33, r33 & !ENOSC),
         (0x23, r23),
         (0x26, r26),
-        (0x34, power_r34(xy)),
+        (0x34, power_r34(xy, false)),
         (0x33, r33 | ENOSC),
     ]
 }
@@ -706,18 +689,6 @@ const Q6_DIVIDER_OFF: u8 = 0x40;
 /// R20: the comparator's input on OP1's output (SCMPI = 010) and the comparator on (ENCMP).
 pub const CMP_ON_OP1O: u8 = 0x50;
 
-/// The 595 byte's and the HY3131 row's indices of the top current ranges on model `m`; `None` for any other
-/// configuration. DCI "3A" is the fine row on the DM858E - its stock's top range, calibrated there by `cali_2_5` - but
-/// on the DM858 the stock has no 3 A and calibrates the coarse row to 10 A: our 3 A there is that range, its row and
-/// its file, with a 3 A full scale. 10 A is the coarse row. ACI's 3 A and 10 A share one row, the file scales them.
-fn top_current_row(ct: i32, range: i32, m: super::model::Model) -> Option<(usize, usize)> {
-    match (ct, range) {
-        (2, 5) if m == super::model::Model::DM858E => Some((6, 6)),
-        (2, 5) | (2, 6) | (3, 5) | (3, 6) => Some((6, 5)),
-        _ => None,
-    }
-}
-
 /// R33's SFT1 (bits 3:2): the resistor of AD1's pre-filter - 100 kOhm (00), 10 kOhm (01), 0 or none.
 const SFT1_MASK: u8 = 0b11 << 2;
 /// Continuity's pre-filter: 10 kOhm, where the stock row has 100 kOhm. Ours: a contact's reading settles with a time
@@ -727,7 +698,7 @@ const SFT1_MASK: u8 = 0b11 << 2;
 const CONT_SFT1: u8 = 0b01 << 2;
 
 /// Register `reg`'s value in a row.
-fn reg_of(hy3131: &[u8; 52], reg: u8) -> Option<u8> {
+pub(super) fn reg_of(hy3131: &[u8; 52], reg: u8) -> Option<u8> {
     (0..26).find(|&i| hy3131[2 * i] == reg).map(|i| hy3131[2 * i + 1])
 }
 
@@ -739,9 +710,8 @@ fn set_reg_bits(hy3131: &mut [u8; 52], reg: u8, mask: u8, bits: u8) {
     }
 }
 
-/// Patches the R22 pair (register 0x22) of a computed row to the scan rate's code: on the DC and ohm
-/// rows the rate's R22 takes the place of the row's own (the DC V / mV / A rows run at the rate's
-/// R22). Returns the previous value when the row changed.
+/// Patches the R22 pair (register 0x22) of a computed row to the scan rate's code, on the rows that have one
+/// ([`rate_r22`]: the ohms'). Returns the previous value when the row changed.
 pub fn apply_rate_r22(hy3131: &mut [u8; 52], func: u8, rate: u8) -> Option<u8> {
     let want = rate_r22(func, rate)?;
     for pair in 0..26 {
@@ -755,28 +725,31 @@ pub fn apply_rate_r22(hy3131: &mut [u8; 52], func: u8, rate: u8) -> Option<u8> {
     None
 }
 
+/// The stock's inputs for a selection. `cfg_type` is the function's number, as in every case that could be compared
+/// with a capture (docs/dm858-blueDamsel-re.md, section 6); SENSOR (11), which has no path of its own in
+/// `UpdateConfig`, takes DC volts' in [`compute`]. Who sets the other fields in the stock was not traced: they are set
+/// here so that the rows come out as captured, and are 0 or false where that asks for nothing.
 pub fn ui_to_stock(ui: &UiConfig) -> Option<StockInput> {
     let func = ui.func;
     let range = ui.range as i32;
-    // Baseline: cfg_type = func for 0..10, Sensor(11) has no direct TBH1/2 entry (treat as unsupported cfg_type 11 ->
-    // default path likely not desired; keep cfg_type 11 and let compute fail if needed)
     let cfg_type = func as i32;
 
-    // Baseline cfg fields/flags unknown; set to 0/false. Observations suggest bmaincfg often 1.
     let s = StockInput {
         m_e_dmm_func: func,
         range,
         cfg_type,
-        // cfg+4 is a funcconfig reference range; when it equals `range` (and this[+92]==0) the
-        // type2/type3 paths shift the row index by one (9afee: idx = range+1). The 52b5c block's
-        // 7 rows are the 7 ranges themselves — their pairing (A,A')(B,B')(B,B')B matches the
-        // SEL_5314E 595 pairing 1e 1e 2e 2e 06 06 02 — so the shift must not trigger here.
+        // cfg+4 is the function's top range (`s32RangeMax`); when it equals `range`, and the meter is no DM858
+        // (this[+92]==0), the type2/type3 paths take the row after it (9afee: idx = range+1), the stock's 3 A range.
+        // Every range has one row here, so the shift must not trigger.
         cfg4: -1,
         // type2's patch takes cfg+16 to R22: 0x00 leaves DCI unchopped (R22=0x03) and the shunt
         // amp's input offset showed up as ~+19 mA of real offset current through the loop; 0x10
         // sets the chopped R22=0x13, whose ~zero residuals the factory cal zeros imply.
         cfg16: if func == 2 { 1 } else { 0 },
-        cfg20: if func == 1 { 1 } else { 0 },
+        // type1/3/9/10's patch takes cfg+20 to R29, how many samples the RMS converter's filters take (LPFBW). The
+        // stock puts AC volts' and current's rate there: F0h at Slow, E0h, a quarter as many, at Medium and Fast. Here
+        // F0h at every rate: E0h's high-pass filter reaches into the signal, 45 Hz reads 4 % high and 30 Hz 22 % low
+        cfg20: 0,
         bmaincfg: ui.bmaincfg,
         flag72: false,
         flag92: false,
@@ -784,16 +757,8 @@ pub fn ui_to_stock(ui: &UiConfig) -> Option<StockInput> {
         rate: ui.rate,
     };
 
-    // Observation-driven tweaks (best-effort, incomplete):
-    // DCV/ACV/DCI ranges in observations - keep baseline.
-    // Freq (func 10) observed with realfunc=1 in FM args; cfg_type used as 10 in our mapping is plausible given type10
-    //   path matches sel53149.
-    // CONT/DIODE: use observed settled 595 byte 0x02 (RE path computed sl=0).
-    // ACI (func 3): TBH1 type3 gives sel53154 (all 0x02) but observations show 0x1e/0x06 in some states - mapping
-    //   uncertain.
-    // NOTE: scan rate (S/M/F) is not part of the recovered UpdateConfig algorithm (and the stock's
-    // own rows do not change with it outside the ohm functions). It is applied on top of the
-    // computed row by `apply_rate_r22` (the ohm AD1 timing, captured on a DM858 stock).
+    // The scan rate has no part in the computed row: `apply_rate_r22` sets the ohm rows' AD1 timing over it, and the
+    // stock's other rows do not change with it.
     let _ = ui.autorange;
 
     Some(s)
@@ -803,15 +768,10 @@ pub fn ui_to_stock(ui: &UiConfig) -> Option<StockInput> {
 mod tests {
     use super::*;
 
-    /// A computed row with the scan rate applied.
+    /// A computed row of the stock's `range` with the scan rate applied.
     fn row(func: u8, range: u8, rate: u8) -> StockConfig {
-        row_on(func, range, rate, super::super::model::Model::DM858)
-    }
-
-    /// A row on model `m` (other tests set the global model now and then).
-    fn row_on(func: u8, range: u8, rate: u8, m: super::super::model::Model) -> StockConfig {
         let input = ui_to_stock(&UiConfig { func, range, rate, autorange: false, bmaincfg: true }).unwrap();
-        let mut s = compute_for(&input, m).unwrap();
+        let mut s = compute(&input).unwrap();
         apply_rate_r22(&mut s.hy3131, func, rate);
         s
     }
@@ -821,38 +781,80 @@ mod tests {
         (0..26).map(|i| (s.hy3131[2 * i], s.hy3131[2 * i + 1])).find(|(r, _)| *r == 0x22).unwrap().1
     }
 
-    /// Power's rows keep AC current's relays but on 3 A and 10 A, where RL3 stays released as on 1 A: in power the V
-    /// jack is live, and RL3 would join it to the PTC.
+    /// A voltage on the V jack stays out of the amps: every current and power row has the divider's 10 kOhm tap on
+    /// SENSE, and none pulls RL3 in, which would join the jack to the input. DC current has it behind C3 too. Power's
+    /// relays are AC current's, and the top ranges' 1 A's.
     #[test]
-    fn power_keeps_rl3_released_on_the_top_current_rows() {
+    fn the_v_jack_stays_out_of_the_current_rows() {
         use super::super::frontend::{Config, WireFunction, WireRate};
         use super::super::sensor::SensorType;
-        let cfg = |function, range| Config {
-            function,
-            range,
-            rate: WireRate::Medium,
-            sensor: SensorType::TcK,
-            chop: true,
-            dcv_input: Default::default(),
-            power_sense: false,
+        const RL3_RELEASED: u8 = 0x04;
+        let row = |function, range| {
+            let cfg = Config {
+                function,
+                range,
+                rate: WireRate::Medium,
+                sensor: SensorType::TcK,
+                chop: true,
+                dcv_input: Default::default(),
+                power_sense: false,
+            };
+            row_for(&cfg).unwrap()
         };
-        for range in 0..=6 {
-            let aci = row_for(&cfg(WireFunction::Aci, range)).unwrap().m595;
-            for f in [WireFunction::DcPower, WireFunction::AcPower] {
-                let power = row_for(&cfg(f, range)).unwrap().m595;
-                let want = if range >= 5 { aci | RL3_RELEASED } else { aci };
-                assert_eq!(power, want, "{f:?} range {range}");
+        for f in [WireFunction::Dci, WireFunction::Aci, WireFunction::DcPower, WireFunction::AcPower] {
+            for range in 0..=6 {
+                let r = row(f, range);
+                for (reg, val) in TAP_10K {
+                    assert_eq!(reg_of(&r.hy3131, reg), Some(val), "{f:?} range {range} R{reg:02x}");
+                }
+                assert!(r.m595 & RL3_RELEASED != 0, "{f:?} range {range}: {:02x}", r.m595);
+                assert_eq!(r.m595 & Q1 == 0, f == WireFunction::Dci, "{f:?} range {range}: {:02x}", r.m595);
+                assert_eq!(r.m595 | Q1, row(WireFunction::Aci, range).m595, "{f:?} range {range}");
             }
+            assert_eq!(row(f, 6).m595, row(f, 4).m595, "{f:?}: 10 A's relays are 1 A's");
         }
-        let one_amp = row_for(&cfg(WireFunction::Aci, 4)).unwrap().m595;
-        assert_eq!(row_for(&cfg(WireFunction::DcPower, 6)).unwrap().m595, one_amp, "10 A's relays are 1 A's");
     }
 
-    /// DC power runs AD1 on Sense LO against COM as DC volts' 1 V range runs it - its rate, reference, input gain and
-    /// pre-filter - with its volts at the load or not, and leaves the rest of AC current's row and the relays; AC power
-    /// has none.
+    /// Where AD1 does not read by it, both ends of its pre-filter are on one node, COM or SENSE: left across the
+    /// supply, the filter's capacitor puts the next DC reading off for seconds.
     #[test]
-    fn dc_power_at_the_load_runs_ad1_on_sense_lo() {
+    fn the_pre_filter_rests_without_a_voltage() {
+        use super::super::frontend::{Config, WireFunction, WireRate};
+        use super::super::sensor::SensorType;
+        const FILTER_ON_SENSE: u8 = 0x00;
+        let mut on_com = 0;
+        for function in WireFunction::ALL {
+            for range in 0..=6 {
+                let cfg = Config {
+                    function,
+                    range,
+                    rate: WireRate::Medium,
+                    sensor: SensorType::TcK,
+                    chop: true,
+                    dcv_input: Default::default(),
+                    power_sense: false,
+                };
+                let Ok(row) = row_for(&cfg) else { continue };
+                let r = |reg| reg_of(&row.hy3131, reg).unwrap();
+                let filter = r(0x24) & SAD1F_MASK;
+                let power = matches!(function, WireFunction::DcPower | WireFunction::AcPower);
+                let at_rest = r(0x23) & ENAD1 == 0 || power;
+                assert_eq!(
+                    at_rest,
+                    [FILTER_ON_COM, FILTER_ON_SENSE].contains(&filter),
+                    "{function:?} {range}: {filter:02x}"
+                );
+                on_com += u32::from(filter == FILTER_ON_COM);
+            }
+        }
+        assert!(on_com > 30, "AC volts, the counters, capacitance, AC current and power: {on_com}");
+    }
+
+    /// Power runs AD1 as DC volts' 1 V range runs it - its rate, reference, input gain and pre-filter - on COM alone, and
+    /// DC power with the volts at the load on Sense HI against COM. All else is the same in both functions, and so are
+    /// their zeros.
+    #[test]
+    fn power_runs_ad1_and_reads_sense_hi_at_the_load() {
         use super::super::frontend::{Config, WireFunction, WireRate};
         use super::super::sensor::SensorType;
         let cfg = |function, range, power_sense| Config {
@@ -868,28 +870,28 @@ mod tests {
         let dcv = row_for(&cfg(WireFunction::Dcv, 1, false)).unwrap().hy3131;
         assert!(r(&dcv, 0x23) & 0x80 != 0, "AD1 on in DC volts' row");
         for range in 0..=6 {
-            let plain = row_for(&cfg(WireFunction::AcPower, range, false)).unwrap();
+            let amps = row_for(&cfg(WireFunction::Aci, range, false)).unwrap().hy3131;
             let sense = row_for(&cfg(WireFunction::DcPower, range, true)).unwrap();
-            assert_eq!(row_for(&cfg(WireFunction::DcPower, range, false)).unwrap(), sense, "range {range}: either way");
-            let (p, s) = (&plain.hy3131, &sense.hy3131);
+            let mut at_jacks = row_for(&cfg(WireFunction::DcPower, range, false)).unwrap();
+            for power_sense in [false, true] {
+                let ac = row_for(&cfg(WireFunction::AcPower, range, power_sense)).unwrap();
+                assert_eq!(ac, at_jacks, "range {range}: AC power as DC power at the jacks, the zeros taken there fit");
+            }
+            assert_eq!(r(&at_jacks.hy3131, 0x24) & SAD1F_MASK, FILTER_ON_COM, "range {range}");
+            set_reg_bits(&mut at_jacks.hy3131, 0x24, SAD1F_MASK, SENSE_AD1_INPUTS);
+            assert_eq!(at_jacks, sense, "range {range}: the rest either way");
+            let s = &sense.hy3131;
             for reg in [0x22, 0x23, 0x28] {
                 assert_eq!(r(s, reg), r(&dcv, reg), "range {range} R{reg:02x}");
             }
-            assert_eq!(r(s, 0x24), SENSE_AD1_INPUTS | (r(p, 0x24) & !SAD1F_MASK), "range {range}: SDIO kept");
-            assert_eq!(r(s, 0x25), (r(p, 0x25) & !AD1IG_MASK) | (r(&dcv, 0x25) & AD1IG_MASK), "range {range}");
+            assert_eq!(r(s, 0x24) & SAD1F_MASK, SENSE_AD1_INPUTS, "range {range}");
+            assert_eq!(r(s, 0x25) & AD1IG_MASK, r(&dcv, 0x25) & AD1IG_MASK, "range {range}");
+            assert_eq!(r(s, 0x33) & SFT1_SAD1I_MASK, r(&dcv, 0x33) & SFT1_SAD1I_MASK, "range {range}");
             assert_eq!(
-                r(s, 0x33),
-                (r(p, 0x33) & !SFT1_SAD1I_MASK) | (r(&dcv, 0x33) & SFT1_SAD1I_MASK),
-                "range {range}"
+                r(s, 0x33) & !SFT1_SAD1I_MASK,
+                r(&amps, 0x33) & !SFT1_SAD1I_MASK,
+                "range {range}: OP1 as the amps'"
             );
-            for (a, b) in p.as_chunks::<2>().0.iter().zip(s.as_chunks::<2>().0) {
-                if ![0x22, 0x23, 0x24, 0x25, 0x28, 0x33].contains(&a[0]) {
-                    assert_eq!(a, b, "range {range}: the rest as without");
-                }
-            }
-            assert_eq!(sense.m595, plain.m595, "range {range}: the relays");
-            let ac = |power_sense| row_for(&cfg(WireFunction::AcPower, range, power_sense)).unwrap();
-            assert_eq!(ac(true), ac(false), "range {range}: AC power has none");
         }
     }
 
@@ -920,18 +922,30 @@ mod tests {
         assert!(!power_drops_ad2rg(3), "100 mA: it does not");
     }
 
+    /// The top current ranges: DC current's 3 A is 1 A's row, to the bit; 10 A, and AC current's 3 A, the stock's 10 A
+    /// row (index 5).
     #[test]
-    fn the_top_current_rows_follow_the_model() {
-        use super::super::model::Model;
-        // DCI 3 A: the fine row on the DM858E, the 10 A range's coarse row on the DM858; 10 A and ACI: the coarse
-        assert_eq!(top_current_row(2, 5, Model::DM858E), Some((6, 6)));
-        assert_eq!(top_current_row(2, 5, Model::DM858), Some((6, 5)));
-        assert_eq!(top_current_row(2, 6, Model::DM858), Some((6, 5)));
-        assert_eq!(top_current_row(3, 5, Model::DM858E), Some((6, 5)));
-        assert_eq!(top_current_row(3, 6, Model::DM858), Some((6, 5)));
-        assert_eq!(top_current_row(2, 4, Model::DM858), None);
-        // the two models' 3 A rows convert at the same rate: the timing table needs no model
-        assert_eq!(r22(&row_on(2, 5, 1, Model::DM858)), r22(&row_on(2, 5, 1, Model::DM858E)));
+    fn the_top_current_ranges_take_the_stock_s_rows() {
+        use super::super::frontend::{Config, WireFunction, WireRate};
+        use super::super::sensor::SensorType;
+        let ours = |function, range| {
+            let cfg = Config {
+                function,
+                range,
+                rate: WireRate::Medium,
+                sensor: SensorType::TcK,
+                chop: true,
+                dcv_input: Default::default(),
+                power_sense: false,
+            };
+            row_for(&cfg).unwrap()
+        };
+        let (dci, aci) = (WireFunction::Dci, WireFunction::Aci);
+        assert_eq!(ours(dci, 5), ours(dci, 4));
+        assert_eq!(ours(aci, 5), ours(aci, 6));
+        let reg = |function, range, r| reg_of(&ours(function, range).hy3131, r).unwrap();
+        assert_eq!([4, 5, 6].map(|range| reg(dci, range, 0x24)), [0x35, 0x35, 0x95]);
+        assert_eq!([4, 5, 6].map(|range| reg(aci, range, 0x25)), [0xd3, 0xd0, 0xd0]);
     }
 
     #[test]
@@ -989,9 +1003,8 @@ mod tests {
         (0..26).map(|i| (s.hy3131[2 * i], s.hy3131[2 * i + 1])).find(|(r, _)| *r == 0x24).unwrap().1
     }
 
-    /// The DCI rows are the 52b5c block's own ranges, except that 3A takes the 10A entry: the
-    /// DM858 has no 3A hardware (the DM858E's 3A is the 10A circuit limited in software).
-    /// type2's `idx = range + 1` shift (for `range == cfg[+4]` and this[+92]==0) must not fire.
+    /// The DCI rows are the 52b5c block's own ranges, a shunt's two in turn through the amplifier (35h) and straight to
+    /// the converter (95h). type2's `idx = range + 1` shift (for `range == cfg[+4]` and this[+92]==0) must not fire.
     #[test]
     fn the_dci_rows_map_to_their_own_range() {
         assert_eq!(g24(&row(2, 0, 1)), 0x35); // DCI 100 µA: row A
@@ -999,23 +1012,14 @@ mod tests {
         assert_eq!(g24(&row(2, 2, 1)), 0x35); // DCI 10 mA: row B
         assert_eq!(g24(&row(2, 3, 1)), 0x95); // DCI 100 mA: row B'
         assert_eq!(g24(&row(2, 4, 1)), 0x35); // DCI 1 A: row B
-        assert_eq!(g24(&row(2, 5, 1)), 0x95); // DCI 3 A on the DM858: the 10 A range's coarse row (stock index 5)
-        assert_eq!(g24(&row_on(2, 5, 1, super::super::model::Model::DM858E)), 0x35); // on the DM858E: the fine row
-        assert_eq!(g24(&row(2, 6, 1)), 0x95); // DCI 10 A: the coarse 10A row (stock index 5)
+        assert_eq!(g24(&row(2, 5, 1)), 0x95); // DCI 10 A, the stock's index 5: row B'
     }
 
-    /// ACI's 3A and 10A are one hardware range: the RMS path normalizes every range to one count
-    /// space (all cali_3_* adc points top near 10M), so both take stock row 5 and only the cal
-    /// file scales them (cali_3_5 = 3 A on the E, cali_3_6 = 10 A from a non-E).
+    /// The ACI rows are the 52cc8 block's own ranges: 1 A's and the stock's 10 A one differ.
     #[test]
-    fn the_aci_top_ranges_share_the_10a_row() {
-        let g25 = |func: u8, range: u8| {
-            let s = row(func, range, 1);
-            (0..26).map(|i| (s.hy3131[2 * i], s.hy3131[2 * i + 1])).find(|(r, _)| *r == 0x25).unwrap().1
-        };
-        assert_eq!(g25(3, 4), 0xd3); // ACI 1 A: row 4
-        assert_eq!(g25(3, 5), 0xd0); // ACI 3 A: row 5
-        assert_eq!(g25(3, 6), 0xd0); // ACI 10 A: the same row
+    fn the_aci_rows_map_to_their_own_range() {
+        assert_eq!(reg_of(&row(3, 4, 1).hy3131, 0x25), Some(0xd3)); // ACI 1 A
+        assert_eq!(reg_of(&row(3, 5, 1).hy3131, 0x25), Some(0xd0)); // ACI 10 A, the stock's index 5
     }
 
     #[test]
@@ -1116,10 +1120,10 @@ mod tests {
         }
     }
 
-    /// AC volts keep AD2's peaks (the peak hold on its samples), the RMS converter and its filter as the stock's rows
-    /// have them; nothing else has the peak hold.
+    /// AC volts, AC current and the counters keep AD2's peaks (the peak hold on its samples), the RMS converter and its
+    /// filter as the stock's rows have them; nothing else has the peak hold.
     #[test]
-    fn ac_volts_hold_their_peaks() {
+    fn the_ac_functions_hold_their_peaks() {
         use super::super::frontend::{Config, DcvInput, WireFunction, WireRate};
         use super::super::sensor::SensorType;
         let reg = |s: &StockConfig, r: u8| (0..26).find(|i| s.hy3131[2 * i] == r).map(|i| s.hy3131[2 * i + 1]).unwrap();
@@ -1136,13 +1140,22 @@ mod tests {
             .unwrap()
         };
         for range in 0..=4 {
-            assert_eq!(reg(&row(WireFunction::Acv, range), 0x29), 0xe0 | ENPKH, "range {range}");
+            assert_eq!(reg(&row(WireFunction::Acv, range), 0x29), 0xf0 | ENPKH, "range {range}");
         }
-        assert_eq!(reg(&row(WireFunction::Aci, 0), 0x29) & ENPKH, 0, "AC current: not measured, no peaks watch");
+        // the counters look at their input the same way, and watch PB<4> 20 mV either side of 0 V, 60 mV on 100 V
+        for f in [WireFunction::Freq, WireFunction::Period] {
+            let rows = [0, 1, 2, 3, 4].map(|range| row(f, range));
+            assert_eq!(rows.each_ref().map(|r| reg(r, 0x29)), [0xf0 | ENPKH; 5]);
+            assert_eq!(rows.each_ref().map(|r| reg(r, 0x20) & 0xf0), [0xf0; 5]);
+            assert_eq!(rows.each_ref().map(|r| reg(r, 0x21)), [0xdd, 0xdd, 0xdd, 0xbb, 0xdd]);
+        }
+        for range in 0..=6 {
+            assert_ne!(reg(&row(WireFunction::Aci, range), 0x29) & ENPKH, 0, "AC current's, range {range}");
+        }
         assert_eq!(reg(&row(WireFunction::Dcv, 0), 0x29) & ENPKH, 0);
     }
 
-    /// The 595 map of docs/dm858-595-map.md, held by the observed stock bytes.
+    /// The 595 map of docs/dm858-595-map.md: the observed stock bytes, but for the current ranges the map says.
     #[test]
     fn the_595_bytes_match_the_observed_stock_bytes() {
         let m595 = |func: u8, range: u8| {
@@ -1154,20 +1167,18 @@ mod tests {
         assert_eq!(m595(0, 2), 0x07); // DCV 10 V: Q2, Q1, Q0
         assert_eq!(m595(1, 0), 0x00); // ACV 100 mV
         assert_eq!(m595(1, 1), 0x04); // ACV 1 V: Q2
-                                      // DC current: the stock's bytes (1e, 1e, 2e, 2e, 06, 02, 02) without Q1, which lets the V jack's voltage in
+                                      // DC current: the stock's 1e 1e 2e 2e 06 06 without Q1 (the V jack)
         assert_eq!(m595(2, 0), 0x1c); // DCI 100 µA: Q4, Q3, Q2
         assert_eq!(m595(2, 1), 0x1c); // DCI 1 mA
         assert_eq!(m595(2, 2), 0x2c); // DCI 10 mA: Q5, Q3, Q2
         assert_eq!(m595(2, 3), 0x2c); // DCI 100 mA
         assert_eq!(m595(2, 4), 0x04); // DCI 1 A: Q2
-        assert_eq!(m595(2, 5), 0x00); // DCI 3 A: the 10A circuit — no 3A hardware on the DM858
-        assert_eq!(m595(2, 6), 0x00); // DCI 10 A
-        assert_eq!(m595(3, 0), 0x1e); // ACI: the stock's own on every range
+        assert_eq!(m595(2, 5), 0x04); // DCI 10 A: 1 A's relays
+        assert_eq!(m595(3, 0), 0x1e); // ACI: DC current's table with Q1
         assert_eq!(m595(3, 2), 0x2e);
         assert_eq!(m595(3, 0), 0x1e); // ACI 100 µA: the DCI shunt bytes (the same input path)
         assert_eq!(m595(3, 4), 0x06); // ACI 1 A
-        assert_eq!(m595(3, 5), 0x02); // ACI 3 A: the 10A circuit
-        assert_eq!(m595(3, 6), 0x02); // ACI 10 A
+        assert_eq!(m595(3, 5), 0x06); // ACI 10 A
         assert_eq!(m595(4, 3), 0x02); // Ω 2WR 100 kΩ: Q1
         assert_eq!(m595(6, 0), 0x02); // CAP: Q1
         assert_eq!(m595(7, 0), 0x02); // CONT: Q1

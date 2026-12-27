@@ -200,7 +200,7 @@ pub struct Fingerprint {
 
 impl Fingerprint {
     pub fn of(s: &Snapshot) -> Self {
-        Self { function: s.setup.function, range: s.setup.range, rate: s.setup.rate, rel: s.rel }
+        Self { function: s.setup.function, range: s.setup.range, rate: s.setup.rate_in_force(), rel: s.rel }
     }
 }
 
@@ -407,7 +407,7 @@ fn table(f: Function) -> &'static [f64] {
     hal_range::table(f.wire()).unwrap_or(&[])
 }
 
-/// How many ranges a function has (the current ones end at the model's top range).
+/// How many ranges a function has (current's and power's end where the fuses do).
 pub fn range_count(f: Function) -> usize {
     hal_range::range_count(f.wire())
 }
@@ -539,11 +539,17 @@ impl Model {
         }
         let e = self.fun_mut(s.setup.function);
         e.range = s.setup.range;
-        e.rate = s.setup.rate;
+        e.rate = s.setup.rate_in_force();
         e.null = s.rel;
         if s.rel {
             if let Some(v) = s.reference {
                 e.null_value = v;
+            }
+        }
+        // current and power end where the fuses do, a setting: a range kept from before it changed is autorange's
+        for f in [Function::Dci, Function::Aci, Function::DcPower, Function::AcPower] {
+            if matches!(self.fun(f).range, Range::Index(i) if usize::from(i) >= range_count(f)) {
+                self.fun_mut(f).range = Range::Auto;
             }
         }
     }
@@ -591,7 +597,7 @@ impl Model {
             }
             Function::Freq | Function::Period => {
                 let range = if f == Function::Freq { self.freq_range } else { self.period_range };
-                let res = range * 10f64.powi(-i32::from(s.setup.rate.resolution_halves(f) / 2));
+                let res = range * 10f64.powi(-i32::from(s.setup.rate_in_force().resolution_halves(f) / 2));
                 format!("{name} {},{}", format::nr3(range), format::nr3(res))
             }
             _ => {
@@ -673,6 +679,19 @@ mod tests {
         assert_eq!(default_range(Function::Dci), Range::Auto);
         assert_eq!(range_param(Function::Ohm2, Num::Max).0, Range::Index(6));
         assert_eq!(range_param(Function::Ohm2, Num::Word(0)).0, Range::Auto);
+    }
+
+    #[test]
+    fn a_kept_range_that_is_gone_is_autorange_s() {
+        use crate::core::{acquire::Setup, instrument::Stepper, memory::Memory};
+        use opendm858_hal::dm858::sim::{Profile, SimConverter};
+        let sim = SimConverter::new(Profile::Ideal, 1);
+        let meter = Stepper::new(sim, Setup::default(), std::sync::Arc::new(Memory::new(16))).unwrap();
+        let mut m = Model::default();
+        m.fun_mut(Function::Dci).range = Range::Index(7);
+        m.fun_mut(Function::Aci).range = Range::Index(6);
+        m.sync(&meter.snapshot());
+        assert_eq!((m.fun(Function::Dci).range, m.fun(Function::Aci).range), (Range::Auto, Range::Index(6)));
     }
 
     #[test]

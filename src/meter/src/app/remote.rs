@@ -213,6 +213,10 @@ impl Instrument for Remote<'_> {
             }
             Change::Range(r) => app.meter.set_range(r).map_err(refused)?,
             Change::Rate(r) => app.meter.set_rate(r),
+            Change::Gate(r) => {
+                app.meter.set_gate(r);
+                saved = false;
+            }
             Change::Rel(on) => {
                 app.meter.set_rel(on).map_err(refused)?;
                 saved = false;

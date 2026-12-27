@@ -22,7 +22,7 @@ use std::sync::atomic::{AtomicI64, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, RwLock};
 
 use super::frontend::WireFunction;
-use super::model::Model;
+use super::range::{full_scale, on_ten_amps, stock_index};
 use super::timing::SYSCLK_HZ;
 
 /// A point: the converter's count, and the reference it reads as - in the range's own unit (mV on 100 mV, kOhm on
@@ -179,12 +179,16 @@ impl UserCal {
     ///   point's index or `-`, `pct` and `floor` `-` where not given. A point line may stop after `when` (its value its
     ///   reference, no uncertainty, a number of its own);
     /// - `off` function range index - that factory point inactive;
-    /// - `uncertainty` function range pct floor - the range's measurements without one of their own take it.
+    /// - `uncertainty` function range pct floor - the range's measurements without one of their own take it; with
+    ///   nothing but a pct, all that are left without one do;
+    /// - `on no` - none of the measurements in use: a factory point's value reads by the factory's, one of the user's
+    ///   own is inactive; power's, which have no choice, are left out.
     ///
     /// Lines it does not know, and broken ones, are left out.
     pub fn parse(text: &str) -> Self {
         let mut cal = Self::default();
         let mut ranges: Vec<(u8, u8, f64, f64)> = Vec::new();
+        let (mut all, mut off) = (None, false);
         let num = |v: &str| v.parse::<f64>().ok().filter(|x| x.is_finite());
         let size = |v: &str| num(v).filter(|x| *x >= 0.0);
         for line in text.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')) {
@@ -243,6 +247,8 @@ impl UserCal {
                         ranges.push((f, r, pct, floor));
                     }
                 }
+                ["uncertainty", pct] => all = size(pct),
+                ["on", v] => off = *v == "no",
                 _ => {}
             }
         }
@@ -254,6 +260,16 @@ impl UserCal {
         for (f, r, pct, floor) in ranges {
             for p in cal.points.iter_mut().filter(|p| p.function == f && p.range == r && p.uncertainty.is_none()) {
                 p.uncertainty = Some((pct, floor));
+            }
+        }
+        for p in cal.points.iter_mut().filter(|p| p.uncertainty.is_none()) {
+            p.uncertainty = all.map(|pct| (pct, 0.0));
+        }
+        if off {
+            cal.points.retain(|p| p.function != POWER_FILE);
+            for p in cal.points.clone() {
+                let choice = if p.over.is_some() { Choice::Factory } else { Choice::Inactive };
+                cal.set_choice(p.function, p.range, p.value(), Some(choice));
             }
         }
         cal
@@ -397,8 +413,8 @@ fn bases() -> impl Iterator<Item = PathBuf> {
 }
 
 /// The factory's points of a function's and range's file, and the file's path; none for a missing file or one with
-/// fewer than two. Read once: the decode asks hundreds of times a second, and the files do not change while the app
-/// runs.
+/// fewer than two. A current function's [`WORKED_OUT`] has no file: its points come from the ranges below it. Read once:
+/// the decode asks hundreds of times a second, and the files do not change while the app runs.
 pub fn factory(function: u8, range: u8) -> Option<(Vec<Point>, String)> {
     type Cache = HashMap<(u8, u8), Option<(Vec<Point>, String)>>;
     static CACHE: OnceLock<Mutex<Cache>> = OnceLock::new();
@@ -406,14 +422,62 @@ pub fn factory(function: u8, range: u8) -> Option<(Vec<Point>, String)> {
     if let Some(hit) = cache.lock().unwrap_or_else(|e| e.into_inner()).get(&(function, range)) {
         return hit.clone();
     }
+    let loaded = match (function, range) {
+        (DCI | ACI, WORKED_OUT) => worked_out(function),
+        _ => read_file(function, range),
+    };
+    cache.lock().unwrap_or_else(|e| e.into_inner()).insert((function, range), loaded.clone());
+    loaded
+}
+
+fn read_file(function: u8, range: u8) -> Option<(Vec<Point>, String)> {
     let name = format!("cali_{function}_{range}.cal");
-    let loaded = bases().find_map(|base| {
+    bases().find_map(|base| {
         let p = base.join(&name);
         let b = std::fs::read(&p).ok()?;
         parse(&b, function, range).map(|pts| (pts, p.to_string_lossy().into_owned()))
-    });
-    cache.lock().unwrap_or_else(|e| e.into_inner()).insert((function, range), loaded.clone());
-    loaded
+    })
+}
+
+const DCI: u8 = WireFunction::Dci as u8;
+const ACI: u8 = WireFunction::Aci as u8;
+
+/// The number DC and AC current's 10 A points go by where they are worked out ([`ten_amps`]): the stock has no such
+/// file. The user's points of the range go by it too, apart from those by the factory's own file (5).
+pub const WORKED_OUT: u8 = 6;
+
+/// [`ten_amps`] of a function's files, for the references of the stock's 10 A files, and what they come from.
+fn worked_out(function: u8) -> Option<(Vec<Point>, String)> {
+    const DC: [f64; 7] = [0.0, 3.0, 7.0, 10.0, -3.0, -7.0, -10.0];
+    const AC: [f64; 5] = [0.0, 1.0, 3.0, 5.0, 10.0];
+    let [ten_ma, hundred_ma, one_a] = [2, 3, 4].map(|r| factory(function, r).map_or(Vec::new(), |(points, _)| points));
+    let at: &[f64] = if function == DCI { &DC } else { &AC };
+    Some((ten_amps(&ten_ma, &hundred_ma, &one_a, at)?, format!("cali_{function}_2 to {function}_4")))
+}
+
+/// The 10 A range's points at the references `at`, amps, from those of the ranges below it. The big shunt (1 A and up)
+/// and the small one (10 and 100 mA) are each read two ways, through the amplifier and straight to the converter: 1 A is
+/// 10 mA on the big shunt, 10 A is 100 mA on it. So 1 A against 10 mA gives the current on the small shunt that counts
+/// as one on the big shunt does, and 100 mA's line its count straight to the converter. Within 0.15 % of the factory's
+/// own 10 A points where a meter has them (docs/dm858-hy3131.md, Calibration files and the decode).
+fn ten_amps(ten_ma: &[Point], hundred_ma: &[Point], one_a: &[Point], at: &[f64]) -> Option<Vec<Point>> {
+    let span = |points: &[Point]| Some(full_of(points) * slope_of(points)?);
+    // what 1 A on the big shunt is on the small one, in 100 mA's unit
+    let one = span(one_a)? / span(ten_ma)? * 0.1 * full_of(hundred_ma);
+    at.iter().map(|&a| Some(Point { count: count_at(hundred_ma, a * one)?, reference: a })).collect()
+}
+
+/// The largest reference of a file's points: its range's full scale in the file's unit.
+pub fn full_of(points: &[Point]) -> f64 {
+    points.iter().map(|p| p.reference.abs()).fold(0.0, f64::max)
+}
+
+/// The counts one of the file's units is: the points' line through zero, least squares. An offset drops out of points
+/// both ways round.
+fn slope_of(points: &[Point]) -> Option<f64> {
+    let (cr, rr) =
+        points.iter().fold((0.0, 0.0), |(cr, rr), p| (cr + p.count * p.reference, rr + p.reference * p.reference));
+    (cr > 0.0 && rr > 0.0).then(|| cr / rr)
 }
 
 /// The factory's file for frequency. The stock counts a frequency as the counter's whole cycles over its gate's ticks
@@ -583,16 +647,16 @@ pub struct InUse {
 /// user's edits in them ([`InForce::in_use`] for the meter's).
 pub fn in_use_by(function: u8, range: u8, cal: &UserCal) -> Option<InUse> {
     let (factory, path) = factory(function, range)?;
-    let full = factory.iter().map(|p| p.reference.abs()).fold(0.0, f64::max);
+    let full = full_of(&factory);
     let (points, own, mine) = pick(&factory, function, range, cal);
     Some(InUse { points, own, path, full, mine })
 }
 
-/// The file a configuration reads by: none for those decoded without one (frequency and period are counts against the
-/// crystal - whose figure the factory's frequency file gives, [`factory_crystal_ppb`]; the sensor's constants are
-/// provisional). The two top current ranges, 3 A and 10 A, share the stock's top
-/// file, index 5 - neither model has a sixth: the DM858E's is its 3 A calibration (the fine row), the DM858's its
-/// 10 A one (the coarse row).
+/// The file a configuration reads by: none for those without one of their own (frequency and period are counts against
+/// the crystal - whose figure the factory's frequency file gives, [`factory_crystal_ppb`]; a thermocouple's EMF reads
+/// by DC volts' 100 mV file, `stock_hw`). The file is the stock's for the range (`range::stock_index`): DC current's
+/// 3 A reads by 1 A's. What is measured on the stock's 10 A range reads by its file, 5, where that goes to 10 A; one
+/// that ends at 3 A may be of the row through the amplifier, and the points are worked out ([`WORKED_OUT`]).
 pub fn file_of(function: WireFunction, range: i8) -> Option<(u8, u8)> {
     match function {
         // power reads AC current's file for its amps and the user's power points (power_cal) for the rest
@@ -602,19 +666,26 @@ pub fn file_of(function: WireFunction, range: i8) -> Option<(u8, u8)> {
         | WireFunction::DcPower
         | WireFunction::AcPower => None,
         WireFunction::Cont | WireFunction::Diode => Some((function as u8, 0)),
-        f @ (WireFunction::Dci | WireFunction::Aci) if range >= 5 => Some((f as u8, 5)),
-        f => Some((f as u8, range.max(0) as u8)),
+        f => {
+            let (f, r) = (f as u8, stock_index(f, range));
+            let goes_there = || factory(f, r).is_some_and(|(points, _)| full_of(&points) == TEN_AMPS);
+            Some((f, if on_ten_amps(function, range) && !goes_there() { WORKED_OUT } else { r }))
+        }
     }
 }
 
-/// The full scale a configuration's file writes its references for: its range's, but the top current file's is the
-/// model's top range - 10 A on the DM858, 3 A on the DM858E - for whichever of the two ranges reads through it.
-pub fn file_full_scale(function: WireFunction, range: i8, m: Model) -> f64 {
+/// The full scale of the stock's 10 A range, in its files' unit too.
+const TEN_AMPS: f64 = 10.0;
+
+/// The full scale a configuration's file writes its references for: the stock's range's ([`file_of`]). The top ohm
+/// range's is 100 MOhm: the stock runs that range to there, where the data sheet rates it to 50.
+pub fn file_full_scale(function: WireFunction, range: i8) -> f64 {
     match function {
         WireFunction::Cont => 1000.0,
         WireFunction::Diode => 2.0,
-        f @ (WireFunction::Dci | WireFunction::Aci) if range >= 5 => super::range::full_scale(f, m.top_current() as i8),
-        f => super::range::full_scale(f, range),
+        WireFunction::Ohm2 | WireFunction::Ohm4 if range == 6 => 1e8,
+        f if on_ten_amps(f, range) => TEN_AMPS,
+        f => full_scale(f, stock_index(f, range) as i8),
     }
 }
 
@@ -662,28 +733,28 @@ pub fn count_at(points: &[Point], reference: f64) -> Option<f64> {
 /// The count a reading of `value` (the function's plain unit) is on `function`'s `range` by the points the user's
 /// calibration `cal` puts in use: the decode the other way - the reading back to the file's unit, then along the
 /// lines. The guided step makes a point of the mean of readings so.
-pub fn count_for(function: WireFunction, range: i8, value: f64, m: Model, cal: &UserCal) -> Option<f64> {
+pub fn count_for(function: WireFunction, range: i8, value: f64, cal: &UserCal) -> Option<f64> {
     let (f, r) = file_of(function, range)?;
     let u = in_use_by(f, r, cal)?;
-    count_at(&u.points, value * u.full / file_full_scale(function, range, m))
+    count_at(&u.points, value * u.full / file_full_scale(function, range))
 }
 
 /// What a count reads as on `function`'s `range` by the points the user's calibration `cal` puts in use, in the
 /// function's plain unit: the decode, as a calibration step shows the count it measured.
-pub fn value_at(function: WireFunction, range: i8, count: f64, m: Model, cal: &UserCal) -> Option<f64> {
+pub fn value_at(function: WireFunction, range: i8, count: f64, cal: &UserCal) -> Option<f64> {
     let (f, r) = file_of(function, range)?;
     let u = in_use_by(f, r, cal)?;
-    Some(reference_at(&u.points, count)? * file_full_scale(function, range, m) / u.full)
+    Some(reference_at(&u.points, count)? * file_full_scale(function, range) / u.full)
 }
 
 /// What the user's measurements behind a reading of `value` (the function's plain unit) on `function`'s `range` add to
 /// its spec, by the user's calibration `cal`: their references' uncertainty and their own scatter, as % of the value
 /// and a floor in the plain unit ([`own_at`]); none where the reading stands between two factory points - the data
 /// sheet's year holds there - and on a range without a file.
-pub fn own_uncertainty(function: WireFunction, range: i8, value: f64, m: Model, cal: &UserCal) -> Option<(f64, f64)> {
+pub fn own_uncertainty(function: WireFunction, range: i8, value: f64, cal: &UserCal) -> Option<(f64, f64)> {
     let (f, r) = file_of(function, range)?;
     let u = in_use_by(f, r, cal)?;
-    let plain_per_file = file_full_scale(function, range, m) / u.full;
+    let plain_per_file = file_full_scale(function, range) / u.full;
     own_at(&u.points, &u.own, value / plain_per_file, plain_per_file)
 }
 
@@ -713,11 +784,10 @@ pub fn own_at(points: &[Point], own: &[Option<Own>], x: f64, plain_per_file: f64
 }
 
 /// What the factory's points alone read a count as on `function`'s `range`, in the function's plain unit.
-pub fn factory_reads(function: WireFunction, range: i8, count: f64, m: Model) -> Option<f64> {
+pub fn factory_reads(function: WireFunction, range: i8, count: f64) -> Option<f64> {
     let (f, r) = file_of(function, range)?;
     let (pts, _) = factory(f, r)?;
-    let full = pts.iter().map(|p| p.reference.abs()).fold(0.0, f64::max);
-    Some(reference_at(&pts, count)? * file_full_scale(function, range, m) / full)
+    Some(reference_at(&pts, count)? * file_full_scale(function, range) / full_of(&pts))
 }
 
 /// Power's points in the user's calibration, under a function number no stock file has: per amps range the true zero
@@ -729,7 +799,7 @@ pub const POWER_FILE: u8 = 12;
 pub const POWER_AMPS_RATIO: u8 = 13;
 pub const POWER_VOLTS_SCALE: u8 = 14;
 pub const POWER_VOLTS_ZERO: u8 = 15;
-/// DC power with its volts at the load: AD1's count on Sense LO with no current, the power converters running.
+/// DC power with its volts at the load: AD1's count on Sense HI with no current, the power converters running.
 pub const POWER_SENSE_ZERO: u8 = 16;
 
 /// Power's scales and zeros for an amps range as the calibrations give them: the amps a count by AC current's file
@@ -745,23 +815,17 @@ pub struct PowerCal {
     pub volts_scale: Option<(f64, f64)>,
     /// AD2's reference ratio, the unit's own: its counts at a third of the reference for one at the full reference
     pub amps_ratio: Option<f64>,
-    /// DC power with its volts at the load: AD1's count on Sense LO with no current
+    /// DC power with its volts at the load: AD1's count on Sense HI with no current
     pub sense_zero: Option<f64>,
 }
 
-pub fn power_cal(range: i8, m: Model, cal: &UserCal) -> Option<PowerCal> {
+pub fn power_cal(range: i8, cal: &UserCal) -> Option<PowerCal> {
     let (f, r) = file_of(WireFunction::Aci, range)?;
     let u = in_use_by(f, r, cal)?;
-    let (cr, rr) = u
-        .points
-        .iter()
-        .filter(|p| p.reference > 0.0)
-        .fold((0.0, 0.0), |(a, b), p| (a + p.count * p.reference, b + p.reference * p.reference));
-    if cr <= 0.0 || rr <= 0.0 || u.full <= 0.0 {
+    if u.full <= 0.0 {
         return None;
     }
-    let slope = cr / rr;
-    let amps_per_count = 100.0 * file_full_scale(WireFunction::Aci, range, m) / (u.full * slope);
+    let amps_per_count = 100.0 * file_full_scale(WireFunction::Aci, range) / (u.full * slope_of(&u.points)?);
     let mine = |r: u8| power_point(cal, r);
     Some(PowerCal {
         amps_per_count,
@@ -791,22 +855,27 @@ pub fn power_volts_scale(cal: &UserCal) -> Option<(f64, f64)> {
 /// AD1: 12446 at AD3's input gain 2, so half that at its 1).
 pub const POWER_VOLTS_COUNTS: f64 = 6_223.0;
 
-/// Power's amps a count on `range`, as the stock front end reads them: AC current's scale for the range - its
-/// calibration's, else its nominal 100 000 counts at full scale - and from 1 A up, where power runs AD2's reference at
-/// 1 and AC current's row a third, times the reference's ratio: the unit's own, else the datasheet's.
-pub fn power_amps_per_count(range: i8, m: Model, cal: &UserCal) -> f64 {
-    let pc = power_cal(range, m, cal);
+/// AC current's amps a count of AD2 on `range`: its calibration's, else its nominal 100 000 counts at full scale.
+pub fn aci_amps_per_count(range: i8, cal: &UserCal) -> f64 {
+    power_cal(range, cal).map_or(full_scale(WireFunction::Aci, range) / 100_000.0, |c| c.amps_per_count)
+}
+
+/// Power's amps a count on `range`, as the stock front end reads them: AC current's scale for the range
+/// ([`aci_amps_per_count`]) and from 1 A up, where power runs AD2's reference at 1 and AC current's row a third, times
+/// the reference's ratio: the unit's own, else the datasheet's.
+pub fn power_amps_per_count(range: i8, cal: &UserCal) -> f64 {
+    let pc = power_cal(range, cal);
     let ratio = if super::stock_config::power_drops_ad2rg(range) {
         pc.and_then(|c| c.amps_ratio).unwrap_or(super::stock_config::AD2_REF_RATIO)
     } else {
         1.0
     };
-    ratio * pc.map_or(super::range::full_scale(WireFunction::Aci, range) / 100_000.0, |c| c.amps_per_count)
+    ratio * aci_amps_per_count(range, cal)
 }
 
 /// Power's volts a count, as the stock front end reads them: the unit's own scale, else [`POWER_VOLTS_COUNTS`].
-pub fn power_volts_per_count(range: i8, m: Model, cal: &UserCal) -> f64 {
-    power_cal(range, m, cal).and_then(|c| c.volts_scale).map_or(1.0 / POWER_VOLTS_COUNTS, |(count, v)| v / count)
+pub fn power_volts_per_count(range: i8, cal: &UserCal) -> f64 {
+    power_cal(range, cal).and_then(|c| c.volts_scale).map_or(1.0 / POWER_VOLTS_COUNTS, |(count, v)| v / count)
 }
 
 /// AD2's reference ratio by the user's point (`power_amps_ratio_point`): the amps over the amps by AC current's scale.
@@ -1007,8 +1076,8 @@ mod tests {
         assert_eq!(pick(&factory, 0, 0, &cal).1[1].unwrap().scatter, 0.0, "typed: none");
     }
 
-    /// The file round-trips; a point line that stops after its time, an `off` and an `uncertainty` line read as
-    /// what they say; lines it does not know, and broken ones, are left out.
+    /// The file round-trips; a point line that stops after its time, an `off`, an `uncertainty` and an `on` line read
+    /// as what they say; lines it does not know, and broken ones, are left out.
     #[test]
     fn the_users_file_reads_back() {
         let uses = vec![
@@ -1035,6 +1104,18 @@ mod tests {
             [(1, 0.3, Some((0.01, 2e-6))), (2, 1.3, Some((0.01, 2e-6)))]
         );
         assert_eq!(short.uses, [Use { function: 0, range: 1, value: Value::Factory(4), choice: Choice::Inactive }]);
+        // one uncertainty for all, and none of the measurements in use: each value as without them
+        let points = "uncertainty 0.002\npoint 0 1 2 5 0.3 typed 7\npoint 0 1 - 9 1.3 measured 8\n\
+                      point 12 15 - 4 0 measured 9\n";
+        let on = UserCal::parse(&format!("on yes\n{points}"));
+        assert!(on.points.iter().all(|p| p.uncertainty == Some((0.002, 0.0))) && on.uses.is_empty());
+        assert_eq!(on.choice(0, 1, Value::Factory(2), true), Choice::Mine(1));
+        assert!(power_point(&on, POWER_VOLTS_ZERO).is_some());
+        let off = UserCal::parse(&format!("on no\n{points}"));
+        assert_eq!(off.choice(0, 1, Value::Factory(2), true), Choice::Factory);
+        assert_eq!(off.choice(0, 1, Value::Own(1.3), false), Choice::Inactive);
+        assert!(power_point(&off, POWER_VOLTS_ZERO).is_none(), "power's have no choice to be off by");
+        assert_eq!((off.points.len(), UserCal::parse(&off.text())), (2, off), "kept, to be chosen again");
         let odd = UserCal::parse("on no\npoint 0 0 - x 1 measured 0\nwhat now\nuncertainty -1\nuse 0 0 - x 3\n");
         assert!(odd.points.is_empty() && odd.uses.is_empty());
         assert_eq!(UserCal::parse(""), UserCal::default(), "no file: nothing in it");
@@ -1098,17 +1179,45 @@ mod tests {
         }
     }
 
-    /// The files' mapping: frequency, period and the sensor read by none; the top current ranges by file 5; the
-    /// top current file written for the model's top range.
+    /// The files' mapping: frequency, period and the sensor read by none; DC current's 3 A by 1 A's; without a factory
+    /// file that goes to 10 A, 10 A and AC current's 3 A by the points worked out. The top ohm range's file is written
+    /// for 100 MOhm.
     #[test]
     fn the_files_ranges_read_by() {
-        assert_eq!(file_of(WireFunction::Freq, 0), None);
-        assert_eq!(file_of(WireFunction::Dcv, 1), Some((0, 1)));
-        assert_eq!(file_of(WireFunction::Dci, 6), Some((2, 5)));
-        assert_eq!(file_of(WireFunction::Cont, 3), Some((7, 0)));
-        assert_eq!(file_full_scale(WireFunction::Dci, 6, Model::DM858E), 3.0);
-        assert_eq!(file_full_scale(WireFunction::Dci, 5, Model::DM858), 10.0);
-        assert_eq!(file_full_scale(WireFunction::Dcv, 0, Model::DM858), 0.1);
+        use WireFunction::{Aci, Cont, Dci, Dcv, Freq, Ohm2, Ohm4};
+        assert_eq!(file_of(Freq, 0), None);
+        assert_eq!(file_of(Dcv, 1), Some((0, 1)));
+        assert_eq!(file_of(Cont, 3), Some((7, 0)));
+        assert_eq!([4, 5, 6].map(|r| file_of(Dci, r)), [Some((2, 4)), Some((2, 4)), Some((2, WORKED_OUT))]);
+        assert_eq!([4, 5, 6].map(|r| file_of(Aci, r)), [Some((3, 4)), Some((3, WORKED_OUT)), Some((3, WORKED_OUT))]);
+        assert_eq!([4, 5, 6].map(|r| file_full_scale(Dci, r)), [1.0, 1.0, 10.0]);
+        assert_eq!([4, 5, 6].map(|r| file_full_scale(Aci, r)), [1.0, 10.0, 10.0]);
+        assert_eq!(file_full_scale(Dcv, 0), 0.1);
+        for f in [Ohm2, Ohm4] {
+            assert_eq!([5, 6].map(|r| file_full_scale(f, r)), [1e7, 1e8]);
+        }
+    }
+
+    /// 10 A's points come out of the three ranges' below it. The board is made up: a small and a big shunt, each read
+    /// through an amplifier and straight to the converter, both ways with an offset of their own.
+    #[test]
+    fn ten_amps_come_out_of_the_ranges_below() {
+        const SMALL: f64 = 3.3;
+        const BIG: f64 = 0.009;
+        let points = |ohms: f64, amplified: bool, amps: &[f64], units_an_ampere: f64| -> Vec<Point> {
+            let (offset, a_volt) = if amplified { (-2000.0, 1.8e8) } else { (150.0, 1.8e7) };
+            amps.iter().map(|a| Point { count: offset + a * ohms * a_volt, reference: a * units_an_ampere }).collect()
+        };
+        let ten_ma = points(SMALL, true, &[0.0, 0.01, -0.01], 1000.0);
+        let hundred_ma = points(SMALL, false, &[0.0, 0.1, -0.1], 1000.0);
+        let one_a = points(BIG, true, &[0.0, 1.0, -1.0], 1.0);
+        let at = [0.0, 3.0, 10.0, -10.0];
+        let out = ten_amps(&ten_ma, &hundred_ma, &one_a, &at).unwrap();
+        for (p, on_the_board) in out.iter().zip(points(BIG, false, &at, 1.0)) {
+            assert_eq!(p.reference, on_the_board.reference);
+            assert!((p.count - on_the_board.count).abs() < 1e-3, "{p:?} for {on_the_board:?}");
+        }
+        assert_eq!(ten_amps(&[], &hundred_ma, &one_a, &at), None);
     }
 
     #[test]

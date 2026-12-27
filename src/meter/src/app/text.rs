@@ -4,14 +4,14 @@
 //! The reading and the range as text, as the screen shows them.
 
 use opendm858_dmm::accuracy::{self, Measured, Note, Unspecified};
-use opendm858_dmm::core::{ranges, Status};
+use opendm858_dmm::core::{ranges, trigger, Status};
 use opendm858_dmm::{Function, Range, Rate, Reading, Unit, WarmupState};
 use opendm858_hal::dm858::{model, range};
 
 use super::App;
 
-/// How long the input's new path - another function, a range set by hand or by autorange - may go without a reading
-/// before the read-out stops showing the last one, which is of another path, and runs its busy pattern instead.
+/// How long the input's new path - a range set by hand or by autorange - may go without a reading before the read-out
+/// stops showing the last one, which is of another path, and runs its busy pattern instead.
 /// Autorange's quick steps in DC volts stay under it; capacitance's search, AC volts' settling and the slow ranges
 /// do not.
 pub const BUSY_AFTER: std::time::Duration = std::time::Duration::from_millis(500);
@@ -33,15 +33,18 @@ pub fn busy_glyph(step: u64) -> char {
 }
 
 impl App {
-    /// The step of the busy pattern while the read-out awaits a reading of the path the input runs on now: the path
-    /// moved (`Snapshot::path_moved`) more than [`BUSY_AFTER`] ago with no reading on it since. Only while the meter
-    /// runs free: a hold, a Single and a program keep the last reading on show, as they asked for it.
+    /// The step of the busy pattern while a measurement runs - free, a Single's or a program's - and the read-out has
+    /// no reading of the path the input runs on now: at once where it shows none, else from [`BUSY_AFTER`] after the
+    /// path moved (`Snapshot::path_moved`). Held, or waiting for its trigger, the meter measures nothing: the last
+    /// reading stays on show, or dashes.
     pub fn busy_step(&self) -> Option<u64> {
-        if self.meter.is_holding() || self.meter.is_single_armed() || self.program_has_meter() {
-            return None;
-        }
-        let moved = self.meter.snapshot().path_moved?;
-        let waited = self.meter.now_ns().saturating_sub(moved).checked_sub(BUSY_AFTER.as_nanos() as u64)?;
+        let snap = self.meter.snapshot();
+        let trigger::State::Sampling { from, .. } = snap.trigger else { return None };
+        let now = self.meter.now_ns();
+        let waited = match self.last {
+            None => now.saturating_sub(snap.path_moved.unwrap_or(from)),
+            Some(_) => now.saturating_sub(snap.path_moved?).checked_sub(BUSY_AFTER.as_nanos() as u64)?,
+        };
         Some(waited / self.busy_step_ns.max(1))
     }
 
@@ -56,7 +59,7 @@ impl App {
                 return user_parts(s, r);
             }
         }
-        read_parts(self.last.as_ref(), self.meter.settings().rate)
+        read_parts_in(self.last.as_ref(), self.reading_places())
     }
 
     /// The unit the read-out's values are in: a user's sensor's own, else the function's symbol (`V`, `degC`).
@@ -87,20 +90,35 @@ impl App {
             Some(s) if !matches!(r.calculation, Some("dB" | "dBm")) => {
                 Some(Places { factor: 1.0, prefix: "", int: s.integers(), dec: s.decimals() })
             }
-            _ => places(r, self.meter.settings().rate),
+            _ => self.places_of(r),
         }
+    }
+
+    /// The places of the reading on show, a user's sensor aside.
+    pub fn reading_places(&self) -> Option<Places> {
+        self.last.as_ref().and_then(|r| self.places_of(r))
+    }
+
+    fn places_of(&self, r: &Reading) -> Option<Places> {
+        places_after(r, self.meter.settings().rate, self.held.reading)
     }
 
     /// The input line at the box's foot. DC volts: the input impedance in effect on the range running - the divider's
     /// about 10 MOhm on 100 mV and 1 V (11.2 MOhm from 10 V up, which always have it), or more than 10 GOhm with it
-    /// off. Over it in DC and AC volts, why the newest reading is an overload when its peaks were rather than its value
-    /// (DC: mains hum on a high-impedance source, a ripple, past where the 100 mV range's amplifier clips; AC: a wave
-    /// whose crest AD2 clips). None in the other functions, nor in AC volts without the warning.
-    pub fn input_line(&self) -> Option<(String, Option<&'static str>)> {
+    /// off. Over it in DC and AC volts and AC current, why the newest reading is an overload when its peaks were rather
+    /// than its value (DC: mains hum on a high-impedance source, a ripple, past where the 100 mV range's amplifier
+    /// clips; AC: a wave whose crest AD2 clips), and in frequency and period, whose range is the input's volts, that
+    /// the input is over it; in DC and AC current, the current that is too much for the range set by hand, and the time
+    /// left over 7 A. None in the other functions (power says why in its column), nor in these but DC volts without the
+    /// warning.
+    pub fn input_line(&self) -> Option<(String, Option<String>)> {
         use opendm858_dmm::InputZ;
         let s = self.meter.settings();
-        let over = self.last.as_ref().or(self.newest.as_ref()).is_some_and(|r| r.status.contains(Status::PEAKS_OVER));
-        let warn = over.then_some("Peaks over range");
+        let newest = self.last.as_ref().or(self.newest.as_ref());
+        let over = newest.filter(|r| r.status.contains(Status::PEAKS_OVER)).map(|_| "Peaks over range".to_string());
+        let much = newest.filter(|r| r.status.contains(Status::OFF_RANGE) && r.function == s.function);
+        let much = || much.map(|r| format!("Too much current: {}", amps_flowing(r.raw)));
+        let warn = self.large_current.warning().or(over).or_else(much);
         match s.function {
             Function::Dcv => {
                 let z = match (self.meter.snapshot().range, s.input_z) {
@@ -110,7 +128,9 @@ impl App {
                 };
                 Some((format!("Input {z}"), warn))
             }
-            Function::Acv => warn.map(|w| (String::new(), Some(w))),
+            Function::Acv | Function::Dci | Function::Aci | Function::Freq | Function::Period => {
+                warn.map(|w| (String::new(), Some(w)))
+            }
             _ => None,
         }
     }
@@ -137,13 +157,7 @@ impl App {
         };
         // the value the figure is for, as `trust_own` takes it: the measured one, before REL
         let value = if matches!(r.calculation, None | Some("REL")) { r.raw } else { r.value + r.rel.unwrap_or(0.0) };
-        opendm858_hal::dm858::calibration::own_uncertainty(
-            r.function.wire(),
-            range as i8,
-            value,
-            model::model(),
-            &self.cal.user,
-        )
+        opendm858_hal::dm858::calibration::own_uncertainty(r.function.wire(), range as i8, value, &self.cal.user)
     }
 
     /// The places a quantity much smaller than a reading is written in on the range on show - a drift a minute: those
@@ -248,11 +262,15 @@ pub fn is_overload(number: &str) -> bool {
 /// prefix and the point, to the digits of the resolution (`1.23456` kHz). An overload reads `OL` with the sign of what
 /// overloaded and the unit of its range, `-OL mV`: which way and on what scale is still worth knowing.
 pub fn read_parts(r: Option<&Reading>, rate: Rate) -> (String, String) {
+    read_parts_in(r, r.and_then(|r| places(r, rate)))
+}
+
+fn read_parts_in(r: Option<&Reading>, places: Option<Places>) -> (String, String) {
     let Some(r) = r else {
         return ("---".into(), String::new());
     };
     if r.overload {
-        let unit = match (r.calculation, places(r, rate)) {
+        let unit = match (r.calculation, places) {
             (Some(c @ ("dB" | "dBm")), _) => c.to_string(),
             (_, Some(p)) => format!("{}{}", p.prefix, r.unit.symbol()),
             _ => String::new(),
@@ -262,7 +280,7 @@ pub fn read_parts(r: Option<&Reading>, rate: Rate) -> (String, String) {
         }
         return (format!("{}{OVERLOAD}", if r.raw < 0.0 { '-' } else { ' ' }), unit);
     }
-    let Some(p) = places(r, rate).filter(|_| r.value.is_finite()) else {
+    let Some(p) = places.filter(|_| r.value.is_finite()) else {
         return ("---".into(), String::new());
     };
     let unit = match r.calculation {
@@ -303,10 +321,16 @@ impl Places {
 /// The places a reading is written in (see [`read_parts`]): its range's, whatever its value - an overload's too; a
 /// counter's from its value, so `None` for a counter without one.
 pub fn places(r: &Reading, rate: Rate) -> Option<Places> {
+    places_after(r, rate, None)
+}
+
+/// [`places`] of a reading shown after one written in `held`: a counter's stay while its value fits them
+/// ([`counter_places`]).
+fn places_after(r: &Reading, rate: Rate, held: Option<Places>) -> Option<Places> {
     if matches!(r.calculation, Some("dB" | "dBm")) {
         return Some(Places { factor: 1.0, prefix: "", int: 3, dec: 3 });
     }
-    let halves = rate.resolution_halves(r.function);
+    let halves = rate.shown_halves(r.function);
     let index = match r.range {
         Range::Index(i) => i as i8,
         Range::Auto => -1,
@@ -320,9 +344,9 @@ pub fn places(r: &Reading, rate: Rate) -> Option<Places> {
     };
     match r.function {
         Function::Sensor => Some(Places { factor: 1.0, prefix: "", int: 4, dec: 2 }),
-        Function::Freq | Function::Period => counter_places(r.value, halves),
+        Function::Freq | Function::Period => counter_places(r.value, halves, held),
         // a range without a full scale: from the value, as a counter's
-        _ if fs <= 0.0 => counter_places(r.value, halves),
+        _ if fs <= 0.0 => counter_places(r.value, halves, held),
         f => {
             let (factor, prefix) = if f == Function::Cont { (1.0, "") } else { range_prefix(f, fs) };
             let int = integer_places(fs * range::overrange(f.wire(), index.max(0)) / factor);
@@ -351,8 +375,10 @@ pub(super) fn fixed(v: f64, int: usize, dec: usize) -> String {
 }
 
 /// A value without a range of its own: its magnitude picks the SI prefix and the point, to the digits of `halves`
-/// (six at 5.5): `1.23456` kHz, `12.3456` kHz, `123.456` kHz - the digits keep their cells, the point moves.
-fn counter_places(v: f64, halves: u8) -> Option<Places> {
+/// (six at 5.5): `1.23456` kHz, `12.3456` kHz, `123.456` kHz - the digits keep their cells, the point moves. Not with
+/// every reading of a value at a power of ten, though: `held`, the places of the one before it, stay until it is under
+/// [`HOLDS`] of their first digit, and 99.9999 kHz after 100.000 kHz reads `100.000` kHz.
+fn counter_places(v: f64, halves: u8, held: Option<Places>) -> Option<Places> {
     if !v.is_finite() {
         return None;
     }
@@ -370,8 +396,14 @@ fn counter_places(v: f64, halves: u8) -> Option<Places> {
         }
     }
     let factor = if scaled == 0.0 { 1.0 } else { v / scaled };
-    Some(Places { factor, prefix, int, dec: digits.saturating_sub(int) })
+    let own = Places { factor, prefix, int, dec: digits.saturating_sub(int) };
+    let first = |p: &Places| p.factor * 10f64.powi(p.int as i32 - 1);
+    let stay = |p: &Places| p.int + p.dec == digits && first(p) > first(&own) && v.abs() >= first(p) * HOLDS;
+    Some(held.filter(stay).unwrap_or(own))
 }
+
+/// How far a counter's value may fall in the places it is written in: 95 kHz in those of 100.000 kHz.
+const HOLDS: f64 = 0.95;
 
 /// The integer part of a value's magnitude.
 fn x_trunc(x: f64) -> u64 {
@@ -471,8 +503,9 @@ pub struct PowerText {
     /// AC power's power factor and apparent power, while the reading has a number
     pub pf: String,
     pub va: String,
-    /// why the reading has no number, in a word, and what it means, a line each
-    pub why: &'static str,
+    /// why the reading has no number, in a word, and what it means, a line each; or that power has no calibration
+    /// yet, and where to measure it; or the time left over 7 A
+    pub why: String,
     pub means: Vec<String>,
 }
 
@@ -539,13 +572,29 @@ impl CounterText {
     }
 }
 
+/// The digits, in halves, of the figures beside a reading: five.
+const FIGURE_HALVES: u8 = 9;
+
 /// `v` in five digits with the prefix that fits it, as the counters are written (999.996 uWh is 1.0000 mWh, 1.0003 ms,
 /// 999.70 Hz): the number and the prefixed unit; `---` and the bare unit without a number.
 fn five_digits(v: f64, unit: &str) -> (String, String) {
-    match counter_places(v, 9) {
+    in_places(v, counter_places(v, FIGURE_HALVES, None), unit)
+}
+
+fn in_places(v: f64, places: Option<Places>, unit: &str) -> (String, String) {
+    match places {
         Some(p) => (p.text(v), format!("{}{unit}", p.prefix)),
         None => ("---".to_string(), unit.to_string()),
     }
+}
+
+/// The places a counter's figures are on show in - its reading, the other of frequency and period beside it, the pulse
+/// width - for the next reading's to stay in ([`counter_places`]).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct CounterPlaces {
+    reading: Option<Places>,
+    other: Option<Places>,
+    width: Option<Places>,
 }
 
 /// A number of bytes as every screen writes it - a file, a stick's room, an update, the memory: in SI units (a kB is
@@ -622,22 +671,39 @@ impl App {
             Function::Period => "Frequency",
             _ => return None,
         };
-        let last = self.last.as_ref().filter(|l| l.function == f);
-        let period = last.filter(|l| !l.overload && l.raw.is_finite() && l.raw > 0.0).map(|l| {
-            if f == Function::Freq {
-                1.0 / l.raw
-            } else {
-                l.raw
-            }
-        });
-        let duty = period.and(last.and_then(|l| l.duty_pct));
-        let other = |p: f64| join(if f == Function::Freq { five_digits(p, "s") } else { five_digits(1.0 / p, "Hz") });
+        let (other, width, duty) = self.beside_the_count();
+        let at = self.counter_places();
+        let unit = if f == Function::Freq { "s" } else { "Hz" };
         Some(CounterText {
             other_name,
-            other: period.map_or("---".into(), other),
+            other: other.map_or("---".into(), |v| join(in_places(v, at.other, unit))),
             duty: duty.map(|d| format!("{d:.1} %")),
-            width: period.zip(duty).map(|(p, d)| join(five_digits(p * d / 100.0, "s"))),
+            width: width.map(|w| join(in_places(w, at.width, "s"))),
         })
+    }
+
+    /// The counter's figures beside the reading on show: the period, s, or the frequency, Hz; the pulse width, s; the
+    /// duty cycle, %.
+    fn beside_the_count(&self) -> (Option<f64>, Option<f64>, Option<f64>) {
+        let f = self.meter.settings().function;
+        let count = |l: &&Reading| l.function == f && !l.overload && l.raw.is_finite() && l.raw > 0.0;
+        let Some(last) = self.last.as_ref().filter(count) else { return (None, None, None) };
+        let period = if f == Function::Freq { 1.0 / last.raw } else { last.raw };
+        (Some(1.0 / last.raw), last.duty_pct.map(|d| period * d / 100.0), last.duty_pct)
+    }
+
+    /// The places the counter's figures are on show in; none in the other functions.
+    pub fn counter_places(&self) -> CounterPlaces {
+        if !matches!(self.meter.settings().function, Function::Freq | Function::Period) {
+            return CounterPlaces::default();
+        }
+        let (other, width, _) = self.beside_the_count();
+        let figure = |v: Option<f64>, held| v.and_then(|v| counter_places(v, FIGURE_HALVES, held));
+        CounterPlaces {
+            reading: self.reading_places(),
+            other: figure(other, self.held.other),
+            width: figure(width, self.held.width),
+        }
     }
 
     /// The power functions' column: `None` in the other functions, empty before a reading.
@@ -647,12 +713,21 @@ impl App {
             return None;
         }
         let r = self.last.as_ref().or(self.newest.as_ref()).filter(|r| r.function == s.function);
-        Some(r.map_or_else(PowerText::default, |r| power_text(r, s.rate)))
+        let mut t = r.map_or_else(PowerText::default, |r| power_text(r, s.rate));
+        if let Some(w) = self.large_current.warning() {
+            (t.why, t.means) = (w, Vec::new());
+        }
+        Some(t)
     }
 }
 
-/// See [`App::power_text`]. The amps in their range's places, as DC current's read-out writes them; the volts in those
-/// of the path's 40 V. A reading the meter cannot stand behind shows no number derived from it: the part past its
+/// A current that is only to be known, in three digits: `150 mA`, `1.50 A`.
+fn amps_flowing(amps: f64) -> String {
+    join(in_places(amps.abs(), counter_places(amps, 5, None), "A")).trim_start().to_string()
+}
+
+/// See [`App::power_text`]. The amps in their range's places at the rate's rating; the volts in those of the path's
+/// 40 V. A reading the meter cannot stand behind shows no number derived from it: the part past its
 /// limit reads OL; a load the rebuild cannot follow leaves DC's means, which the converters measure whatever the load
 /// does, and takes AC's RMS, which come from the same rebuild.
 pub fn power_text(r: &Reading, rate: Rate) -> PowerText {
@@ -683,10 +758,13 @@ pub fn power_text(r: &Reading, rate: Rate) -> PowerText {
     };
     let (v, a) = if ac { (p.volts_rms, p.amps_rms) } else { (p.volts, p.amps) };
     let unsteady = r.status.contains(Status::UNSTEADY);
-    // DC power with its volts at the load and Sense LO unwired: the volts not known
+    // DC power with its volts at the load and Sense HI unwired: the volts not known
     let sense_open = r.status.contains(Status::SENSE_OPEN);
-    let volts_over = !v.is_finite() || v.abs() > volts || sense_open;
-    let amps_over = !a.is_finite() || a.abs() > limit;
+    let number = r.raw.is_finite() && !r.overload;
+    let (amps_past, volts_past) = (!a.is_finite() || a.abs() > limit, !v.is_finite() || v.abs() > volts);
+    let amps_over = amps_past || r.status.contains(Status::PEAKS_OVER);
+    // (an overload that is nothing else's: the volts' peaks)
+    let volts_over = volts_past || sense_open || !(number || amps_over || unsteady);
     let lost = ac && unsteady;
     let part = |over: bool, at: &Places, x: f64| {
         if over {
@@ -699,7 +777,6 @@ pub fn power_text(r: &Reading, rate: Rate) -> PowerText {
     };
     t.volts = (part(volts_over, &volts_at, v), "V".into());
     t.amps = (part(amps_over, &amps_at, a), amps_unit);
-    let number = r.raw.is_finite() && !r.overload;
     if ac && number && !unsteady {
         let s = v * a;
         if s.is_finite() && s > 0.0 {
@@ -710,19 +787,26 @@ pub fn power_text(r: &Reading, rate: Rate) -> PowerText {
         }
     }
     let amount = |x: f64| format!("{} {prefix}A", (x / factor * 1e6).round() / 1e6);
-    (t.why, t.means) = if unsteady {
+    let (why, means) = if unsteady {
         ("Unsteady load", vec!["it changes at 7 to 12 Hz".into()])
     } else if sense_open {
-        ("Sense LO open", vec!["wire it to the load's".into(), "minus, or SENSE off".into()])
-    } else if amps_over {
-        ("Overload", vec![format!("amps over {}", amount(limit))])
-    } else if volts_over {
+        ("Sense HI open", vec!["wire it to the load's".into(), "minus, or SENSE off".into()])
+    } else if amps_past {
+        let now = r.status.contains(Status::OFF_RANGE).then(|| format!("now {}", amps_flowing(a)));
+        ("Overload", [format!("amps over {}", amount(limit))].into_iter().chain(now).collect())
+    } else if volts_past {
         ("Overload", vec![format!("volts over {volts} V")])
-    } else if !number {
-        ("Overload", Vec::new())
+    } else if amps_over {
+        ("Overload", vec![format!("peaks over {}", amount(range::peak_to(wire, index as i8)))])
+    } else if volts_over {
+        ("Overload", vec![format!("peaks over {volts} V")])
+    } else if r.status.contains(Status::UNCAL) {
+        ("Uncalibrated", vec!["Settings > Calibration".into()])
     } else {
         ("", Vec::new())
     };
+    t.why = why.to_string();
+    t.means = means;
     t
 }
 
@@ -775,6 +859,9 @@ pub fn trust(r: &Reading, rate: Rate, model: model::Model, warmup: WarmupState) 
 pub fn trust_own(r: &Reading, rate: Rate, model: model::Model, warmup: WarmupState, own: Option<(f64, f64)>) -> Trust {
     if r.status.contains(Status::UNDERRANGE) {
         return Trust::not("Too small", "below what this range measures");
+    }
+    if r.overload && r.status.contains(Status::UNSTEADY) {
+        return Trust::not("Unsteady input", "it changes below 20 Hz");
     }
     if r.overload {
         return Trust::not("Overload", "");
@@ -988,7 +1075,7 @@ mod power_tests {
         let t = power_text(&reading(Function::DcPower, 3, 0.4247, DC, Status::NONE), Rate::Medium);
         assert_eq!((t.volts, t.amps), (("5.02".into(), "V".into()), ("84.60".into(), "mA".into())));
         assert_eq!(t.shape, "-120.00", "the widest: 120 mA with its sign");
-        assert_eq!((t.pf.as_str(), t.va.as_str(), t.why), ("", "", ""), "DC power: no power factor");
+        assert_eq!((t.pf.as_str(), t.va.as_str(), t.why.as_str()), ("", "", ""), "DC power: no power factor");
         // Slow: a digit more
         let t = power_text(&reading(Function::DcPower, 3, 0.4247, DC, Status::NONE), Rate::Slow);
         assert_eq!((t.volts.0.as_str(), t.amps.0.as_str()), ("5.020", "84.600"));
@@ -996,6 +1083,19 @@ mod power_tests {
         let t = power_text(&reading(Function::AcPower, 3, 0.47, AC, Status::NONE), Rate::Medium);
         assert_eq!((t.volts.0.as_str(), t.amps.0.as_str(), t.shape.as_str()), ("12.00", "45.00", "120.00"));
         assert_eq!((t.pf.as_str(), t.va.as_str()), ("PF 0.870", "0.540 VA"));
+    }
+
+    /// Nominal zeros and scales: the numbers stay, with the word for it; another reason comes first.
+    #[test]
+    fn power_without_its_calibration_says_so() {
+        let t = power_text(&reading(Function::DcPower, 3, 0.4247, DC, Status::UNCAL), Rate::Medium);
+        assert_eq!(t.text(), "5.02 V | 84.60 mA | Uncalibrated | Settings > Calibration");
+        let t = power_text(&reading(Function::AcPower, 3, 0.47, AC, Status::UNCAL), Rate::Medium);
+        assert_eq!(t.text(), "12.00 V | 45.00 mA | PF 0.870 | 0.540 VA | Uncalibrated | Settings > Calibration");
+        let over = PowerParts { amps: 0.15, ..DC };
+        let flags = Status::OVERLOAD | Status::UNCAL;
+        let t = power_text(&reading(Function::DcPower, 3, f64::NAN, over, flags), Rate::Medium);
+        assert_eq!(t.text(), "5.02 V | OL mA | Overload | amps over 120 mA");
     }
 
     #[test]
@@ -1018,22 +1118,37 @@ mod power_tests {
         // a load the rebuild cannot follow: DC keeps its means, AC loses its RMS and the power factor
         let flags = Status::OVERLOAD | Status::UNSTEADY;
         let t = power_text(&reading(Function::DcPower, 3, 0.43, DC, flags), Rate::Medium);
-        assert_eq!((t.volts.0.as_str(), t.amps.0.as_str(), t.why), ("5.02", "84.60", "Unsteady load"));
+        assert_eq!((t.volts.0.as_str(), t.amps.0.as_str(), t.why.as_str()), ("5.02", "84.60", "Unsteady load"));
         assert_eq!(t.means, ["it changes at 7 to 12 Hz"]);
         let t = power_text(&reading(Function::AcPower, 3, 0.47, AC, flags), Rate::Medium);
         assert_eq!((t.volts.0.as_str(), t.amps.0.as_str(), t.pf.as_str(), t.va.as_str()), ("---", "---", "", ""));
         // the amps past their range's limit
         let over = PowerParts { amps: 0.15, ..DC };
         let t = power_text(&reading(Function::DcPower, 3, f64::NAN, over, Status::OVERLOAD), Rate::Medium);
-        assert_eq!((t.volts.0.as_str(), t.amps.0.as_str(), t.why), ("5.02", "OL", "Overload"));
+        assert_eq!((t.volts.0.as_str(), t.amps.0.as_str(), t.why.as_str()), ("5.02", "OL", "Overload"));
         assert_eq!(t.means, ["amps over 120 mA"]);
         let t = power_text(&reading(Function::DcPower, 2, f64::NAN, over, Status::OVERLOAD), Rate::Medium);
         assert_eq!(t.means, ["amps over 12 mA"]);
+        // set by hand, once the front end is off it: what flows
+        let off = Status::OVERLOAD | Status::OFF_RANGE;
+        let t = power_text(&reading(Function::DcPower, 3, 0.75, over, off), Rate::Medium);
+        assert_eq!((t.volts.0.as_str(), t.amps.0.as_str(), t.why.as_str()), ("5.02", "OL", "Overload"));
+        assert_eq!(t.means, ["amps over 120 mA", "now 150 mA"]);
         // the volts past the path's 40 V
         let high = PowerParts { volts: 41.0, ..DC };
         let flags = Status::OVERLOAD | Status::SATURATED;
         let t = power_text(&reading(Function::DcPower, 3, f64::NAN, high, flags), Rate::Medium);
-        assert_eq!((t.volts.0.as_str(), t.why), ("OL", "Overload"));
+        assert_eq!((t.volts.0.as_str(), t.why.as_str()), ("OL", "Overload"));
         assert_eq!(t.means, ["volts over 40 V"]);
+        // peaks past the converter, the values within: a load that draws pulses, a ripple on the volts
+        for (index, line) in [(3, "peaks over 250 mA"), (4, "peaks over 7.5 A")] {
+            let flags = Status::OVERLOAD | Status::PEAKS_OVER;
+            let t = power_text(&reading(Function::DcPower, index, 0.43, DC, flags), Rate::Medium);
+            assert_eq!((t.volts.0.as_str(), t.amps.0.as_str(), t.why.as_str()), ("5.02", "OL", "Overload"));
+            assert_eq!(t.means, [line]);
+        }
+        let t = power_text(&reading(Function::DcPower, 3, 0.43, DC, Status::OVERLOAD), Rate::Medium);
+        assert_eq!((t.volts.0.as_str(), t.amps.0.as_str(), t.why.as_str()), ("OL", "84.60", "Overload"));
+        assert_eq!(t.means, ["peaks over 40 V"]);
     }
 }

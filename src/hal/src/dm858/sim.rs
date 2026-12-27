@@ -16,8 +16,9 @@
 //! - one result register: a conversion not fetched before the next one lands is lost;
 //! - the converter's rail: a value beyond it reads as the rail, flagged saturated;
 //! - counter gates that end on a whole input cycle (the HY3131's counter is reciprocal), and no signal when none
-//!   comes;
-//! - the thermocouple's cold-junction phases, during which the converter reads the junction and no EMF.
+//!   comes, or none that its input range counts;
+//! - a thermocouple's EMF against its cold junction, whose temperature comes with every conversion;
+//! - a die probe, which pauses the converter.
 //!
 //! Every conversion carries its truth: the input's mean over the aperture, and whether the configuration had settled
 //! for all the input the conversion holds. The input is set per function, as if each had its own source.
@@ -25,6 +26,7 @@
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 
+use super::counter::{self, Count, Fit, Look};
 use super::frontend::{
     AdRaw, Config, Configured, ConvFlags, Conversion, Converter, Debug, DebugReply, FrontEndError, Poll, PowerCounts,
     PowerParts, Timing, Truth, WireFunction, WireRate,
@@ -46,8 +48,6 @@ pub const SIM_POWER_RATIO: f64 = 3.033;
 pub const SIM_POWER_VOLTS_COUNTS: f64 = 6_247.0;
 pub const SIM_POWER_ZEROS: [f64; 7] = [12.0, 25.0, 60.0, 147.0, 2_206.0, 174.0, 171.0];
 pub const SIM_POWER_VOLTS_ZERO: f64 = 240.0;
-/// A counter gate without a whole input cycle this long after its end reports no signal.
-const NO_SIGNAL_NS: u64 = 1_000 * MS;
 /// The calibration id the simulator reports: its values need none.
 const SIM_CAL: u32 = 0x5157;
 /// How long a die probe pauses the simulated converter.
@@ -57,10 +57,12 @@ pub const PROBE_NS: u64 = 150 * MS;
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Change {
     Input(WireFunction, f64),
+    Level(f64),
     ColdJunction(f64),
     Noise(f64),
     Die(Option<f64>),
     SenseOpen(bool),
+    Calibrated(bool),
 }
 
 /// A handle on a simulator's inputs for another thread (the simulator itself runs in the core's): a change takes
@@ -80,6 +82,11 @@ impl SimRemote {
         }
     }
 
+    /// The level of frequency's and period's signal ([`SimConverter::set_level`]).
+    pub fn set_level(&self, volts: f64) {
+        self.push(Change::Level(volts));
+    }
+
     pub fn set_cold_junction(&self, c: f64) {
         self.push(Change::ColdJunction(c));
     }
@@ -93,9 +100,14 @@ impl SimRemote {
         self.push(Change::Die(c));
     }
 
-    /// Sense LO unwired: DC power with its volts at the load finds no drop it can trust.
+    /// Sense HI unwired: DC power with its volts at the load finds no drop it can trust.
     pub fn set_sense_open(&self, open: bool) {
         self.push(Change::SenseOpen(open));
+    }
+
+    /// Whether the meter has its calibration: without it every conversion comes from a nominal scale, and says so.
+    pub fn set_calibrated(&self, yes: bool) {
+        self.push(Change::Calibrated(yes));
     }
 
     fn push(&self, c: Change) {
@@ -228,7 +240,9 @@ struct Gate {
     aperture: u64,
     value: f64,
     truth: f64,
-    flags: ConvFlags,
+    /// frequency and period: the hertz counted, none without a signal the range counts, and the range asked for
+    hz: Option<f64>,
+    fit: Fit,
 }
 
 /// The simulated front end.
@@ -252,17 +266,23 @@ pub struct SimConverter {
     index: u64,
     inputs: [f64; 14],
     cold_junction: f64,
+    /// frequency's and period's signal: a sine of so many volts RMS, and what the front end makes of it
+    level: f64,
+    level_seen: counter::Input,
     duty: f64,
     hum: Option<Hum>,
     noise: f64,
     /// every this many conversions one is PEAKS_OVER (0: none)
     peaks_every: u64,
+    /// how far from zero the current goes, where told ([`Self::set_current`])
+    peak: Option<f64>,
     /// the converter chip's temperature a die probe reads (none: no die sensor), and a probe's result with the time it
     /// is there
     die: Option<f64>,
     die_found: Option<(u64, f64)>,
-    /// Sense LO unwired (DC power with its volts at the load); the simulated load has no current path to drop
+    /// Sense HI unwired (DC power with its volts at the load); the simulated load has no current path to drop
     sense_open: bool,
+    calibrated: bool,
     seen: Log,
     truth: Log,
     /// Ideal: every conversion not yet fetched; Dm858: the result register
@@ -300,13 +320,17 @@ impl SimConverter {
             index: 0,
             inputs: [0.0; 14],
             cold_junction: 25.0,
+            level: 0.05,
+            level_seen: counter::Input::new(0),
             duty: 50.0,
             hum: None,
             noise: 0.0,
             peaks_every: 0,
+            peak: None,
             die: None,
             die_found: None,
             sense_open: false,
+            calibrated: true,
             seen: Log::new(0.0),
             truth: Log::new(0.0),
             queue: VecDeque::new(),
@@ -338,20 +362,34 @@ impl SimConverter {
     pub fn set_input(&mut self, function: WireFunction, value: f64, now_ns: u64) {
         self.advance(now_ns);
         self.inputs[function as usize] = value;
+        if matches!(function, WireFunction::Dci | WireFunction::Aci) {
+            self.peak = None;
+        }
         if self.feeds(function) {
             self.retarget();
         }
     }
 
-    /// The power functions' volts and amps: DC power the DC volts' and current's inputs, AC power the AC ones' (their
-    /// RMS, in phase).
+    /// The current from `now_ns` on, whole: its DC `mean`, the RMS of its AC part `ac` and the `peak` it reaches from
+    /// zero. DC current and DC power read the mean, AC current the AC part, AC power both; the conversions of AC
+    /// current and power carry the peak, PEAKS_OVER where the range's converter does not take it (`range::peak_to`).
+    pub fn set_current(&mut self, mean: f64, ac: f64, peak: f64, now_ns: u64) {
+        self.set_input(WireFunction::Dci, mean, now_ns);
+        self.set_input(WireFunction::Aci, ac, now_ns);
+        self.peak = Some(peak);
+    }
+
+    /// The power functions' volts and amps: DC power the DC volts' and current's inputs, AC power the AC volts' and
+    /// the RMS of both currents' (in phase).
     fn power_inputs(&self) -> Option<(f64, f64)> {
         let (v, i) = match self.cfg.function {
             WireFunction::DcPower => (WireFunction::Dcv, WireFunction::Dci),
             WireFunction::AcPower => (WireFunction::Acv, WireFunction::Aci),
             _ => return None,
         };
-        Some((self.inputs[v as usize], self.inputs[i as usize]))
+        let amps = self.inputs[i as usize];
+        let dc = if i == WireFunction::Aci { self.inputs[WireFunction::Dci as usize] } else { 0.0 };
+        Some((self.inputs[v as usize], if dc == 0.0 { amps } else { amps.hypot(dc) }))
     }
 
     /// The power functions' counts as the stock front end's watch gives them (`Debug::PowerCounts`): the inputs over
@@ -362,7 +400,7 @@ impl SimConverter {
         let range = self.cfg.range.max(0);
         // (no edits: the factory's points alone)
         let chip = super::calibration::UserCal::default();
-        let aci = super::calibration::power_cal(range, super::model::model(), &chip)
+        let aci = super::calibration::power_cal(range, &chip)
             .map_or(range::full_scale(WireFunction::Aci, range) / 100_000.0, |c| c.amps_per_count);
         let ratio = if super::stock_config::power_drops_ad2rg(range) { SIM_POWER_RATIO } else { 1.0 };
         Some(PowerCounts {
@@ -379,7 +417,7 @@ impl SimConverter {
         f == self.cfg.function
             || match self.cfg.function {
                 WireFunction::DcPower => matches!(f, WireFunction::Dcv | WireFunction::Dci),
-                WireFunction::AcPower => matches!(f, WireFunction::Acv | WireFunction::Aci),
+                WireFunction::AcPower => matches!(f, WireFunction::Acv | WireFunction::Aci | WireFunction::Dci),
                 _ => false,
             }
     }
@@ -395,6 +433,12 @@ impl SimConverter {
         if self.cfg.function == WireFunction::Sensor {
             self.retarget();
         }
+    }
+
+    /// The level of frequency's and period's signal, volts RMS of a sine (50 mV until set): the range it asks for. A
+    /// gate takes it when it starts.
+    pub fn set_level(&mut self, volts: f64) {
+        self.level = volts;
     }
 
     /// The counter input's duty cycle in percent.
@@ -525,9 +569,7 @@ impl SimConverter {
     /// converter); none where no points decode the function, or for no value.
     fn count_of(&self, v: f64) -> Option<f64> {
         let user = super::calibration::UserCal::default();
-        v.is_finite()
-            .then(|| super::calibration::count_for(self.cfg.function, self.cfg.range, v, super::model::model(), &user))
-            .flatten()
+        v.is_finite().then(|| super::calibration::count_for(self.cfg.function, self.cfg.range, v, &user)).flatten()
     }
 
     /// A conversion ending at `e`.
@@ -545,6 +587,13 @@ impl SimConverter {
         if self.peaks_every > 0 && self.index.is_multiple_of(self.peaks_every) {
             flags.insert(ConvFlags::PEAKS_OVER);
         }
+        let takes = range::peak_to(self.cfg.function, self.cfg.range);
+        // (what the meter's conversions say of it: at least that, the converter's doubts off)
+        let (offset, noise) = range::peak_doubt(self.cfg.range);
+        let offset = if self.cfg.function == WireFunction::Aci { offset } else { 0.0 };
+        let mean = self.inputs[WireFunction::Dci as usize].abs();
+        let peak = self.peak.filter(|_| takes.is_finite());
+        let seen = peak.map(|p| (mean - offset).max(0.0) + (p - mean - noise).max(0.0));
         let rail = self.rail();
         let power = self.power_inputs().map(|(volts, amps)| {
             // the watts with their noise, the amps carrying it
@@ -558,6 +607,9 @@ impl SimConverter {
         if self.cfg.function == WireFunction::DcPower && self.cfg.power_sense && self.sense_open {
             flags.insert(ConvFlags::SENSE_OPEN);
         }
+        if !self.calibrated {
+            flags.insert(ConvFlags::UNCAL);
+        }
         if let Some(p) = power {
             // the amps' converter runs out, not the watts'
             let amps = if p.amps_rms.is_finite() { p.amps_rms } else { p.amps };
@@ -567,6 +619,10 @@ impl SimConverter {
         } else if self.profile == Profile::Dm858 && v.abs() > rail {
             v = rail.copysign(v);
             flags.insert(ConvFlags::SATURATED);
+        }
+        // (a current whose mean is over already says so)
+        if peak.is_some_and(|p| p > takes) && !flags.contains(ConvFlags::SATURATED) {
+            flags.insert(ConvFlags::PEAKS_OVER);
         }
         match self.cfg.function {
             WireFunction::Cont if v > 1200.0 => flags.insert(ConvFlags::OVERLOAD),
@@ -585,6 +641,7 @@ impl SimConverter {
             flags,
             aux,
             power,
+            peak: seen,
             count: self.count_of(v),
             truth: Some(truth),
         }
@@ -592,30 +649,65 @@ impl SimConverter {
 
     /// The counter gate that starts at `s`.
     fn start_gate(&mut self, s: u64) -> Gate {
-        let len = ticks_ns(self.grid.ticks);
+        let mut len = ticks_ns(self.grid.ticks);
         let u = self.inputs[self.cfg.function as usize];
         match self.cfg.function {
             WireFunction::Cap => {
                 let value = u + self.noise_sample();
-                Gate { end: s + len, aperture: len, value, truth: u, flags: ConvFlags::NONE }
+                Gate { end: s + len, aperture: len, value, truth: u, hz: None, fit: Fit::Here }
             }
             f => {
                 let period = f == WireFunction::Period;
                 let hz = if period { 1.0 / u } else { u };
-                if hz.is_finite() && hz > 0.0 {
-                    // the gate opens on an edge and closes on the first edge after its length: whole cycles
-                    let first = (s as f64 * 1e-9 * hz).ceil() / hz;
+                let signal = hz.is_finite() && hz > 0.0;
+                let look = Look::sine(self.cfg.range, if signal { self.level } else { 0.0 });
+                // what the counter and the looks say (`counter::Input`), gate after gate until it tells a reading
+                let (mut from, mut over, mut t) = (s, s, s);
+                let mut look_at = if self.level_seen.is_new() { s } else { s + counter::LOOK_NS };
+                loop {
+                    // a gate opens on an edge and closes on the first edge after its length: whole cycles
+                    let counts = signal && self.level_seen.passes(self.level);
+                    let first = (from as f64 * 1e-9 * hz).ceil() / hz;
                     let n = (len as f64 * 1e-9 * hz).ceil().max(1.0);
                     let end = ((first + n / hz) * 1e9).round() as u64;
-                    if end <= s + len + NO_SIGNAL_NS {
-                        let ticks = (n / hz * SYSCLK_HZ as f64).round().max(1.0);
-                        let value = if period { ticks / (n * SYSCLK_HZ as f64) } else { n * SYSCLK_HZ as f64 / ticks };
-                        let aperture = (n / hz * 1e9).round() as u64;
-                        return Gate { end, aperture, value, truth: u, flags: ConvFlags::NONE };
+                    // (asked every 10 ms, as the meter's front end is)
+                    let next = look_at.min(t + 10_000_000);
+                    let done = counts && end <= next;
+                    t = if done { end } else { next };
+                    let looks = !done && t == look_at;
+                    let ticks = (n / hz * SYSCLK_HZ as f64).round().max(1.0);
+                    let gate = if done {
+                        let high = (ticks * self.duty / 100.0) as u32;
+                        counter::Gate::Done(Count { cycles: n as u32, high, ticks: ticks as u32 })
+                    } else if self.level_seen.is_new() {
+                        counter::Gate::Void
+                    } else if counts && t as f64 * 1e-9 >= first {
+                        counter::Gate::Running
+                    } else {
+                        counter::Gate::Waiting
+                    };
+                    let next = self.level_seen.step(gate, t - from, len, looks.then_some(look));
+                    if looks {
+                        look_at += counter::LOOK_NS;
+                    }
+                    if done && len == ticks_ns(self.grid.ticks) {
+                        over = t;
+                    }
+                    if let Some(start) = next.start {
+                        from = t;
+                        len = ticks_ns(start.ticks.unwrap_or(self.grid.ticks));
+                    }
+                    if let Some((count, fit)) = next.tell {
+                        let Some(count) = count else {
+                            return Gate { end: t, aperture: t - s, value: f64::NAN, truth: u, hz: None, fit };
+                        };
+                        let hertz = count.hz(SYSCLK_HZ as f64);
+                        let value = if period { 1.0 / hertz } else { hertz };
+                        // (since the start of its gate: a count may have waited for a look)
+                        let aperture = ticks_ns(count.ticks.into()) + (t - over);
+                        return Gate { end: t, aperture, value, truth: u, hz: Some(hz), fit };
                     }
                 }
-                let wait = len + NO_SIGNAL_NS;
-                Gate { end: s + wait, aperture: wait, value: f64::NAN, truth: u, flags: ConvFlags::NO_SIGNAL }
             }
         }
     }
@@ -639,7 +731,9 @@ impl SimConverter {
                         self.retarget();
                     }
                 }
+                Change::Level(v) => self.level = v,
                 Change::SenseOpen(open) => self.sense_open = open,
+                Change::Calibrated(yes) => self.calibrated = yes,
                 Change::ColdJunction(c) => {
                     self.cold_junction = c;
                     if self.cfg.function == WireFunction::Sensor {
@@ -657,6 +751,17 @@ impl SimConverter {
         self.now = now;
         if Self::is_counter(self.cfg.function) {
             while let Some(g) = self.gate.filter(|g| g.end <= now) {
+                let mut flags = ConvFlags::NONE;
+                if self.cfg.function != WireFunction::Cap {
+                    if g.hz.is_none() && g.fit != Fit::Over {
+                        flags.insert(ConvFlags::NO_SIGNAL);
+                    }
+                    match g.fit {
+                        Fit::Here => {}
+                        Fit::Over => flags.insert(ConvFlags::RANGE_UP),
+                        Fit::Under => flags.insert(ConvFlags::RANGE_DOWN),
+                    }
+                }
                 let c = Conversion {
                     epoch: self.epoch,
                     index: self.index,
@@ -664,10 +769,10 @@ impl SimConverter {
                     aperture_ns: g.aperture,
                     value: g.value,
                     code: 0,
-                    flags: g.flags,
-                    aux: (self.cfg.function != WireFunction::Cap && !g.flags.contains(ConvFlags::NO_SIGNAL))
-                        .then_some(self.duty as f32),
+                    flags,
+                    aux: g.hz.map(|_| self.duty as f32),
                     power: None,
+                    peak: None,
                     count: self.count_of(g.value),
                     truth: Some(Truth { value: g.truth, settled: g.end.saturating_sub(g.aperture) >= self.t_settled }),
                 };
@@ -730,7 +835,8 @@ impl Converter for SimConverter {
         self.advance(now_ns);
         self.lost = lost;
         let now = self.now;
-        let was_counter = Self::is_counter(self.cfg.function);
+        let was = self.cfg.function;
+        let was_counter = Self::is_counter(was);
         self.epoch += 1;
         self.index = 0;
         self.queue.clear();
@@ -742,7 +848,9 @@ impl Converter for SimConverter {
         let ticks = timing::period_ticks(&cfg);
         if Self::is_counter(cfg.function) {
             self.grid = Grid { t0: now, ticks, next: 0 };
-            self.gate = Some(self.start_gate(now));
+            let level = matches!(was, WireFunction::Freq | WireFunction::Period);
+            self.level_seen = if level { self.level_seen.on(cfg.range) } else { counter::Input::new(cfg.range) };
+            self.gate = Some(self.start_gate(self.t_settled));
         } else if self.profile == Profile::Ideal || was_counter || ticks != self.grid.ticks {
             // a new period restarts the converter; the same one runs on through the configure
             self.grid = Grid { t0: now, ticks, next: 0 };
@@ -1010,27 +1118,28 @@ mod tests {
         let mut s = SimConverter::new(Profile::Dm858, 1);
         s.set_input(WireFunction::Freq, 1000.0, 0);
         s.configure(cfg(WireFunction::Freq, 0, WireRate::Medium), 0).unwrap();
-        let got = run(&mut s, 0, 1_000 * MS, MS);
+        let got = run(&mut s, 0, 1_500 * MS, MS);
         assert!(got.len() >= 8);
-        for c in &got {
+        // (the first one waits for a look at the input after it)
+        for c in &got[1..] {
             assert!((c.value - 1000.0).abs() < 1000.0 * 1e-5, "{}", c.value);
             assert_eq!(c.aperture_ns, 100 * MS, "100 whole cycles of 1 kHz");
             assert_eq!(c.aux, Some(50.0));
         }
         // 3.3 Hz: a 100 ms gate waits for a whole cycle
-        s.set_input(WireFunction::Freq, 3.3, 1_000 * MS);
-        s.configure(cfg(WireFunction::Freq, 0, WireRate::Medium), 1_000 * MS).unwrap();
-        let c = run(&mut s, 1_000 * MS, 3_000 * MS, MS)[0];
+        s.set_input(WireFunction::Freq, 3.3, 1_500 * MS);
+        s.configure(cfg(WireFunction::Freq, 0, WireRate::Medium), 1_500 * MS).unwrap();
+        let c = run(&mut s, 1_500 * MS, 5_000 * MS, MS)[1];
         assert!((c.aperture_ns as f64 * 1e-9 - 1.0 / 3.3).abs() < 1e-6 && (c.value - 3.3).abs() < 1e-5);
         // nothing at the input: no signal, not 0 Hz
-        s.set_input(WireFunction::Freq, 0.0, 3_000 * MS);
-        s.configure(cfg(WireFunction::Freq, 0, WireRate::Medium), 3_000 * MS).unwrap();
-        let c = run(&mut s, 3_000 * MS, 5_000 * MS, MS)[0];
+        s.set_input(WireFunction::Freq, 0.0, 5_000 * MS);
+        s.configure(cfg(WireFunction::Freq, 0, WireRate::Medium), 5_000 * MS).unwrap();
+        let c = run(&mut s, 5_000 * MS, 7_000 * MS, MS)[0];
         assert!(c.flags.contains(ConvFlags::NO_SIGNAL) && c.value.is_nan() && c.aux.is_none());
         // a period reads seconds
-        s.set_input(WireFunction::Period, 1e-3, 5_000 * MS);
-        s.configure(cfg(WireFunction::Period, 0, WireRate::Fast), 5_000 * MS).unwrap();
-        let c = run(&mut s, 5_000 * MS, 5_200 * MS, MS)[0];
+        s.set_input(WireFunction::Period, 1e-3, 7_000 * MS);
+        s.configure(cfg(WireFunction::Period, 0, WireRate::Fast), 7_000 * MS).unwrap();
+        let c = run(&mut s, 7_000 * MS, 7_400 * MS, MS)[0];
         assert!((c.value - 1e-3).abs() < 1e-8, "{}", c.value);
     }
 

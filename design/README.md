@@ -21,7 +21,7 @@ then open <http://127.0.0.1:8858/design/demo/>. Nothing is installed and nothing
   program* plays one connected over SCPI (REMOTE, a lockout, the display off, asking where the meter is), and *SHIFT
   key* is the panel's LOCAL then.
 - The limit test is the section's Limits tab: its lamp fills once a verdict has held for the steady time, which counts
-  a part. Its sounds (Settings > Measurement) play in the browser as the meter plays them on its buzzer, once the page
+  a part. Its sounds (Settings > Sound) play in the browser as the meter plays them on its buzzer, once the page
   has had a first click; the side panel lists what was heard. *Signal: Probing* moves the reading in and out of the
   limits as probes on parts do.
 - *Signal: Flicker at 8 Hz* is a load whose power changes where the power functions cannot follow it: DC and AC power
@@ -35,13 +35,17 @@ then open <http://127.0.0.1:8858/design/demo/>. Nothing is installed and nothing
 |---|---|
 | `palettes.js` | the palettes: each a set of colours by what they are for |
 | `sim.js` | the simulated meter: functions, ranges, a signal, readings at the rate's pace, statistics, a 2ND measurement, power's volts and amps and its energy |
-| `screen.js` | the screen's markup from the meter's state: the rail, the reading card, the section with its tabs, the function keys, the lists, the curtain |
+| `screen.js` | the screen's markup from the meter's state: the rail, the reading card, the section with its tabs, the function keys, the lists, the curtain, the settings with Help's words and the keyboards, the power menu |
 | `live.js` | the loop: fills the screen's hooks every frame, draws the charts, handles the buttons, the curtain and the gestures |
 | `qr.js` | the QR code of the curtain's Network pane |
-| `cal.js` | the settings' Calibration section: the factory's points and the user's over them, the guided step that measures a point, the export |
+| `cal.js` | the settings' Calibration section: each range's values with the factory's points and the user's measurements, the popup that measures one, power's steps, the export |
 | `caldata.js` | the factory calibration it shows: the points of the files in `kernel/sunxi/caldata` (made by the snippet below) |
+| `usens.js` | the user's sensors: their pages, the curve, a point's popup |
+| `helpdraw.js` | Help's circuits for current and power |
+| `files.js` | the USB stick's files: the list, its order, a file's menu |
+| `pickers.js` | the date's and the time's pickers |
 | `demo.css`, `index.html` | the styles and the page |
-| `icons/` | the status and curtain icons, 16 px, one colour |
+| `icons/` | the status, curtain, settings and file icons, each in one colour |
 | `../help/binding-posts.svg` | the meter's binding posts - the sense pair over the current jack and the input - for help pages; each post an id to light |
 
 ## The design, in short
@@ -71,8 +75,6 @@ is rounded, which places it has and what its specification is come from the meas
 - the trend's value scale takes three to six round steps, and its times share one unit;
 - a frequency and a period have no bar graph: their duty cycle and pulse width stand in its place.
 
-The curtain is designed here and not yet built in the firmware.
-
 ## The calibration data
 
 `demo/caldata.js` holds the points of `kernel/sunxi/caldata/cali_*_*.cal` (records of 24 bytes: u32 function, u32
@@ -82,10 +84,12 @@ range, f64 count, f64 reference, little-endian). From the repository's root
 python3 - <<'EOF'
 import glob, json, os, re, struct
 out = {}
-for p in sorted(glob.glob("kernel/sunxi/caldata/cali_*_*.cal"), key=lambda s: [int(x) for x in re.findall(r"\d+", os.path.basename(s))]):
-    f, r = re.findall(r"\d+", os.path.basename(p))
+numbers = lambda p: re.findall(r"\d+", os.path.basename(p))
+for p in sorted(glob.glob("kernel/sunxi/caldata/cali_*_*.cal"), key=lambda p: [int(x) for x in numbers(p)]):
+    f, r = numbers(p)
     b = open(p, "rb").read()
-    out[f"{f}_{r}"] = [[round(c, 3), v] for c, v in (struct.unpack_from("<IIdd", b, o)[2:] for o in range(0, len(b) - 23, 24))]
+    points = (struct.unpack_from("<IIdd", b, o)[2:] for o in range(0, len(b) - 23, 24))
+    out[f"{f}_{r}"] = [[round(c, 3), v] for c, v in points]
 print("\n".join(f"  '{k}': {json.dumps(v, separators=(',', ':'))}," for k, v in out.items()))
 EOF
 ```

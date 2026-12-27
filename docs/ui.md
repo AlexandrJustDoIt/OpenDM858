@@ -23,11 +23,13 @@ how to add a screen, the fonts, and the scripts that test it.
   | `grid.slint` | the screen's grid: the edges, the gaps, the twelve key columns, the sizes of a button and a card |
   | `rail.slint`, `keys.slint` | the rail along the top (RUN/HOLD, SINGLE, range, rate, the curtain's handle with what is connected either side of it, REL - on zeroed on the reading on show, or off; a switch of its own that stays on beside MIN, MAX and AVERAGE (they then show the relative readings) and on AUTO, while dB and dBm turn it off - MATH - a list under it of the calculations the read-out shows (as the DM858 defines them, [dm858-protocols.md](dm858-protocols.md#calculations)); on while one is; off on AUTO - and the settings: those three at the rail's right end, the slot beside the handle empty) and the function keys along the bottom |
   | `curtain.slint` | the curtain: the sheet with its tiles, the brightness, the messages or a status tile's details, and its own handle |
-  | `reading.slint`, `readout.slint` | the reading card: the value in its cells, its unit, its specification, the limit test, the bar graph |
-  | `section.slint` | the section under the reading: its tabs, and the trend, the histogram, the statistics, the power functions' energy and the 2ND measurement on one frame |
+  | `reading.slint`, `readout.slint` | the reading card: the value in its cells, its unit, its specification, the bar graph with the limits on it |
+  | `section.slint` | the section under the reading: its tabs, and the trend, the histogram, the statistics, the limit test, the power functions' energy, what SENSOR reads by and the 2ND measurement on one frame |
   | `settings.slint` | the settings: the column of sections, the open one's cards and rows, the bar of changes not applied, and a list that hangs under a row's button |
   | `overlays.slint` | the lists of the rail and the curtain, the popup of a newer release, the power key's menu, the toast |
   | `pages.slint` | the screens in the body (Functions, 2ND), the install question, the keyboards |
+  | `measure.slint`, `point.slint`, `pickers.slint` | the popups over the settings: the calibration's measurement, a point of a user's sensor, the date and the time |
+  | `connections.slint`, `circuit.slint` | the wirings: the posts with the leads to a part, and the circuits Help shows for current and power |
   | `widgets.slint` | the button (`Btn`), text on a baseline, a number hung on a scale's mark, the mark of a list that scrolls |
   | `icons.slint` | the icons: the function keys' symbols, the status glyphs, the chevrons, the limit test's marks, the settings' sections' and the keyboard's backspace, the curtain's tiles' and messages' - drawn once into one image, of which the screen shows pieces (`Icon`) |
   | `fonts/` | Roboto (Apache 2.0), DSEG7 Classic and OpenDM858 Segments (SIL OFL), with their licences |
@@ -65,43 +67,50 @@ the keys'. A button is 34 px high on the rail and 44 px in the content, and take
   sign cell, the places its range and rate give it ([resolution.md](resolution.md)), leading places blank. It never
   rescales and never shifts. Beside it the specification the data sheet gives the reading
   ([accuracy.md](accuracy.md)), with what the figure is made of under it - or, in its place and in the warning
-  colour, why there is none: warming up, settling after a switch to a DC volts range from 10 V up, uncalibrated or
-  beyond the calibration points, overload, no specification. The power functions have no specification: in its place
+  colour, why there is none: warming up, settling after a switch to DC volts from 10 V up or to DC current, uncalibrated
+  or beyond the calibration points, overload, no specification. The power functions have no specification: in its place
   stand what the watts came from - the volts and the amps (DC power's means, AC power's RMS), right-aligned on one
   edge, the amps in their range's places, the volts in those of the path's 40 V - and under them AC power's power
   factor and apparent power. A reading without a number says why there instead, and shows nothing derived from it:
   "Overload" with the part past its limit (OL in its line: the amps over their range, or the volts over 40 V), or
   "Unsteady load" for a load that changes at 7 to 12 Hz, where the converters' rebuild cannot follow it: DC power
   keeps its means, which the converters measure whatever the load does; AC power loses its RMS, which come from the
-  same rebuild.
+  same rebuild. Power without a calibration of its own keeps its numbers, with "Uncalibrated" under them and where to
+  measure it. In AC volts "Unsteady input" stands there for a signal slower than 20 Hz that the RMS converter cannot
+  follow (from 13 Hz down).
   In DC volts, at its foot, the
   input impedance in effect: 10 MOhm on 100 mV and 1 V (the divider; more than 10 GOhm with Measurement > Input
   impedance), 11.2 MOhm from 10 V up; over it, in the warning colour, "Peaks over range" when the reading is OL for
-  its peaks, not its value: the input swings past where the 100 mV range's amplifier clips - and in AC volts, alone,
-  when a wave's crest runs AD2 to its rail ([dm858-measurement.md](dm858-measurement.md)). While dB is on, SET 0 dB
-  stands at the foot: it makes the level on show the dB reference, so it reads 0 dB (Measurement's dB reference
-  follows), and the one line over it is the warning, else the input impedance. Resistance has 4W there, lit while it
+  its peaks, not its value: the input swings past where the 100 mV range's amplifier clips - and in AC volts and AC
+  current, alone, when a wave's crest runs AD2 to its rail ([dm858-measurement.md](dm858-measurement.md)), as in
+  frequency and period, over the other value, when the input's volts are over their range. Power says it in its
+  column, with the limit: "peaks over 250 mA". In DC and AC current the same line says "Too much current: 150 mA" once
+  the front end is off the shunt of a range set by hand, and over 7 A the time left, "Over 7 A: switch off in 24 s"
+  ([components/FrontEnd.md](components/FrontEnd.md#too-much-current)); power says both in its column. While dB is on,
+  SET 0 dB stands at the foot: it
+  makes the level on show the dB reference, so it reads 0 dB (Measurement's dB reference follows), and the one line
+  over it is the warning, else the input impedance. Resistance has 4W there, lit while it
   reads 4-wire; a tap switches between 2-wire and 4-wire. DC power has SENSE at the foot right of its column, lit while
-  the volts are read at the load through Sense LO
+  the volts are read at the load through Sense HI
   ([components/DCPower.md](components/DCPower.md#the-volts-at-the-load)); a tap switches, and the meter keeps it.
-  With Sense LO open the volts and the watts have no number: "Sense LO open", and under it what to do. Frequency and
+  With Sense HI open the volts and the watts have no number: "Sense HI open", and under it what to do. Frequency and
   period are one measurement, the counter's: the one that is not the reading stands there, at the specification's size -
   the period beside a frequency, the frequency beside a period - and a tap makes it the reading. The
   limit test is a tab of the section (below); the rail has no TRIGGER
   (RUN, SINGLE and HOLD are there; the panel's TRIG key takes one reading, as SINGLE does). Across the card's foot
   the bar graph: continuous, from zero to the newest conversion, the limits as lines on it. Its scale runs to where
-  the range overloads; the DC and AC volt 100 mV and 1 V ranges' run on to the 140 % they show when set by hand, that
-  last part in the track's darker shade and the fill orange there. On an overload the whole track is red - and for
+  the range overloads; those of DC volts to 10 V and AC volts to 1 V run on to the 140 % they show when set by hand,
+  that last part in the track's darker shade and the fill orange there. On an overload the whole track is red - and for
   300 ms after a conversion with peaks over its range, so the conversions between a clipped swing's peaks, which
   look sound and are not, never show. The power functions' scale is in watts, to where their amps overload at the
   volts' 40 V; DC power's from the centre. A frequency and a period
   have no bar: the duty cycle and the pulse width stand there.
-- **The section** under it shows one of six views on one frame, picked by its tabs (`App::section`, kept in the
-  settings): the trend, the histogram, the statistics, the limit test, the energy in the power functions, and the
-  2ND measurement where the front end has one (`App::section_shown`: elsewhere the trend stands for the last
-  two). The tab
-  row says what CLEAR resets ("65322 readings in 54:26") and, while REL is on, the reference the values are shown
-  against. Cursors and a look back belong to the trend: another tab returns it to now.
+- **The section** under it shows one of seven views on one frame, picked by its tabs (`App::section`, kept in the
+  settings): the trend, the histogram, the statistics, the limit test, the energy in the power functions, what SENSOR
+  reads by while it measures, and the 2ND measurement where the front end has one, which is the simulated one
+  (`App::section_shown`: elsewhere the trend stands for the last three). The tab row says what CLEAR resets ("65322
+  readings in 54:26") and, while REL is on, the reference the values are shown against. Cursors and a look back belong
+  to the trend: another tab returns it to now.
   - *Trend:* the readings in columns of time; behind them the average since the last clear as a line and one
     standard deviation either side of it as a band; the limits as lines, REL's zero dashed. At its right the
     highest, the average and the lowest reading as arrows on the plot's own scale with their values, and the
@@ -139,6 +148,7 @@ the keys'. A button is 34 px high on the rail and 44 px in the content, and take
     over that time, and when the count began (its date too from the next day on); and, while there was any, the time
     the readings had no number, which the sums leave out (`core::energy`). It counts while the readings run free, not
     while held or triggered.
+  - *Sensor* (while SENSOR measures): what it reads by ([The Sensor tab](#the-sensor-tab)).
   - *2nd:* a second function on the same input: its function (a button that opens the functions to pick from),
     SWAP, its value and its own trend. While it measures, its tab carries a dot on every view.
 - **The function keys** along the bottom: DC and AC volts, current and power, then resistance, capacitance,
@@ -444,12 +454,13 @@ Display. In the rail's row the title - a section's name, a page's after it - wit
   time. What is hidden (a dot first) and the system's own folders are left out; a folder on show is read again every
   two seconds. The meter's web page lists the same folders and downloads their files while *Remote control* is on.
 - **A newer release** pops up as the calibration's measurement popup does: one box over the screen dimmed, its tab
-  strip inside its outline (`UpdatePopup`, `App::update_words`). *Update*: the version and what it is (a release, a
-  release candidate, a beta), when it came out, its size, the version this meter has and the channel, then what
-  DOWNLOAD does - or how far the download is, or why it failed. *What's new*: the release's notes, a heading per part
+  strip inside its outline (`UpdatePopup`, `App::update_words`). *Update*: the version and what it is (a new release,
+  an early version), when it came out, its size, the version this meter has and the channel, then what DOWNLOAD does -
+  or how far the download is, or why it failed. *What's new*: the release's notes, a heading per part
   and its points a list with a bullet each, scrolling (`layout::note_layout` wraps them by the pixel). LATER at its
   foot's left puts the version off until the next start; DOWNLOAD at its right, dim while it downloads. *What's new*
-  in Updates and in the curtain's Software pane opens it on its notes, over them.
+  in Updates and in the curtain's Software pane opens it on its notes, over them. A version tapped in *Updates > Older
+  versions* opens the same popup as *An older version*, with CLOSE in LATER's place.
 - **Dim when idle** (Display): after 1, 5 or 15 minutes without a touch or a key the backlight goes down to 10 %.
   A touch only wakes it - it presses nothing it could not see, whatever the finger does until it lifts
   (`SlintView::waking`) - and a key wakes it and acts.
@@ -477,6 +488,10 @@ Display. In the rail's row the title - a section's name, a page's after it - wit
   - the stock's `CFGVER`. Auto is the meter's own (`CFG_VER` of its `productconfig.ini`, 0 without one), the one it
   was calibrated with; 0 or 1 set it by hand, for a board whose stored value is wrong (Rigol's answer to a DM858
   that autoranged wrong was `SYSTem:CFGVER 1`). The front end takes it at once.
+- **Current fuses** (Measurement): where the ranges of current and power end, 3 A or 10 A. The current's path is the
+  same on the DM858 and the DM858E but for the fuses. As it starts this goes by the model: 10 A on a DM858, 3 A on a
+  DM858E and on a meter that names none (`model::ten_amps`). 3 A holds at once; 10 A first asks whether both fuses are
+  for it, the one on the front and the one inside. A range in use that is gone goes to AUTO.
 
 ### User sensors
 
@@ -519,7 +534,7 @@ choices.
 - **A function's page** has a tile per range that has a file, with how many of its values are the user's and the
   newest measurement's day (resistance's under 2-wire and 4-wire). BACK climbs a level at a time.
 - **A range's page:** the range as a scale - its points where they stand: the factory's, the inactive, the user's,
-  and the places nobody has measured (where a range shows to 140 %, DC and AC volts 100 mV and 1 V, at 130 % - and
+  and the places nobody has measured (where a range shows to 140 %, DC volts to 10 V and AC volts to 1 V, at 130 % - and
   -130 % on DC: a point there takes the calibrated span past the factory's full scale). Then a card per value, the
   largest first: its header (the value, its lines' columns, "+" for a new measurement) and its choice list - the
   user's measurements, the newest first (when, the reference's exact value, its uncertainty, the count and the
@@ -621,12 +636,14 @@ the Value font list by family name. `App::set_value_faces` gets the list; a save
 DSEG7. A script or a shot loads only DSEG7, so it draws the same on every machine; `OPEN_DM_FONTS_DIR` names
 another folder for both.
 
-**The busy pattern.** When the input's path moves - another function, a range set by hand or by autorange - and half
-a second (`BUSY_AFTER` in `app/text.rs`) passes with no reading on it, the read-out shows no number: the last one is
-of another path. Its last cell runs two neighbouring segments round the ring instead, until the reading comes. The
-core says when the path moved (`Snapshot::path_moved`); a hold, a Single and a program keep the last reading on show,
-as they asked for it. A step stands 100 ms in a script, and on the meter the whole number of the display's frames
-closest to it (five of the 51 Hz panel's): the live loop draws each step at once, as it draws a touch, so that every
+**The busy pattern.** While a measurement runs - free, a SINGLE's or a program's - and there is no reading of the
+input's path to show, the read-out's last cell runs two neighbouring segments round the ring until the reading comes:
+at once after another function, whose readings start with none, and half a second (`BUSY_AFTER` in `app/text.rs`)
+after the path moved under a reading on show - a range set by hand or by autorange -, which is of another path from
+then. The core says when the path moved (`Snapshot::path_moved`) and whether its trigger model takes readings. Three
+dashes stand for the rest: the meter measures nothing - held, or a program has not asked for a reading yet - or a
+counter finds no signal. A step stands 100 ms in a script, and on the meter the whole number of the display's frames
+closest to it (eight, at 79.75 Hz): the live loop draws each step at once, as it draws a touch, so that every
 step stands as long as the others. The pattern is a character of OpenDM858 Segments: DSEG7's 8 cut into its seven
 segments, one character for each of the 128 patterns (U+E000 + the lit segments' bits: a 1, b 2, c 4, d 8, e 16,
 f 32, g 64), built by `src/meter/tools/segments-font.py` with DSEG7's metrics. Slint draws its outlines unhinted, so a
@@ -797,8 +814,15 @@ finger; `expect` checks the state and stops the script with its line number when
   wait for them (`App::settle_files`), so two runs still give the same pictures.
 - `./build.sh test`: every script, the shots in `target/test-shots/`.
 - `./build.sh pictures`: the README's pictures again, from the simulator. `tests/readme.txt` shoots them (a reading
-  swinging slowly, so the trend has a shape: the script's `swing`; a capacitor; a frequency; the Display settings; the
-  themes) and the command copies them into `docs/images`. The script runs with the others, so it stays in step with
-  the screen: after a change to the main screen, run the command and commit the pictures with it.
+  swinging slowly, so the trend has a shape: the script's `swing`; the same in other themes; the curtain; power's
+  energy; a histogram; the limit test; a sensor of the user's own) and the command copies them into `docs/images`. The
+  script runs with the others, so it stays in step with the screen: after a change to the main screen, run the command
+  and commit the pictures with it.
+- `./build.sh wiki DIR`: the same for the manual in the wiki. The `tests/wiki*.txt` shoot its pictures
+  (`wiki-NAME.png`), and the command copies them into `DIR/images`, DIR being a clone of the wiki. After a change to a
+  screen the manual shows, run it and commit the pictures there; the wiki's page *Maintaining the documentation* says
+  how its pages are checked.
+- `python3 tools/ui-server.py`: the screen of the debug build in a browser, at `http://localhost:8123`, driven by the
+  script's commands. It keeps them in `session.txt`, which is a script for later.
 - `cargo run -- --ui-bench`: what a frame costs on this machine; `OPEN_DM_UI_STATS=1` with `--live` logs it on the
   meter. The figures are in [performance.md](performance.md).

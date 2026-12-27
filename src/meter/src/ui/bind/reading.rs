@@ -33,7 +33,7 @@ pub(super) fn push_rail(ui: &MainWindow, app: &App, tables: &mut Tables) {
     tables.range = if sensor { Action::Section(crate::app::Section::Sensor) } else { Action::RangeDropdown };
     g.set_range_active(sensor && app.section_shown() == crate::app::Section::Sensor);
     let fixed = Rate::fixed_for(s.function);
-    g.set_rate_label(fixed.unwrap_or(s.rate).word().to_uppercase().into());
+    g.set_rate_label(app.meter.rate_in_force().word().to_uppercase().into());
     g.set_rate_fixed(fixed.is_some());
     g.set_rate_open(app.list_open(ListKind::Rate));
     g.set_rel_on(app.meter.rel());
@@ -190,11 +190,11 @@ pub(super) fn push_counter(ui: &MainWindow, app: &App) {
 }
 
 /// The bar graph: continuous, from zero to the newest conversion on its range's own scale, which ends where the range
-/// shows (ranges::shown_to: the DC volt 100 mV and 1 V ranges to 140 %, where their converter is measured linear;
-/// elsewhere the overload point, 20 % past full scale on most, full scale on the top ranges, where the RMS converter
-/// rails on AC volts); from the centre for the functions that read both ways (DC volts, current and power), from the
-/// left for the rest. The power functions' scale is in watts, to where their amps overload at the volts' 40 V. The
-/// limits are lines on it. A frequency, a period and a temperature have no range to fill: no bar.
+/// shows (ranges::shown_to: 140 % on the volt ranges measured linear to there; elsewhere the overload point, 20 % past
+/// full scale on most, full scale on the top ranges, where the RMS converter rails on AC volts); from the centre for
+/// the functions that read both ways (DC volts, current and power), from the left for the rest. The power functions'
+/// scale is in watts, to where their amps overload at the volts' 40 V. The limits are lines on it. A frequency, a
+/// period and a temperature have no range to fill: no bar.
 ///
 /// The scale and the limits' values go to the screen; the track comes back as it is to be drawn (bar.rs), `rows`
 /// high with its left end at the screen's column `x0`: the data sheet's part of the range (to the overload point) in

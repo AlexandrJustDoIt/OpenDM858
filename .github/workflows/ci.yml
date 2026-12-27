@@ -1,5 +1,5 @@
 # Tests without hardware, in three jobs side by side - the Rust crates; the UI on the simulator and the ARM build; the
-# installs and the boot - then the releases: a v* tag that passes them builds every file of its release here and
+# installs and the boot - then the releases: a v* tag on main that passes them builds every file of its release here and
 # publishes it (the release job at the end; docs/dm858-build.md, Version and releases). The Rust jobs keep their builds
 # between runs, keyed by the Rust release and the Cargo.lock, so a run compiles only what changed.
 name: CI
@@ -124,6 +124,20 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@v7
+      # A stable version is v1.2.3, an early one v1.2.3-early or v1.2.3-early.4 (the meters know no other), and both
+      # are on main: GitHub compares the two, so this checkout needs no history.
+      - name: The tag is a version the meters know, on main
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          printf '%s\n' "$GITHUB_REF_NAME" | grep -Eqx 'v[0-9]+\.[0-9]+\.[0-9]+(-early(\.[0-9]+)?)?' ||
+            { echo "tag $GITHUB_REF_NAME is no version: v1.2.3, v1.2.3-early or v1.2.3-early.4"; exit 1; }
+          at=$(gh api "repos/$GITHUB_REPOSITORY/compare/main...$GITHUB_REF_NAME" --jq .status)
+          case "$at" in
+            identical | behind) ;;
+            *) echo "tag $GITHUB_REF_NAME is not on main ($at): a release is a commit of main"; exit 1 ;;
+          esac
       # The tag is the version the meter shows - `v0.0.3` for src/meter/Cargo.toml 0.0.3 - and the notes are that
       # version's: the GitHub release, About and the meter's What's new cannot drift apart.
       - name: The tag is the version in src/meter/Cargo.toml, and docs/ReleasePreview.md its notes
@@ -146,7 +160,7 @@ jobs:
           path: kernel/sunxi/out/release/
           if-no-files-found: error
       # A release made by hand for the tag keeps its text and gets these files; otherwise the release is made here:
-      # titled by its version, the notes below the title of docs/ReleasePreview.md, a pre-release for a -RC or -beta.
+      # titled by its version, the notes below the title of docs/ReleasePreview.md, a pre-release for an early version.
       - name: Publish
         if: github.ref_type == 'tag'
         env:

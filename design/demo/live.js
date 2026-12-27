@@ -307,6 +307,7 @@ function setAct(k) {
   else if (verb === 'sec') open(a);
   // the update's popup over the settings, on a tab: its notes from Updates' What's new; DOWNLOAD from its row
   else if (verb === 'upop') ui.upop = { tab: a || 'update' };
+  else if (verb === 'older') ui.upop = { tab: 'update', old: +a };
   else if (verb === 'upd') updAct(a);
   else if (verb === 'dp') dpAct(a, b);
   else if (verb === 'tp') tpAct(a, b);
@@ -749,12 +750,12 @@ function powerAct(k) {
   if (k === 'down') toast('The meter shuts down to standby (demo)');
   else if (k === 'restart') toast('The meter restarts (demo)');
 }
-// The update's popup: its tabs; LATER keeps it on offer (Settings > Updates and its dot say so), DOWNLOAD fetches it
-// and the meter asks before it installs. A tap on the dimmed screen around it does nothing.
+// The update's popup: its tabs; LATER keeps it on offer (Settings > Updates and its dot say so), CLOSE leaves an older
+// version; DOWNLOAD fetches it and the meter asks before it installs. A tap on the dimmed screen around it does nothing.
 function updAct(k) {
   if (k.startsWith('tab:')) { if (ui.upop) ui.upop.tab = k.slice(4); }
-  else if (k === 'later') { ui.upop = null; toast(`${UPD.v} stays on offer: Settings > Updates`); }
-  else if (k === 'download') { ui.upop = null; toast(`Downloading ${UPD.v} (${UPD.size}); it asks before it installs (demo)`); }
+  else if (k === 'later') { const offer = updOf() === UPD; ui.upop = null; if (offer) toast(`${UPD.v} stays on offer: Settings > Updates`); }
+  else if (k === 'download') { const u = updOf(); ui.upop = null; toast(`Downloading ${u.v} (${u.size}); it asks before it installs (demo)`); }
 }
 // The panel's power key: the menu; pressed again while it is open, the meter shuts down.
 function powerKey() {

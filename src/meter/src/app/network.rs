@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 //! The network as the app keeps it: the settings as they are being set and as they were last applied, the links the
-//! top bar shows, the wire's facts, the Wi-Fi networks in range, the meter's name, and the channel the network's
+//! rail shows, the wire's facts, the Wi-Fi networks in range, the meter's name, and the channel the network's
 //! worker threads answer on (`crate::net` does the work: interfaces, DHCP, Wi-Fi, the watchers).
 
 use std::sync::mpsc::{Receiver, Sender};
@@ -16,9 +16,9 @@ pub struct Network {
     /// differ while changes wait for APPLY.
     pub config: NetConfig,
     pub applied: NetConfig,
-    /// The wired interface as the top bar shows it; refreshed with [`Network::refresh`].
+    /// The wired interface as the rail and the curtain show it; refreshed with [`Network::refresh`].
     pub lan: LinkStatus,
-    /// The USB Wi-Fi stick's interface; `None` when the meter has none (no second line in the top bar).
+    /// The USB Wi-Fi stick's interface; `None` when the meter has none (no glyph on the rail then).
     pub wlan: Option<LinkStatus>,
     /// What the last Wi-Fi scan saw, for the page of networks.
     pub wifi_networks: Vec<WifiNet>,
@@ -37,7 +37,7 @@ pub struct Network {
     pub(super) rx: Receiver<NetEvent>,
     /// An Apply is running (the toast says so until the worker answers).
     pub(super) busy: bool,
-    /// When the top bar's link lamps were last refreshed (they track the cable and DHCP every 2 s).
+    /// When the links were last looked at (they track the cable and DHCP every 2 s).
     pub(super) refresh_at: Instant,
     /// The links are a script's (`net`): the host's own are not looked at. With them Wi-Fi's signal, in dBm.
     pub(super) pinned: bool,

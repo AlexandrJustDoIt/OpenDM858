@@ -5,7 +5,7 @@
 //! verdict has held, not a tone while a reading fails.)
 //!
 //! It hears every conversion the acquisition takes, not the readings made of them: the sound follows the probes
-//! within a conversion (6.25 ms in continuity), whatever the rate and however slowly the screen draws. Its times are
+//! within a conversion (1.56 ms in continuity), whatever the rate and however slowly the screen draws. Its times are
 //! the core's own: a beep ends on time when no conversion comes, because the core wakes for it.
 //!
 //! - **Continuity** sounds from the first conversion at or under the threshold, and holds while the conversions stay

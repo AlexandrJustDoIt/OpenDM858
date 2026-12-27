@@ -6,7 +6,7 @@
 //! meter's own storage).
 //!
 //! On the meter a thread looks every two seconds ([`Usb::watch`]): a stick that appears is mounted at [`MOUNT`]
-//! (FAT, as the update browser reads), one that was ejected stays unmounted until it is pulled and put in again,
+//! (FAT), one that was ejected stays unmounted until it is pulled and put in again,
 //! and one that cannot be mounted is tried once and said to be unreadable. Mounting and unmounting are processes
 //! that take their time, so the screen's thread only reads what the watcher found. In scripts and tests a folder
 //! stands in for the stick ([`Usb::put`]).
@@ -246,7 +246,7 @@ pub fn room(_at: &Path) -> Option<(u64, u64)> {
     None
 }
 
-/// The update browser's way to a stick: mounted now if one is in and the watcher has not got to it yet.
+/// A stick mounted now, if one is in and the watcher has not got to it yet: for an install that looks for its file.
 pub fn mount_now() -> bool {
     if !is_mounted(MOUNT) {
         let _ = std::fs::create_dir_all(MOUNT);

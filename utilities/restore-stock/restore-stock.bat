@@ -3,9 +3,9 @@ setlocal EnableExtensions EnableDelayedExpansion
 
 rem restore-stock.bat - restore the stock Rigol DM858 boot loader (Windows).
 rem
-rem Use this when OpenDM858 was installed but "Boot Default -> Stock" does not bring the
-rem stock firmware back. Writes the original stock loader to the eMMC user area (first
-rem 4 MiB, sector 16) and clears the recovery boot flag.
+rem Use this when OpenDM858 was installed but "Starts with -> Stock" does not bring the
+rem stock firmware back. Writes the original stock loader to the eMMC user area (from
+rem sector 16 on) and clears the recovery boot flag.
 rem
 rem DRY RUN by default - nothing is written until you pass --yes.
 rem
@@ -97,12 +97,12 @@ ssh %SSH_OPTS% "%TARGET%" "echo -n '  p6 magic:    '; dd if=%P6% bs=1 count=8 2>
 ssh %SSH_OPTS% "%TARGET%" "echo -n '  p9 head:     '; dd if=%P9% bs=1 count=16 2>/dev/null | od -An -tx1 | tr -s ' \n' ' '; echo"
 echo.
 echo This will:
-echo   1^) write the STOCK loader (4 MiB^) to %DEV%  (sector 0-8191, includes sector 16 boot0^)
+echo   1^) write the STOCK loader to %DEV%  (sectors 16-8191; boot0 is at sector 16^)
 echo   2^) restore p6 boot magic to ANDROID!  (so the stock loader boots the stock system^)
 echo   3^) clear the boot-recovery flag in p9 (misc^)
 echo   4^) sync
 echo.
-echo It will NOT touch: stock system, calibration (/rigol/data, p15^), or the OpenDM858 image in p10.
+echo It will NOT touch: partition table, stock system, calibration (/rigol/data, p15^), or the OpenDM858 image in p10.
 echo Afterwards: COLD power cycle the meter (power off, wait 10 s, power on^) - not a warm reboot.
 echo.
 
@@ -133,8 +133,9 @@ echo error: copy size mismatch on device: "%RSZ%" (expected 4194304)
 exit /b 1
 :size_ok
 
-echo == writing stock loader to %DEV% (first 4 MiB^) ...
-ssh %SSH_OPTS% "%TARGET%" "dd if=%RIMG% of=%DEV% bs=1048576 count=4 conv=notrunc && sync"
+rem from sector 16 on: before it the image holds the partition table of the meter it was read from
+echo == writing stock loader to %DEV% (sectors 16-8191^) ...
+ssh %SSH_OPTS% "%TARGET%" "dd if=%RIMG% of=%DEV% bs=512 skip=16 seek=16 count=8176 conv=notrunc && sync"
 if errorlevel 1 (
   echo error: writing loader failed
   exit /b 1

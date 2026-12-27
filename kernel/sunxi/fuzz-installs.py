@@ -6,7 +6,7 @@ fake meters; then what the meter boots.
 
 The installs run for real where they are scripts (emmc-install.sh, gel/do_extract.sh): dd, cp, mv and rm are
 shims that count every write into the fake meter and, at write N, write only a part of it and then nothing more
-(a power cut), or fail it (a write error, the system runs on). The app's paths (Install Update, Boot Default) are
+(a power cut), or fail it (a write error, the system runs on). The app's paths (Install Update, Starts with) are
 modelled from src/meter/src/app/boot.rs and update.rs, write for write. After each run a boot oracle reads the fake eMMC
 the way the boot ROM, the loaders and the kernel would.
 

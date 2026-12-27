@@ -6,7 +6,7 @@
 //! The chip sets a bit in `INTF` when a result lands - `AD1F` for AD1 (the DC functions, ohms, continuity, diode),
 //! `RMSF` for the RMS converter (AC) - and reading `INTF` clears them all; a result landing during that read is
 //! cleared unseen (about one in sixty when reading all the time, measured on the meter). Measured there too: `AD1F`
-//! 160 times a second on DCV, 40 on an open 2-wire input whose bytes never change, `RMSF` 75 times on ACV, each on
+//! 160 times a second on DCV, 40 on an open 2-wire input whose bytes never change, `RMSF` 18.75 times on AC, each on
 //! the chip's crystal.
 //!
 //! So the conversions are counted by time (`Pacer`): the bit finds their phase, and the data is read half way
@@ -65,12 +65,15 @@ const PERIOD_PER_MILLE: u64 = 10;
 const GUARD_NS: u64 = 20_000;
 /// How soon to look again while a die probe runs (it reads a conversion of its own every 6.25 ms).
 const PROBE_POLL_NS: u64 = 2_000_000;
-/// How long after a die probe the watch starts over: AD1's input on a DC row settles again in this time (measured on
-/// DC volts: the first reading after a probe read 20 uV high on 0.5 V without it, the next ones did not).
+/// How long after a die probe the watch starts over: AD1's first three conversions on a DC row still hold some of the
+/// sensor (DC volts on 0.5 V: 0.26 V low, then 1 mV and 0.2 mV high, 0.07 mV after 20 ms); none does after this.
 const AFTER_PROBE_NS: u64 = 100_000_000;
 
-/// The `INTF` bit and the data registers (first, count) that watch a function: AD1 (00h-02h) for the DC functions,
-/// the RMS converter (09h-0Dh) for AC. `None`: not watched (the old `read` serves).
+/// A look's data bytes at most.
+const DATA: usize = 8;
+
+/// The `INTF` bit and the data registers (first, count) that watch a function: AD1 (00h-02h) for the DC functions, the
+/// low-pass mean and the RMS converter (06h-08h, 09h-0Dh) for AC. `None`: not watched (the old `read` serves).
 fn source(f: WireFunction) -> Option<(u8, u8, usize)> {
     match f {
         WireFunction::Dcv
@@ -79,21 +82,20 @@ fn source(f: WireFunction) -> Option<(u8, u8, usize)> {
         | WireFunction::Ohm4
         | WireFunction::Cont
         | WireFunction::Diode => Some((AD1F, 0x00, 3)),
-        WireFunction::Acv | WireFunction::Aci => Some((RMSF, 0x09, 5)),
+        WireFunction::Acv | WireFunction::Aci => Some((RMSF, 0x06, 8)),
         // power reads both converters' sides of the low-pass and RMS registers (FrontEnd::read_power)
         WireFunction::DcPower | WireFunction::AcPower => Some((RMSF, 0x06, 0)),
         _ => None,
     }
 }
 
-/// A power update as five bytes, for telling it from the last (`Sample::fresh`): a fold of all of it.
-fn digest(b: &PowerBlock) -> [u8; 5] {
+/// A power update as a look's bytes, for telling it from the last (`Sample::fresh`): a fold of all of it.
+fn digest(b: &PowerBlock) -> [u8; DATA] {
     let mut h: u64 = 0xcbf2_9ce4_8422_2325;
     for v in [i64::from(b.x), b.upper, i64::from(b.y), b.yy] {
         h = (h ^ v as u64).wrapping_mul(0x0100_0000_01b3);
     }
-    let b = h.to_le_bytes();
-    [b[0], b[1], b[2], b[3], b[4]]
+    h.to_le_bytes()
 }
 
 /// Every power update in the log (`OPEN_DM_POWER_DEBUG=1`).
@@ -103,7 +105,7 @@ fn power_debug() -> bool {
 }
 
 /// A power look's data: the update, and its digest as the data.
-fn take_power<F: FrontEnd>(fe: &mut F, data: &mut [u8; 5], block: &mut PowerBlock) -> Result<(), FrontEndError> {
+fn take_power<F: FrontEnd>(fe: &mut F, data: &mut [u8; DATA], block: &mut PowerBlock) -> Result<(), FrontEndError> {
     *block = fe.read_power()?;
     *data = digest(block);
     Ok(())
@@ -457,7 +459,7 @@ struct Watch {
     len: usize,
     pacer: Pacer,
     /// the data of the last conversion handed over
-    last: Option<[u8; 5]>,
+    last: Option<[u8; DATA]>,
     /// the diagnostics line's last time and counts
     shown: (u64, [u64; 12]),
     /// the power functions' reading of every update
@@ -474,7 +476,7 @@ impl Watch {
     }
 
     /// The conversion a look's data is, decoded for the configuration.
-    fn conversion<F: FrontEnd>(&self, fe: &mut F, data: &[u8; 5], seen: Seen) -> Result<Conversion, FrontEndError> {
+    fn conversion<F: FrontEnd>(&self, fe: &mut F, data: &[u8; DATA], seen: Seen) -> Result<Conversion, FrontEndError> {
         let mut block = AdRaw { bytes: [0; 16], len: 16 };
         block.bytes[self.addr as usize..self.addr as usize + self.len].copy_from_slice(&data[..self.len]);
         let raw = fe.decode_block(&block, seen.t_end)?.ok_or(FrontEndError::Unsupported)?;
@@ -489,6 +491,7 @@ impl Watch {
             flags,
             aux,
             power: None,
+            peak: raw.peak,
             count: raw.count,
             truth: None,
         })
@@ -597,7 +600,8 @@ fn log_suspect<F: FrontEnd>(fe: &mut F, s: &Suspect) {
 /// The raw code of a watched source's data, for debugging: AD1's 24 bits signed, the RMS converter's 37 bits.
 fn code_of(flag: u8, d: &[u8]) -> i64 {
     if flag == RMSF {
-        let byte = |i: usize| (if i == 4 { d[i] & 0x1f } else { d[i] }) as i64;
+        // (after the low-pass mean's three bytes)
+        let byte = |i: usize| (if i == 4 { d[3 + i] & 0x1f } else { d[3 + i] }) as i64;
         (0..5).fold(0, |acc, i| acc | (byte(i) << (8 * i)))
     } else {
         let raw = (d[0] as u32) | ((d[1] as u32) << 8) | ((d[2] as u32) << 16);
@@ -612,7 +616,7 @@ impl<F: FrontEnd> Converter for Native<F> {
         self.resume_at = None;
         let c = self.polled.configure(cfg, now_ns)?;
         // a read now clears the bits the configuration before left behind; the chip's own timing: the settling and the
-        // discards the table gives (the driver's read slept instead), and its results timed as it runs them
+        // discards the table gives (the driver's own read waits by itself), and its results timed as it runs them
         if !self.start_watch(cfg, c.epoch, now_ns)? {
             return Ok(c);
         }
@@ -670,7 +674,7 @@ impl<F: FrontEnd> Converter for Native<F> {
         let kind = w.pacer.kind(now_ns);
         let began = Instant::now();
         let since = |at: Instant| now_ns + at.elapsed().as_nanos() as u64 + GUARD_NS;
-        let (mut intf, mut data) = ([0u8; 1], [0u8; 5]);
+        let (mut intf, mut data) = ([0u8; 1], [0u8; DATA]);
         let (mut t_intf, mut t_data) = (now_ns, now_ns);
         let mut read = false;
         let mut block = PowerBlock::default();
@@ -730,6 +734,7 @@ impl<F: FrontEnd> Converter for Native<F> {
                         flags: o.flags,
                         aux: None,
                         power: Some(o.parts),
+                        peak: Some(o.peak),
                         count: None,
                         truth: None,
                     }),

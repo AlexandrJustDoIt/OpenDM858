@@ -3,8 +3,8 @@
 The HY3131 measures power itself: two fast converters that sample together, and a block that averages their
 product. The stock DM858 does not use it. This page is what the chip has for power (from the datasheet and its block
 diagram), what the board lets it see, everything that was measured on one meter, the model of the chip's AC/DC split
-that the measurements established, and the firmware built on it: the DC power and AC power functions of the front end
-and the core ([The firmware](#the-firmware); the screen's keys for them are still to come).
+that the measurements established, and the firmware built on it: the DC power and AC power functions
+([The firmware](#the-firmware)).
 
 ## The answer
 
@@ -30,8 +30,8 @@ the two readings is 22 % low, however accurate each one is. The chip's two fast 
 
 What it gives, against an independent truth (the meter's own DC volts, AC volts and DC current, read on their own
 rows): DC power within 0.08 %; steady AC from 50 Hz to 5 kHz within 0.1 to 0.4 %, about the truth's own uncertainty;
-a bandwidth of about 15 kHz. Not checked yet: the 1 A and 10 A ranges with real currents, the high-voltage taps with
-real voltages, and reactive loads.
+a bandwidth of about 15 kHz. Not checked: currents past 5 A, AC power from 1 A up, the high-voltage taps with real
+voltages, and reactive loads ([Still open](#still-open)).
 
 ## What the chip has
 
@@ -102,6 +102,40 @@ So the firmware writes every DC current range without Q1 (`dc_current_byte` in `
 With the 10 V divider written into the row, Q1 on does not move the current: 100 mA -0.21 % against -0.19 % on its
 own row, 1 A -1.50 % against -0.97 % (the 34461A); and in the AD1 tests below the 1 A range read its own row's value
 within 0.02 mA at Slow and at Fast.
+
+### The V jack on the current ranges
+
+An AC voltage passes the capacitor, and AC current has Q1 at 1. With nothing in the current jack and 7 V at 57 Hz on
+the V jack, the stock's rows and relay bytes read, in % of range:
+
+| | 100 uA | 1 mA | 10 mA | 100 mA | 1 A | 3 A | 10 A |
+|---|---|---|---|---|---|---|---|
+| DC current | 0.07 | 0.02 | 0.07 | 0.02 | 0.30 | overload | overload |
+| AC current | 0.04 | 0.01 | 0.05 | 0.01 | 0.30 | overload | overload |
+
+- **3 A and 10 A** pull RL3 in with the last byte of the stock's table, and RL3 joins the V jack to the input through
+  the PTC. The stock's own top range has the byte before that one, RL3 released, and so have these two
+  (`range::stock_index`). The shunt is the same, R21, and the current reads alike either way
+  ([dm858-595-map.md](../dm858-595-map.md)).
+- **The rest** comes through SENSE. The stock's rows open every tap of the divider, so the jack's volts stand on it
+  undivided, beside the amplifier. The 10 kOhm tap divides them by 1000 (`TAP_10K`, the tap power reads the volts on).
+
+With both, 9 V DC of either sign and 7 V AC at 57 Hz and 1 kHz on the jack move no range by more than 0.01 %; at 10 kHz
+AC current's 1 A range moves by 0.05 % and its 100 uA range by 0.02 %. With 0 V on the jack every range reads the zero
+of the stock's row within 0.003 %. Mains voltages on the jack are not tried.
+
+With a current flowing: 10 V DC on the V jack, the DL3031A drawing the current from the same supply through the current
+jack. DC current less its zero against the load's own reading; AC current against the load's setting, a square of 50 Hz:
+
+| | 1 A | 3 A | 10 A |
+|---|---|---|---|
+| DC current | 0.5 A +0.07 %, 1 A +0.03 % | as 10 A, within 0.02 % at 2 A and 2.8 A | 2 A and 5 A +0.04 % |
+| AC current | 0.4 A 0.00 % | 1 A -0.42 % | 1.5 A -0.37 % |
+
+With the last byte of the stock's table AC current reads 6.5 mA there on 3 A and 10 A, whatever flows; with 1.5 V on
+the jack it reads right. DC current does not bend near a range's top: from 0.6 to 1.18 A the 1 A range stays 0.02 to
+0.03 % over the load's reading, and from 30 to 118 mA the 100 mA range reads 0.07 to 0.16 % under the 1 A range, within
+what the load wanders there.
 
 ## Why not AD1
 
@@ -381,8 +415,7 @@ flowing); the zeros with both op-amps' inputs on AGND (R32 `BB`), at 0 V and wit
   the jacks, then the AGND zero measured while the load runs (switching R32 touches no converter), follows the drift
   to about 2 uA and 0.3 mV.
 - The starts on one edge repeated: no step between one cycle and the next.
-- AD1's readings after the run were not usable (0.48 V read for 4.51 V) and are left out; the source's steadiness
-  shows in the spans above.
+- The source's steadiness shows in the spans above.
 
 ### AD2's reference from 1 A up
 
@@ -422,13 +455,15 @@ AGND. The watch then starts AD2 and AD3 on one edge, drops 16 updates (AD3's ris
 amplifiers to the inputs and drops 5 more: the first conversion comes 37 updates (2 s) after the configure - and a
 start whose path does not read back as written, or whose first conversion looks wrong, is put right or made again
 ([A start that reads wrong](#a-start-that-reads-wrong)). A row of
-any other function switches AD3 off and clears R34 to R36, which no stock row but capacitance's writes: with `SDO23`
-left on, AC volts would read AD3's side. Die probes are skipped while power runs: a probe stops both converters and
-would cost a start.
+any other function switches AD3 off and clears R34 to R36, which few of the stock's rows write: with `SDO23`
+left on, AC volts would read AD3's side. The first row after a start of the program does so too, as the chip keeps its
+registers over one: AD3 left on by a run that ended in power puts DC current's zero off by 0.3 % of the range, on 3 A by
+up to 4 %. Die probes are skipped while power runs: a probe stops both converters and would cost a start.
 
 **Every update** is read in the gap between two, timed by the RMS converter's flag: AD3's side with `SDO23` on (Y's
-mean and its sum of squares), AD2's with it off (X's mean and the upper chain), and the peak hold - which follows AD2's
-words whatever `SDO23` says. A missed update starts the rebuild again.
+mean and its sum of squares), AD2's with it off (X's mean and the upper chain), and the peak hold, whose samples are
+those of the side `SDO23` shows: it stays off between the reads, on the amps, but for AC power's every second update,
+which watches the volts. A missed update starts the rebuild again.
 
 **The rebuild from the means alone.** A window's mean product is the chain's output and the mean over its two halves
 of `b h + a g - a b`: only the halves of X and Y take part, not the chain's. So the upper chain switches between X times
@@ -458,9 +493,8 @@ the readings say UNCAL and read on the nominal scales: 6223 counts a volt, and f
 
 **What the steps found on this meter** (2026-12-20, a 10 V supply and the DL3031A):
 
-- The reference is the DC function's reading before power's count. Right after DC power both DC functions read low
-  for a while: DC current 0.15 % at first and still 0.03 % 13 s on (2 A on 3 A, the load's own meter steady), DC
-  volts 1 mV at 10 V. The reading after only checks that the source stayed within 0.2 %.
+- The reference is the DC function's reading before power's count. The reading after only checks that the source
+  stayed within 0.2 %.
 - The volts' counts at 10 V on the seven ranges agreed within 34 counts (0.05 %), so one scale serves them all. The
   scale taken on 10 A read DC volts' 10.00109 V as 10.00043 V a while later. It had moved 0.13 % since a scale
   taken by hand that morning, before AD1 ran beside the power converters.
@@ -468,8 +502,9 @@ the readings say UNCAL and read on the nominal scales: 6223 counts a volt, and f
   is what a 3 mA offset makes of a gain: the 3 A range's zero had moved 10 counts since it was taken
   ([Still open](#still-open)). So the ratio waits for zeros at most 15 minutes old.
 
-**What the display can trust.** A conversion is SATURATED with AD2's peak hold or either mean at the rail, OVERLOAD
-with the volts past 40 V (AD3 clips at 42 V), UNSTEADY when content near half the update rate could put it off: the
+**What the display can trust.** A conversion is SATURATED with the amps' mean at the rail, PEAKS_OVER with a clipped
+sample of theirs in its windows ([The amps' peaks](#the-amps-peaks)), OVERLOAD with the volts past 40 V (AD3 clips at
+42 V) by their value or their peaks, UNSTEADY when content near half the update rate could put it off: the
 rebuilt halves' signed second differences, a mean over 4 of them, their spread over 64 halves (3.4 s), the product of
 x's and y's against the power of the last 256 conversions - over 0.055, both over 40 counts of noise. The core shows
 an UNSTEADY reading as an overload with its reason. The spread, not the RMS: an alternation that stays - the start's,
@@ -477,14 +512,46 @@ and the jumps model errors give the recursion while content near 9.4 Hz lasts - 
 10 Hz load stopped; as a spread it went in 3 s. Content within about 0.3 Hz of 9.4 Hz looks like a start and is not
 seen.
 
+#### The amps' peaks
+
+A load that draws pulses has a small mean and a large peak. Where a peak passes what AD2 takes, the mean, the RMS and
+the watts come out low, and look sound: pulses from 10 mA to 0.5 A, a tenth of the time, read 37 mA of their 59 mA on
+100 mA. So every conversion watches the peak hold:
+
+| Range | AD2 clips at | A quiet input's samples, at most from their mean |
+|---|---|---|
+| 100 uA, 1 mA | 256 uA, 2.6 mA | 38 uA (hum) |
+| 10 mA, 100 mA | 25.6 mA, 256 mA | 0.4 mA |
+| 1 A | 8.2 A | 8 mA |
+| 3 A, 10 A | 78 A | 85 mA |
+
+- **A clipped sample** makes the conversions PEAKS_OVER whose windows hold it: 4 updates of DC power, 28 of AC power,
+  until its RMS is taken anew. On a range set by hand they are an overload, and the column says "peaks over 250 mA";
+  autorange goes one range up.
+- **Autorange goes down** to a range only when the peaks stay under 80 % of its end. Each conversion says how far from
+  zero the amps went in the last second, their mean and their peaks together, less the noise above
+  (`Conversion::peak`, `range::peak_to`, `range::peak_doubt`).
+- **The volts' peaks** past AD3's end are an overload, and no reason for another range of the amps. AC power sees them
+  in the peak hold; DC power takes them from the volts' mean and RMS, as a sine's.
+
 **One current jack, two shunt paths.** The meter has one current jack: 100 uA to 100 mA take the small shunts behind
-the power relay, 1 A to 10 A the 9 mOhm shunt (R21) straight across the input ([FrontEnd.md](FrontEnd.md)). AC
-current's rows for 3 A and 10 A pull RL3 in, which joins the input to the PTC and RLU: harmless in AC current, but in
-power the V jack carries the supply, and it reached the amplifiers - 14.4 V read for 10 V, the amps at their rail.
-Power keeps RL3 released there, as on 1 A's row: the same shunt, read alike.
+the power relay, 1 A to 10 A the 9 mOhm shunt (R21) straight across the input ([FrontEnd.md](FrontEnd.md)). RL3 stays
+released on all of them: pulled in, it joins the V jack's supply to the input
+([The V jack on the current ranges](#the-v-jack-on-the-current-ranges)).
 
 **Autorange** judges the amps - AC power's RMS - over every range, and starts at the top, 10 A, as DC current's does:
-a large current never meets the small shunts.
+a large current never meets the small shunts. It looks for the range on the rows of DC and AC current, the same shunts,
+where power's start takes 2 s on every range (`Acquisition::look`):
+
+- **DC current** looks on every range, 0.13 s, and finds the mean.
+- **AC current** looks after it, 0.64 s, for the RMS and the peaks: for AC power on every range, as a current can be DC
+  alone or AC alone; for DC power before it leaves the 9 mOhm shunt for a small one, and on a small one once the
+  current was seen to swing. Its peaks count from its fourth result on, long before its RMS has settled.
+- The range is the lowest that takes the amps - DC power's mean, AC power's RMS with the DC in it - and their peaks.
+- **Power starts once**, on the range found. From there its own amps and peaks judge, and a step to another range looks
+  there first. AC power's RMS is up to 1.3 s old by then, so its mean judges beside it: it is never over the RMS, and
+  shows a step of the DC at once. A search goes over seven ranges at most: a load that switches on and off could keep
+  it going.
 
 **Measured** on one meter, a DG922 through 471.7 Ohm, the 10 mA range power-calibrated; the truth the meter's own DC
 volts and DC current (the same current range), AC volts and AC current:
@@ -552,46 +619,72 @@ keep the converters off their rails (the 1000 V tap at gain 1, reference 1/3 rea
 where the real power should fall to about half of volts times amps; there a phase error matters as tan(45 degrees)
 times the error.
 
+**From 1 A up**, a 10 V supply through the DL3031A, the load switching at 50 Hz, two or three bursts a range. The truth
+is DC volts times DC current less AC volts times AC current, read in the same burst: the supply's volts dip while the
+current is high.
+
+| Range | Current | AC power | DC power | DC power at the mean current, steady |
+|---|---|---|---|---|
+| 1 A | 0.05 to 1.45 A | -0.02 to -0.05 % | -0.04 to -0.11 % | -0.06 % |
+| 3 A | 0.05 to 2.45 A | -0.17 to -0.35 % | -0.24 to -0.35 % | -0.17 % |
+| 10 A | 0.05 to 4.05 A | -0.26 % | -0.27 % | -0.10 % |
+
+The load's current wanders by 0.1 to 0.2 % within a burst. The power factor of such a load is far below 1, 0.73 at
+0.05 to 1.45 A, though its volts hardly move: the power goes with the mean of the current, the apparent power with its
+RMS.
+
 ### The volts at the load
 
 The volts are read between the V jack and COM, and the current comes back through COM: they include the drop in the
 current lead and in the meter's own current path - its shunt, fuses, wiring and contacts. On the bench here that was
-74 mOhm from the load's minus to COM, the watts 0.75 % over the load's own at 1 A and 4 % at 5 A; on 10 mA and 100 mA
-the shunts' 3.3 Ohm alone drop 0.33 V at 100 mA, 3 % of 10 V.
+57 mOhm from the load's minus to COM, 0.6 % of 10 V at 1 A and 2.9 % at 5 A; on 10 mA and 100 mA the shunts' 3.3 Ohm
+alone drop 0.33 V at 100 mA, 3 % of 10 V.
 
 DC power's SENSE, a switch in the reading card ([ui.md](../ui.md)), reads them at the load. The V lead carries no
-current, so on the load's plus it already reads the plus there; the low side is Sense LO, a 4-wire jack, on the
-load's minus. The stock's 4-wire rows take Sense HI on PB<2> and Sense LO on PB<5> straight to the chip, as their
-R24 (`SAD1FP`, `SAD1FN`) and R32 (`SOP1P`) tell against the 2-wire rows' - no relay and no divider: Sense HI with
-10 V on it puts AD1 at its rail. AD1, idle in power, reads Sense LO against COM (PB<3>) beside the power converters,
-set up as on DC volts' 1 V range - R22, R23, R28, R25's `AD1IG`, R33's `SFT1` and `SAD1I`, R24 `D5` with its `SDIO`
-kept - so that range's calibration gives the volts a count (`stock_config::power_row`). The watch takes the drop's
-mean over 8 updates off the volts, and the drop times the amps off the watts (`power::PowerWatch`).
+current, so on the load's plus it already reads the plus there; the low side is Sense HI, a 4-wire jack, on the
+load's minus. Not Sense LO: Rigol allows that jack 2 V from LO, and the load's minus is at the supply's voltage when
+the lead to the current jack is off, or the clip lands on the load's plus; Sense HI may be 200 V away.
+
+The stock's 4-wire rows take Sense HI on PB<2> and Sense LO on PB<5> straight to the chip, as their R24 (`SAD1FP`,
+`SAD1FN`) and R32 (`SOP1P`) tell against the 2-wire rows' - no relay and no divider: Sense HI with 10 V on it puts AD1
+at its rail. AD1, idle in power, reads Sense HI against COM (PB<3>) beside the power converters, set up as on DC
+volts' 1 V range - R22, R23, R28, R25's `AD1IG`, R33's `SFT1` and `SAD1I`, R24 `A5` with its `SDIO` kept - so that
+range's calibration gives the volts a count (`stock_config::power_row`). The watch takes the drop off the volts, and
+the drop times the amps off the watts (`power::PowerWatch`): the mean of AD1's two codes before the newest. AD1 has a
+step of the current at once, in one code; the means of AD2 and AD3 take two updates to it, through their low-pass
+filter.
 
 - **AD1 beside AD2 and AD3.** Running, AD1 moves AD2's zero by some 30 counts - 1 mA on 1 A, 8 mA on 3 A and 10 A -
   and as the datasheet warns, AD1's phase against the others at a start put AD1's zero and AD2's each on one of two
-  levels, 1.6 mV apart for AD1 and 43 counts for AD2. So AD1 runs in every DC power start, SENSE on or off, and the
-  amps' zeros hold its share either way; the start switches it off and on with the other two, the crystal stopped
+  levels, 1.6 mV apart for AD1 and 43 counts for AD2. So AD1 runs in every start of power, DC and AC, SENSE on or
+  off, and the amps' zeros, taken once in DC power, hold its share in all of them; the start switches it off and on
+  with the other two, the crystal stopped
   (`stock_config::power_start_writes`). Over eight starts the amps' zero then stayed within 6 counts and AD1 on one
-  level.
+  level. With SENSE off its input is COM on both sides (R24 `B5`): an open 4-wire jack can charge AD1's pre-filter to
+  the rail, which puts DC volts and DC current off for seconds after power
+  ([dm858-hy3131.md](../dm858-hy3131.md#the-pre-filter-at-rest)). The zeros are the same within 2 counts.
 - **Its zero.** AD1's count with no current, the converters running, is the drop's zero: `power zero amps` takes it
-  with SENSE on and Sense LO on the load's minus (`calibration::POWER_SENSE_ZERO`); without it DC volts' 1 V zero,
+  with SENSE on and Sense HI on the load's minus (`calibration::POWER_SENSE_ZERO`); without it DC volts' 1 V zero,
   within 0.1 mV of it on this meter.
-- **Sense LO open.** Unplugged, Sense LO floats to AD1's negative rail: the reading is OL with "Sense LO open" and
-  what to do (`Status::SENSE_OPEN`), the amps still shown. A drop more than the current path can make - the range's
-  shunt times 1.2 and 0.5 Ohm, and 20 mV - or one against the current says the same: Sense LO on another point.
+- **Sense HI open.** With AD1 at its rail, or over 0.4 s a drop the current path cannot make at the amps of the same
+  updates, Sense HI is not on the load's minus: the reading is OL with "Sense HI open" and what to do
+  (`Status::SENSE_OPEN`), the amps still shown. The path drops at least 0.8 times its shunt, less 3 mV for the zeros,
+  and at most 1.2 times the shunt and 0.5 Ohm, and 20 mV. A lead that lies at COM, with nothing to read, is so told
+  from 0.4 A up on 1 A to 10 A, from 1.1 mA on 10 mA and 100 mA and from 11 uA below; with less current it leaves the
+  drop in the volts, 25 mV at the most on this bench.
 - **AC power** reads the volts at the jacks: AD1 cannot follow an AC drop.
 
-With a 10 V supply through the DL3031A, the V lead on its plus and Sense LO on its minus, the volts at the load from
-the counts against the load's own terminal reading (which reads some 2.5 mV under the meter's DC volts on one point;
-the power volts' zero not taken):
+With a 3 V supply through the DL3031A, the V lead on its plus and Sense HI on its minus, the drop against HI in DC
+volts less the load's own reading, their difference with no current taken off:
 
-| Current | Drop taken off | At the load less the load's own | At the jacks over the load's own |
+| Current | Drop on Sense HI | Per ampere | HI less the load's own reading |
 |---|---|---|---|
-| 39 uA (the load off, 100 uA range) | 12.2 mV | -1.8 mV | |
-| 1 A | 67.9 mV | -3.0 mV | +0.69 % |
-| 3 A | 204.5 mV | -2.4 mV | +2.20 % |
-| 5 A | 345.5 mV | +0.6 mV | +3.91 % |
+| 1 A | 56.3 mV | 56.3 mOhm | 58.3 mV |
+| 2 A | 113.2 mV | 56.6 mOhm | 117.7 mV |
+| 3 A | 170.4 mV | 56.8 mOhm | 177.6 mV |
+| 5 A | 287.4 mV | 57.5 mOhm | 299.7 mV |
+
+The load reads its volts behind its terminals, whose contacts add the 2.0 to 2.5 mOhm between the two.
 
 ### A start that reads wrong
 
@@ -642,8 +735,9 @@ What the firmware does about it:
   chain would give the amps' RMS instead of the volts'. The AC current row already has AD2 on the amps.
 - **The AC volts stage for the volts** (SENSE, OP1, parts outside the chip, PB4): AC-coupled, so no DC; and it needs
   OP1, which the amps use.
-- **All three converters on, started on one edge**: AD1's offset would then be one known level, and AD1 could give
-  the DC volts beside the power. Not tried; whether AD1 running disturbs AD2 and AD3 is not known.
+- **AD1 for the DC volts beside the power**: started on one edge with the other two its offset is one level, and that is
+  how it reads Sense HI in DC power ([The volts at the load](#the-volts-at-the-load), with what it does to AD2's zero).
+  Taking the DC volts themselves from it was not tried.
 - **Both enables in one SPI write** (R26 and R34 are not neighbours; a write runs through the registers from its
   first address): the oscillator stop does the same without depending on the bus's timing.
 - **Another window.** `LPFBW` 111 (16384 samples): updates 9.4 a second, the blind band about 4 to 5.5 Hz. A larger
@@ -654,11 +748,12 @@ What the firmware does about it:
 
 ## Still open
 
-- 10 A past 5 A (the supply gave 5 A), and AC power on 1 A to 10 A: a source of AC amperes.
-- The amps' zero from 1 A up moves as the meter runs - 1.1 mA on 1 A over half an hour of currents to 5 A, 1 to
-  3 mA on 3 A and 10 A - and is taken only when the user takes the zeros; whether OP1's chopper holds it.
-- DC current right after DC power reads low for more than 13 s, and once read 0.97 A for 2 A (the ratio step refused
-  it): why, and whether DC current needs its own settle time after power.
+- 10 A past 5 A (the supply gave 5 A).
+- The amps' zero from 1 A up once moved as the meter ran - 1.1 mA on 1 A over half an hour of currents to 5 A, 1 to
+  3 mA on 3 A and 10 A - and is taken only when the user takes the zeros. Another night's bursts to 5 A, and the
+  processor 20 degrees warmer, left it within 0.4 mA on 1 A and 2 mA on 3 A: a warm-up from cold is not measured.
+  OP1's own offset is 550 of the 2200 counts on 1 A and 54 of 3 A's 167 (its inputs swapped, R33 `E0`); its chopper
+  (`60`) takes that part out, and whether that part is the one that moves is not known.
 - AC power's volts at the load: a procedure that measures the current path's resistance - the leads, the meter's own -
   so AC power can take the current squared times it off (SENSE is DC power's; AD1 cannot follow an AC drop).
 - Volts past 40 V: the 100 V and 1000 V taps with real voltages, their phase.
@@ -693,13 +788,14 @@ supply - ---------------- COM jack
 
 The current goes through the load into the current jack and out at COM. The volts are read from the V jack to COM,
 so they include the drop of the current lead and the meter's own current path. With SENSE (DC power) the V jack and
-Sense LO go on the load's own terminals and read the load's volts ([The volts at the load](#the-volts-at-the-load)):
+Sense HI go on the load's own terminals and read the load's volts ([The volts at the load](#the-volts-at-the-load)):
 
 ```
 supply + ------- load + ==== load ==== load - ------- current jack
                    |                     |
-                 V jack               Sense LO
+                 V jack               Sense HI
 
 supply - --------------------------------------------- COM jack
-``` Low voltage from an isolated supply only, while
-this is an experiment.
+```
+
+Low voltage from an isolated supply only: 40 V at most, never mains.

@@ -26,7 +26,7 @@ pub enum Action {
     Key(Function),
     /// The reading card's 4W: resistance 2-wire to 4-wire and back.
     FourWire,
-    /// The reading card's SENSE: DC power's volts at the load, through Sense LO, or at the jacks.
+    /// The reading card's SENSE: DC power's volts at the load, through Sense HI, or at the jacks.
     Sense,
     /// A tap on the counter's other value at the reading card's foot: the period the reading, or the frequency.
     CounterSwap,
@@ -40,19 +40,19 @@ pub enum Action {
     RangeDown,
     /// Cycles `S` -> `M` -> `F`.
     Rate,
-    /// Toggle the HY3131 polling dropdown (Slow/Medium/Fast) of the rate button.
+    /// Toggle the list of the reading rates (Slow, Medium, Fast) under the rail's rate button.
     RateDropdown,
     /// The calculations' list under the rail's MATH button (and the panel's MATH key).
     MathDropdown,
-    /// Set the HY3131 polling rate from that dropdown.
+    /// Set the reading rate from that list.
     RateSet(Rate),
     /// Toggle the sensor-type dropdown (TC B..T, RTD, thermistor, user) in the Sensor function.
     SensorTypeDropdown,
     /// Set the sensor type from that dropdown.
     SensorTypeSet(opendm858_hal::dm858::sensor::SensorType),
-    /// Open the value-font combobox of the top bar.
+    /// Toggle the list of the value's faces (Display > Value font).
     ValueFaceDropdown,
-    /// Set the value font from that combobox (the index into the atlas's value faces).
+    /// Set the value's face from that list (its place in it).
     ValueFaceSet(usize),
     /// Toggle pass/fail limit testing.
     LimitToggle,
@@ -137,7 +137,10 @@ pub enum Action {
     DimAfter(u16),
     /// Measurement > Board configuration: the configuration version by hand, None for the meter's own.
     CfgVer(Option<u32>),
-    /// Calibration > Use my calibration.
+    /// Measurement > Current fuses: they are for 10 A - it asks first - or for 3 A.
+    Fuses(bool),
+    /// The question about the fuses: yes, both are for 10 A.
+    FusesConfirm,
     /// Calibration > Frequency: the user's crystal figure goes, the counter reads by the meter's own.
     CalCrystalClear,
     /// Calibration > Export to the USB stick.
@@ -189,7 +192,7 @@ pub enum Action {
     InputZSet(opendm858_dmm::InputZ),
     /// Do nothing (a tap on the background of a dialog).
     Nop,
-    /// Close the top list, or the LIMITS panel: a tap outside it.
+    /// Close the top list: a tap outside it.
     Dismiss,
     /// Read raw HY3131 acquisition data (AD1/AD2) from the front end and update UI.
     ReadAd,
@@ -209,7 +212,7 @@ pub enum Action {
     TrendSpanDropdown,
     /// Show this span of time in the trend, and keep it.
     TrendSpanSet(TrendSpan),
-    /// Clear the trend and the statistics of the Math page.
+    /// The section's CLEAR: the readings start over - the trend, the histogram and the statistics.
     TrendClear,
     /// A tab of the section under the reading: the view it shows.
     Section(Section),
@@ -236,23 +239,25 @@ pub enum Action {
     TrendValueZoom {
         zoom: f64,
     },
-    /// System > Updates: a look for a newer release now.
+    /// Settings > Updates: a look for a newer release now.
     UpdateCheck,
     /// Updates > Channel: a channel (then a look on it).
     UpdateChannelSet(crate::ota::Channel),
-    /// System > Updates: the look after each start on or off.
+    /// Settings > Updates: the look after each start on or off.
     UpdateAtStartToggle,
-    /// The popup or System > Updates: the release on offer downloaded and checked, then the install question.
+    /// The popup, or Settings > Updates for the release on offer: downloaded and checked, then the install question.
     UpdateDownload,
     /// The popup: away until the next start.
     UpdateLater,
-    /// The curtain's Software pane or System > Updates: the popup, on the release's notes.
+    /// The curtain's Software pane or Settings > Updates: the popup, on the notes of the release on offer.
     UpdateNotes,
+    /// Updates > Older versions: the popup about one of them.
+    UpdateShow(crate::ota::Version),
     /// The popup: one of its tabs - the release, or what is new in it.
     UpdateTab(super::UpdateTab),
     /// Display > Scale: the trend's value scale.
     TrendScaleSet(TrendScale),
-    /// The filters, from the Display page; one of `FILTERS`.
+    /// The filters' list, from Measurement > Filter (one of `FILTERS`: `FilterSet`).
     FilterDropdown,
     /// Measurement > Thermistor: the parts' list; a part, its R25 and B; a YSI part's curve.
     NtcPresetDropdown,
@@ -345,7 +350,7 @@ pub enum Action {
     SettingsBack,
     Screen(Screen),
     Back,
-    /// A control of the stock panel that this debug UI does not have yet; it says so instead of doing nothing.
+    /// A key of the stock's panel with nothing behind it here; it says so instead of doing nothing.
     Unsupported(&'static str),
 }
 
@@ -414,6 +419,7 @@ impl Action {
                 | Action::TrendValueZoom { .. }
                 | Action::UpdateLater
                 | Action::UpdateNotes
+                | Action::UpdateShow(_)
                 | Action::UpdateTab(_)
                 | Action::KbInput(_)
                 | Action::KbDel
@@ -688,7 +694,7 @@ impl App {
                 self.screen = Screen::Main;
             }
             Action::Second(Some(f)) => {
-                if !self.meter.is_sim() {
+                if !self.has_second() {
                     return Err("2ND is only supported with the simulated front end".into());
                 }
                 match self.second.as_mut() {
@@ -859,6 +865,16 @@ impl App {
                 self.set_cfg_ver(v);
                 self.save_state();
             }
+            Action::Fuses(true) if !opendm858_hal::dm858::model::ten_amps() => self.push_overlay(Overlay::Fuses),
+            Action::Fuses(ten_amps) => {
+                self.set_fuses(Some(ten_amps));
+                self.save_state();
+            }
+            Action::FusesConfirm => {
+                self.overlays.retain(|o| !matches!(o, Overlay::Fuses));
+                self.set_fuses(Some(true));
+                self.save_state();
+            }
             Action::CalCrystalClear => {
                 self.cal.set_crystal(None, self.cal_now());
                 self.say("The counter reads by the meter\u{2019}s own crystal figure again");
@@ -867,7 +883,7 @@ impl App {
             Action::CalNew(v) => self.cal_pop_open(v, None, false),
             Action::CalAddValue(at) => {
                 // (a value nobody has yet: half the range, else a few others)
-                let (fs, taken) = (at.file_fs(), self.cal.values(at));
+                let (fs, taken) = (at.end(), self.cal.values(at));
                 let free = |x: &f64| !taken.iter().any(|v| (v.nominal - x).abs() < 0.02 * fs);
                 let nominal = [0.5, 0.15, 0.85, -0.5]
                     .map(|s| s * fs)
@@ -1023,7 +1039,6 @@ impl App {
             Action::UpdateChannelSet(c) => {
                 if c != self.ota.channel {
                     self.ota.channel = c;
-                    self.ota.found = None;
                     self.save_state();
                     self.update_check();
                 }
@@ -1035,6 +1050,7 @@ impl App {
             Action::UpdateDownload => self.update_download(),
             Action::UpdateLater => self.update_later(),
             Action::UpdateNotes => self.update_notes(),
+            Action::UpdateShow(v) => self.update_show(v),
             Action::UpdateTab(t) => self.ota.tab = t,
             Action::TrendScaleSet(scale) => {
                 self.trend.set_scale(scale);
@@ -1222,9 +1238,11 @@ impl App {
                 self.screen = Screen::Main;
             }
             Action::SettingsOpen(page) => {
-                // the networks in range, fresh each time their page opens
-                if page.sub == Some(super::settings::Sub::Wifi) && self.settings_page() != Some(page) {
-                    self.wifi_scan();
+                match page.sub {
+                    // the networks in range, fresh each time their page opens
+                    Some(super::settings::Sub::Wifi) if self.settings_page() != Some(page) => self.wifi_scan(),
+                    Some(super::settings::Sub::OlderVersions) => self.update_list(),
+                    _ => {}
                 }
                 self.open_settings(page);
                 self.screen = Screen::Main;

@@ -11,7 +11,7 @@ expect power_column 5.02 V | 84.60 mA
 shot target/test-shots/power-dcw.png
 
 # AC power: the RMS, the power factor and the apparent power
-input 12 0.045
+input 12 0 0.045
 press ACW
 expect function ACW
 frames 30
@@ -26,7 +26,7 @@ press RESET
 expect section energy
 
 # past 100 mA autorange goes on to the 1 A range (one current jack, the 9 mOhm shunt from 1 A); the range list
-input 5 0.15
+input 5 0 0.15
 frames 30
 expect power_column 5.00 V | 0.1500 A | PF 1.000 | 0.75 VA
 press AUTO
@@ -75,8 +75,8 @@ input 5 0.008
 press DCW
 press Energy
 frames 30
-expect energy Energy 36.741 µWh | Charge 7.3481 µAh | Time 0:03 | Average power 40.000 mW | Average current 8.0000 mA | Since 23:59:51
+expect energy Energy 36.148 µWh | Charge 7.2296 µAh | Time 0:03 | Average power 40.000 mW | Average current 8.0000 mA | Since 23:59:51
 frames 100
-expect energy Energy 148.15 µWh | Charge 29.630 µAh | Time 0:13 | Average power 40.000 mW | Average current 8.0000 mA | Since 15 Jan 23:59
+expect energy Energy 147.56 µWh | Charge 29.511 µAh | Time 0:13 | Average power 40.000 mW | Average current 8.0000 mA | Since 15 Jan 23:59
 press RESET
 expect energy Energy 2.3704 µWh | Charge 474.07 nAh | Time 0:00 | Average power 40.000 mW | Average current 8.0000 mA | Since 00:00:04

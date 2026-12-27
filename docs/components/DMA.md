@@ -128,5 +128,7 @@ The 74HC595 that switches the relays is bit-banged over GPIO (PE8-PE10), and the
 - **Frame sizes:** compare several; `TCP_MAXSEG` on the sender sets the segment size, and the meter's MTU moves frames
   across the receive threshold (`rxlen >= mtu`).
 - **A/B on one boot:** test-only module parameters that switch the paths at runtime.
-- **Safety:** a kernel or DTS change to the network goes into a test image whose init reboots into FEL when the host
-  stops answering for 20 s (`/sbin/reboot-efex`). A meter that comes up without network leaves no other way in.
+- **Safety:** a kernel or DTS change to the network goes into a test image with the FEL guard (`GUARD_NET=1
+  kernel/sunxi/test-image.sh`): its init reboots into FEL when the host stops answering (`/sbin/reboot-efex`), which
+  takes the stock loader in the eMMC. Without the guard, a meter that comes up without network can be reached only over
+  the UART or by switching it off and on.

@@ -48,6 +48,11 @@ impl Function {
         Self::AcPower,
     ];
 
+    /// The functions whose current goes through the current jack: DC and AC current, and power.
+    pub const fn is_current(self) -> bool {
+        matches!(self, Self::Dci | Self::Aci) || self.is_power()
+    }
+
     /// The power functions: their range is the amps', autorange judges the amps.
     pub const fn is_power(self) -> bool {
         matches!(self, Self::DcPower | Self::AcPower)
@@ -297,6 +302,15 @@ impl Rate {
         }
     }
 
+    /// The digits the read-out shows at this rate, counted as [`Rate::resolution_halves`] counts them: the rating's,
+    /// but a current's 5½ at every rate, whose last one moves at Medium and Fast (docs/resolution.md).
+    pub fn shown_halves(self, function: Function) -> u8 {
+        match function {
+            Function::Dci | Function::Aci => Self::Slow.resolution_halves(function),
+            _ => self.resolution_halves(function),
+        }
+    }
+
     /// The rate a function runs at where the manual fixes it (5.2 remarks): Continuity/Diode at
     /// Fast (4½), Sensor/Freq/Period and Capacitance at Slow. `None` where the rate is selectable
     /// (DCV/DCI/ACV/ACI/2WR/4WR). Switching the rate elsewhere writes nothing to the chip.
@@ -328,7 +342,7 @@ pub struct Settings {
     pub chop: bool,
     /// The DC volt input impedance of the 100 mV and 1 V ranges.
     pub input_z: InputZ,
-    /// DC power: the volts at the load, through Sense LO.
+    /// DC power: the volts at the load, through Sense HI.
     pub power_sense: bool,
 }
 
@@ -482,5 +496,16 @@ mod tests {
         assert_eq!(Rate::fixed_for(Function::Cap), Some(Rate::Slow));
         assert_eq!(Rate::Fast.resolution_halves(Function::Diode), 9);
         assert_eq!(Rate::Fast.resolution_halves(Function::Cap), 9);
+    }
+
+    #[test]
+    fn a_current_shows_the_digits_of_slow_at_every_rate() {
+        for rate in [Rate::Fast, Rate::Medium, Rate::Slow] {
+            for f in Function::ALL {
+                let current = matches!(f, Function::Dci | Function::Aci);
+                let want = if current { 11 } else { rate.resolution_halves(f) };
+                assert_eq!(rate.shown_halves(f), want, "{f:?} at {rate:?}");
+            }
+        }
     }
 }

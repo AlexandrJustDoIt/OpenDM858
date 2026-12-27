@@ -214,8 +214,9 @@ export component ReadingCard inherits Rectangle {
 
     // the power functions: the volts and the amps in the spec's place and size, the first on its line, the
     // second 30 px under it, each number right-aligned in the room of the widest either can show and its unit after
-    // it; then AC power's power factor, its apparent power at the column's right - or, in their place, why the
-    // reading has no number: the word in the warning colour, what it means under it
+    // it; then AC power's power factor, its apparent power at the column's right, while the reading has them; then
+    // why it has no number, or what is wrong with it: the word in the warning colour, what it means under it
+    property <length> power-why-base: root.ink-top + (Meter.power-pf == "" ? 70.2px : 86.3px);
     if Meter.power-column && Meter.ad-text == "": Rectangle {
         parts-room := Text {
             visible: false;
@@ -244,7 +245,7 @@ export component ReadingCard inherits Rectangle {
                 font-weight: 500;
             }
         }
-        if Meter.power-why == "": BaseText {
+        pf := BaseText {
             x: Grid.pad;
             base: root.ink-top + 70.2px;
             text: Meter.power-pf;
@@ -252,8 +253,8 @@ export component ReadingCard inherits Rectangle {
             font-size: 14px;
             font-weight: 500;
         }
-        if Meter.power-why == "": BaseText {
-            x: Grid.pad + root.col-w - 16px - self.preferred-width;
+        BaseText {
+            x: max(Grid.pad + pf.preferred-width + 8px, Grid.pad + root.col-w - 16px - self.preferred-width);
             base: root.ink-top + 70.2px;
             text: Meter.power-va;
             color: Theme.dim;
@@ -262,7 +263,7 @@ export component ReadingCard inherits Rectangle {
         }
         if Meter.power-why != "": BaseText {
             x: Grid.pad;
-            base: root.ink-top + 70.2px;
+            base: root.power-why-base;
             text: Meter.power-why;
             color: Theme.warn;
             font-size: 14px;
@@ -270,7 +271,7 @@ export component ReadingCard inherits Rectangle {
         }
         for line[i] in Meter.power-means: BaseText {
             x: Grid.pad;
-            base: root.ink-top + 86.3px + i * 16.1px;
+            base: root.power-why-base + 16.1px + i * 16.1px;
             text: line;
             color: Theme.dim;
             font-size: 14px;
@@ -279,11 +280,12 @@ export component ReadingCard inherits Rectangle {
     }
 
     // DC volts: the input impedance in effect on the digits' bottom line, a warning over it when there is one. In dB,
-    // SET 0 dB takes that line, and over it there is room for one: the warning, else the input impedance
+    // SET 0 dB takes that line, and over it there is room for one: the warning, else the input impedance. In frequency
+    // and period the other value takes it, the warning over it
     property <bool> zero-db: Meter.db-zero-shown && Meter.ad-text == "";
     if Meter.ad-text == "" && Meter.input-warn != "": BaseText {
         x: Grid.pad;
-        base: root.ink-top + root.digit-h - (root.zero-db ? 56px : 22px);
+        base: root.ink-top + root.digit-h - (root.zero-db || Meter.counter-other-shown ? 56px : 22px);
         text: Meter.input-warn;
         color: Theme.warn;
         font-size: 14px;
@@ -317,7 +319,7 @@ export component ReadingCard inherits Rectangle {
         enabled: !Meter.remote;
         clicked => { Meter.four-wire(); }
     }
-    // DC power: SENSE, lit while the volts are read at the load through Sense LO - at the foot right of the column,
+    // DC power: SENSE, lit while the volts are read at the load through Sense HI - at the foot right of the column,
     // whose reasons run down to it; the widest reading power shows starts right of it
     if Meter.sense-shown && Meter.ad-text == "": Btn {
         x: Grid.pad + root.col-w + Grid.gap;

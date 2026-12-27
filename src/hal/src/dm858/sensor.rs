@@ -6,8 +6,8 @@
 //! [`RtdCurve`]), thermistors on the YSI 44000 series' Steinhart-Hart curves ([`steinhart_hart_temp`]) or the beta
 //! model ([`ntc_temp`]); the thermocouple curves are the NIST ITS-90 inverse functions of `tc_tables.rs`.
 //!
-//! The cold-junction and mV circuit constants in `stock_hw.rs` are provisional for the DM858 until
-//! they are measured on a unit (docs/dm858-hy3131.md, the mode queue).
+//! A thermocouple's EMF reads through DC volts' 100 mV calibration, and its cold junction is the TMP275 beside the
+//! jacks (`stock_hw`, `tmp275`).
 
 use super::{tc_forward, tc_tables};
 
@@ -28,7 +28,7 @@ pub enum SensorType {
     Thermistor,
     /// A silicon diode (a 1N4148) as sensor: its forward voltage in the diode function falls about 2 mV per kelvin.
     Diode,
-    /// User-defined sensor (a raw source for now).
+    /// A sensor of the user's own: the core reads its input through the user's curve.
     User,
 }
 

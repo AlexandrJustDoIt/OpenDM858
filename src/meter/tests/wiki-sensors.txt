@@ -1,0 +1,55 @@
+# The wiki's pictures on sensors (see wiki.txt): the Sensor tab, and sensors of the user's own.
+sim profile dm858
+noise 0.0003
+net lan 192.0.2.10
+clock 2026-01-15 14:05
+# the screen as the meter has it: no 2nd tab, which only the simulated front end can fill
+second none
+
+# temperature: the Sensor tab on a thermocouple and on an RTD (Temperature-and-sensors)
+key sensor
+expect function SENSOR
+input 85.3
+tap 266 21
+expect section sensor
+frames 40
+shot target/test-shots/wiki-sensor-thermocouple.png
+press RTD
+expect range label RTD
+input 109.7
+frames 40
+shot target/test-shots/wiki-sensor-rtd.png
+
+# sensors of the user's own: the list, a sensor's page and its points, a point, and SENSOR reading by one (User-sensors)
+usens load tests/data/sensors.txt
+settings measurement/usens
+shot target/test-shots/wiki-user-sensors.png
+press Pressure
+expect settings measurement/usens-1
+shot target/test-shots/wiki-user-sensor-curve.png
+drag 640 560 640 160
+frames 30
+shot target/test-shots/wiki-user-sensor-points.png
+press Points: ADD
+expect overlays settings:measurement/usens-1 point
+input 0.006
+frames 20
+press MEASURE
+frames 300
+press Output
+press 1
+press Point
+press 2
+press 5
+press OK
+expect overlays settings:measurement/usens-1 point
+shot target/test-shots/wiki-user-sensor-point.png
+press Cancel the point
+settings measurement/usens-1
+usens use 1
+key utility
+input 0.012
+frames 60
+expect function SENSOR
+press Your sensors
+shot target/test-shots/wiki-user-sensor-reading.png

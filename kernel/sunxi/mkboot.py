@@ -12,7 +12,7 @@ set_initrd writes the ramdisk's exact range into it (the DTS holds an empty plac
 mkbootimg.py's.
 
 Addresses and page size are the ones of the stock DM858 boot image (kernel 0x40008000, ramdisk 0x41000000, page 2048).
-Nothing here is written to a device; the image is a candidate for the test described in docs/dm858-kernel.md.
+Nothing here is written to a device.
 """
 import gzip
 import hashlib

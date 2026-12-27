@@ -1,7 +1,7 @@
 // Copyright (C) 2026 OpenDM858
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-//! The settings: what each of their sections and pages holds, as the screen shows it. Ten sections in the column at
+//! The settings: what each of their sections and pages holds, as the screen shows it. The sections in the column at
 //! the left (it scrolls); the open one's rows at the right, in groups - each group a card under a small title - and
 //! the pages that open from a row (the Wi-Fi networks, the hardware, a range's calibration and the step that measures
 //! a point of it, power's calibration steps). A row is a name, a dim line about it, and what it holds at the
@@ -118,6 +118,8 @@ pub enum Sub {
     Wifi,
     Remote,
     Programs,
+    /// The stable versions to go back to (Updates).
+    OlderVersions,
     /// What the meter says about its processor, memory, storage and clocks (About).
     Hardware,
     /// A category of the calibration (Calibration): a function's ranges - resistance's 2-wire and 4-wire together,
@@ -146,6 +148,7 @@ impl Sub {
             Self::Wifi => "Wi-Fi".into(),
             Self::Remote => "Remote access".into(),
             Self::Programs => "Programs".into(),
+            Self::OlderVersions => "Older versions".into(),
             Self::Hardware => "Hardware".into(),
             Self::CalFunction(f) => category_name(f).into(),
             Self::CalPower => "Power".into(),
@@ -169,6 +172,7 @@ impl Sub {
             Self::Wifi => "wifi".into(),
             Self::Remote => "remote".into(),
             Self::Programs => "programs".into(),
+            Self::OlderVersions => "older".into(),
             Self::Hardware => "hardware".into(),
             Self::CalFunction(f) => category_word(f),
             Self::CalPower => "power".into(),
@@ -186,6 +190,7 @@ impl Sub {
     pub const fn section(self) -> SettingsSection {
         match self {
             Self::Wired | Self::Wifi | Self::Remote | Self::Programs => SettingsSection::Network,
+            Self::OlderVersions => SettingsSection::Updates,
             Self::Hardware => SettingsSection::About,
             Self::CalFunction(_) | Self::CalPower | Self::CalFrequency | Self::CalRange(_) | Self::Power(_) => {
                 SettingsSection::Calibration
@@ -285,7 +290,7 @@ impl Page {
                 .into_iter()
                 .find(|t| t.word().eq_ignore_ascii_case(word))
                 .map(|t| Self::sub(Sub::HelpWiring(t))),
-            Some(word) => [Sub::Wired, Sub::Wifi, Sub::Remote, Sub::Programs, Sub::Hardware]
+            Some(word) => [Sub::Wired, Sub::Wifi, Sub::Remote, Sub::Programs, Sub::OlderVersions, Sub::Hardware]
                 .into_iter()
                 .find(|s| s.word().eq_ignore_ascii_case(word) && s.section() == section)
                 .map(Self::sub),
@@ -711,6 +716,7 @@ fn groups_as_set(app: &App, page: Page) -> Vec<Group> {
         Some(Sub::Wifi) => wifi_page(app),
         Some(Sub::Remote) => remote_page(app),
         Some(Sub::Programs) => programs_page(app),
+        Some(Sub::OlderVersions) => older_versions_page(app),
         Some(Sub::Hardware) => hardware_page(app),
         Some(Sub::CalFunction(f)) => cal_category_page(app, f),
         Some(Sub::CalPower) => power_groups(app),
@@ -749,7 +755,7 @@ pub fn limit_units(app: &App) -> &'static [(&'static str, f64)] {
     crate::keyboard::units_of(app.meter.settings().unit())
 }
 
-/// The limit test's rows, in Settings > Measurement (with a line of explanation each: `notes`) and in the LIMITS panel:
+/// The limit test's rows, in Settings > Measurement (with a line of explanation each: `notes`) and on the Limits tab:
 /// the test and its limits, then its sound - on PASS, on FAIL, the steady time (three presets, or one typed: the
 /// fourth button shows it), the notes' length. Nothing to choose while the test is off or the beeper is; the steady
 /// time and the length neither while nothing sounds.
@@ -869,7 +875,7 @@ fn measurement(app: &App) -> Vec<Group> {
     let mut links = vec![
         Row::new("User sensors", Kind::Link { value: kept, action: usens }).note("Curves of your own, to any unit")
     ];
-    if app.meter.is_sim() {
+    if app.has_second() {
         let on = app.second.as_ref().map_or("Off".to_string(), |s| s.meter.settings().function.name().to_string());
         links.push(
             Row::new("2nd measurement", Kind::Link { value: on, action: Action::Screen(super::Screen::Second) })
@@ -883,6 +889,7 @@ fn measurement(app: &App) -> Vec<Group> {
         vec![
             switch("AD1 chop", s.chop, Action::ChopToggle).note("The converter cancels its own offset"),
             cfg_ver_row(app),
+            fuses_row(),
         ],
     ));
     out
@@ -914,6 +921,15 @@ fn cfg_ver_row(app: &App) -> Row {
         None => "Auto is 0: the meter keeps none".to_string(),
     };
     choice("Board configuration", options, at).note(format!("Which rows 100 mV and 1 V DC use. {own}"))
+}
+
+/// Measurement > Current fuses: what the two fuses in the current's path are for. The ranges of current and power end
+/// there.
+fn fuses_row() -> Row {
+    let ten = opendm858_hal::dm858::model::ten_amps();
+    let options = vec![("3 A".to_string(), Action::Fuses(false)), ("10 A".to_string(), Action::Fuses(true))];
+    choice("Current fuses", options, Some(usize::from(ten)))
+        .note(format!("Current and power end at {}", if ten { "10 A" } else { "3 A" }))
 }
 
 /// The idle times the screen dims after, in minutes (0: never).
@@ -1631,9 +1647,8 @@ fn cal_range_page(app: &App, at: CalRange) -> Vec<Group> {
     if yours > 0 {
         reads.push_str(&format!("; {yours} {} yours", if yours == 1 { "value uses" } else { "values use" }));
     }
-    let fs = at.file_fs();
     let units = crate::keyboard::units_of(at.function.unit());
-    let end = crate::keyboard::si_text(1.3 * fs, units);
+    let end = crate::keyboard::si_text(1.3 * at.end(), units);
     let (low, high) = if at.two_way() { (format!("\u{2212}{end}"), format!("+{end}")) } else { ("0".to_string(), end) };
     let scale =
         Row::new("", Kind::Scale { low, mid: if at.two_way() { "0".into() } else { String::new() }, high }).note(reads);
@@ -1800,7 +1815,7 @@ fn power_phase_text(s: &super::calibration::PowerStep) -> String {
 /// beside what power read by the calibration in use, with SAVE and AGAIN - or why it was refused.
 fn power_page(app: &App, job: PowerJob) -> Vec<Group> {
     use opendm858_dmm::Function;
-    use opendm858_hal::dm858::{calibration as hal, model};
+    use opendm858_hal::dm858::calibration as hal;
     let Some(s) = app.cal.power.as_ref().filter(|s| s.job == job) else {
         return vec![Group::report(Severity::Info, "Nothing measured here: the Calibration section opens this page")];
     };
@@ -1818,12 +1833,11 @@ fn power_page(app: &App, job: PowerJob) -> Vec<Group> {
     // what power reads by now: the user's figures, with when each was taken, or the nominal ones
     let taken = |place: u8| user.of(hal::POWER_FILE, place).last().map(|p| (p.point, p.when));
     let when = |t: u64| format!("Taken {}", cal_when_text(app, t));
-    let model = model::model();
     let mut now = Vec::new();
     match job {
         PowerJob::Zeros => {
             for range in 0..power_ranges() {
-                let per = hal::power_amps_per_count(range as i8, model, user);
+                let per = hal::power_amps_per_count(range as i8, user);
                 now.push(match taken(range) {
                     Some((p, t)) => {
                         fact(&power_range_label(range), signed_text(p.count * per, Function::Dci)).note(when(t))
@@ -1831,13 +1845,13 @@ fn power_page(app: &App, job: PowerJob) -> Vec<Group> {
                     None => fact(&power_range_label(range), "Nominal").note("No zero of yours on this range"),
                 });
             }
-            let per = hal::power_volts_per_count(0, model, user);
+            let per = hal::power_volts_per_count(0, user);
             now.push(match taken(hal::POWER_VOLTS_ZERO) {
                 Some((p, t)) => fact("Volts", signed_text(p.count * per, Function::Dcv)).note(when(t)),
                 None => fact("Volts", "Nominal").note("No volts zero of yours"),
             });
             if let Some((p, t)) = taken(hal::POWER_SENSE_ZERO) {
-                let note = format!("AD1 on Sense LO with no current; {}", lower_word(&when(t)));
+                let note = format!("AD1 on Sense HI with no current; {}", lower_word(&when(t)));
                 now.push(fact("Volts at the load", format!("{} counts", count_text(p.count))).note(note));
             }
         }
@@ -1886,15 +1900,14 @@ fn power_page(app: &App, job: PowerJob) -> Vec<Group> {
             );
         }
         Some(PowerResult::Zeros { amps, volts, volts_spread }) => {
-            let model = model::model();
             for &(range, count) in amps {
-                let per = hal::power_amps_per_count(range as i8, model, user);
+                let per = hal::power_amps_per_count(range as i8, user);
                 let was = hal::power_point(user, range).map_or("None before".to_string(), |p| {
                     format!("Was {}", signed_text(p.count * per, Function::Dci))
                 });
                 m.push(fact(&power_range_label(range), signed_text(count * per, Function::Dci)).note(was));
             }
-            let per = hal::power_volts_per_count(0, model, user);
+            let per = hal::power_volts_per_count(0, user);
             let was = hal::power_point(user, hal::POWER_VOLTS_ZERO)
                 .map_or("None before".to_string(), |p| format!("Was {}", signed_text(p.count * per, Function::Dcv)));
             let spread = signed_text(volts_spread * per, Function::Dcv);
@@ -1980,11 +1993,10 @@ fn updates(app: &App) -> Vec<Group> {
     let mut out = Vec::new();
     let mut this = vec![fact("Installed", format!("OpenDM858 {running}"))];
     if let Some(r) = o.release() {
-        let released = super::clock::parse_date(&r.date)
-            .map_or(r.date.clone(), |(y, m, d)| super::clock::day_words(y, m, d, app.local().year));
+        let (size, released) = (super::bytes_text(r.gel.size), app.released(r));
         this.push(
             command(&format!("Version {}", r.version), "DOWNLOAD", Action::UpdateDownload)
-                .note(format!("{}, released {released}; asks before it installs", super::bytes_text(r.gel.size)))
+                .note(format!("{size}, released {released}; asks before it installs"))
                 .label("Download"),
         );
         this.push(
@@ -1994,15 +2006,8 @@ fn updates(app: &App) -> Vec<Group> {
         );
     }
     out.push(Group::titled("This meter", this));
-    let channels = crate::ota::Channel::ALL
-        .iter()
-        .map(|c| {
-            (
-                if *c == crate::ota::Channel::Rc { "RC".to_string() } else { c.name().to_string() },
-                Action::UpdateChannelSet(*c),
-            )
-        })
-        .collect();
+    let channels =
+        crate::ota::Channel::ALL.iter().map(|c| (c.name().to_string(), Action::UpdateChannelSet(*c))).collect();
     let at = crate::ota::Channel::ALL.iter().position(|c| *c == o.channel);
     out.push(Group::titled(
         "Looking for updates",
@@ -2011,6 +2016,10 @@ fn updates(app: &App) -> Vec<Group> {
             switch("Check at start", o.at_start, Action::UpdateAtStartToggle),
             command("Check now", "CHECK", Action::UpdateCheck).note(check_note(o)),
         ],
+    ));
+    out.push(Group::titled(
+        "Going back",
+        vec![link_tile("Older versions", "a stable version from before this one", "", Sub::OlderVersions)],
     ));
     let stick = app.stick().is_some();
     out.push(Group::titled(
@@ -2023,6 +2032,29 @@ fn updates(app: &App) -> Vec<Group> {
         .note("an update file on it")],
     ));
     out
+}
+
+/// The stable versions before the one running: a tile each, the newest first, to the popup about it. Until a look has
+/// found them the row that looks, which says how that went.
+fn older_versions_page(app: &App) -> Vec<Group> {
+    let rows = match app.ota.older() {
+        None => vec![command("Check now", "CHECK", Action::UpdateCheck).note(check_note(&app.ota))],
+        Some(older) if older.is_empty() => {
+            vec![Row::new("There is no older stable version", Kind::TextLine { dim: true })]
+        }
+        Some(older) => older
+            .iter()
+            .map(|r| {
+                let size = super::bytes_text(r.gel.size);
+                Row::new(
+                    &format!("Version {}", r.version),
+                    Kind::Link { value: size, action: Action::UpdateShow(r.version) },
+                )
+                .note(format!("released {}", app.released(r)))
+            })
+            .collect(),
+    };
+    vec![Group { title: None, report: None, cmd: None, rows }]
 }
 
 fn system(app: &App) -> Vec<Group> {
@@ -2054,10 +2086,9 @@ fn system(app: &App) -> Vec<Group> {
 
 fn about(app: &App) -> Vec<Group> {
     use opendm858_hal::dm858::model;
-    let serial = model::serial();
-    let model = match model::model() {
-        model::Model::DM858 => "DM858",
-        model::Model::DM858E => "DM858E",
+    let board = match model::hw_ver() {
+        "" => String::new(),
+        v => format!("{v}, configuration {}", model::cfg_ver()),
     };
     let cal = app.meter.snapshot().config.map(|c| c.cal.0).filter(|id| *id != 0);
     let (accuracy, warn) = app.accuracy_state();
@@ -2065,8 +2096,9 @@ fn about(app: &App) -> Vec<Group> {
         Group::titled(
             "This meter",
             vec![
-                fact("Model", model),
-                fact("Serial number", or_none(serial)),
+                fact("Model", model::model().name()),
+                fact("Serial number", or_none(model::serial())),
+                fact("Board", or_none(&board)),
                 // (a simulated meter names no build: its pictures stay the same from commit to commit)
                 fact(
                     "Firmware",
@@ -2222,6 +2254,17 @@ impl App {
         self.meter.reconfigure();
     }
 
+    /// What the fuses are for by hand, 10 A or 3 A (None: as the model was sold). Where the ranges end changes at once:
+    /// a range that is gone leaves the choice to AUTO.
+    pub(super) fn set_fuses(&mut self, ten_amps: Option<bool>) {
+        use opendm858_hal::dm858::model;
+        let before = model::ten_amps();
+        model::set_ten_amps(ten_amps);
+        if model::ten_amps() != before {
+            self.meter.reconfigure();
+        }
+    }
+
     /// Dims the screen once it has been left alone for `dim_after` minutes - never while the keyboard is open.
     pub(super) fn watch_idle(&mut self) {
         if self.dim_after == 0 || self.dimmed || self.keyboard().is_some() {
@@ -2242,7 +2285,7 @@ mod tests {
     fn all_pages() -> Vec<Page> {
         let mut pages: Vec<Page> = SettingsSection::ALL.iter().map(|s| Page::section(*s)).collect();
         pages.extend([Sub::Wired, Sub::Wifi, Sub::Remote, Sub::Programs].map(Page::sub));
-        pages.push(Page::sub(Sub::Hardware));
+        pages.extend([Sub::OlderVersions, Sub::Hardware].map(Page::sub));
         pages.extend(CATEGORIES.map(|f| Page::sub(Sub::CalFunction(f))));
         pages.push(Page::sub(Sub::CalPower));
         pages.push(Page::sub(Sub::CalFrequency));
@@ -2357,6 +2400,7 @@ mod tests {
         let updates = Page::section(SettingsSection::Updates);
         assert_eq!(action(updates, "Check at start"), Some(Action::UpdateAtStartToggle));
         assert_eq!(action(updates, "Check now"), Some(Action::UpdateCheck));
+        assert_eq!(action(updates, "Older versions"), Some(Action::SettingsOpen(Page::sub(Sub::OlderVersions))));
         assert_eq!(action(updates, "From the USB stick"), Some(Action::FilesOpen));
         let system = Page::section(SettingsSection::System);
         assert_eq!(action(system, "Restart"), Some(Action::PowerRestart));
@@ -2380,7 +2424,7 @@ mod tests {
         );
         assert_eq!(at, Some(0));
         let (channels, at) = options(updates, "Channel");
-        assert_eq!(channels.iter().map(|c| c.0.as_str()).collect::<Vec<_>>(), ["Stable", "RC", "Beta"]);
+        assert_eq!(channels.iter().map(|c| c.0.as_str()).collect::<Vec<_>>(), ["Stable", "Early"]);
         assert_eq!(at, Some(0));
         let (starts, _) = options(system, "Starts with");
         assert_eq!(starts[1].1, Action::BootDefaultSet(false));

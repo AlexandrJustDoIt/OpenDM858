@@ -9,7 +9,6 @@
 // the functions read by a calibration file, in the section's order: the demo's key and the file's function number
 // (frequency and period are counted against the crystal, the sensor has no file: none of them is here)
 const CAL_FUNCS = [['dcv', 0], ['acv', 1], ['dci', 2], ['aci', 3], ['2w', 4], ['4w', 5], ['cap', 6], ['cont', 7], ['diode', 8]];
-// the file a range reads by: the two top current ranges share the top file (the meter's own rule, stock_hw)
 // the section's categories, in the meter's order: a function each, resistance's two together (frequency and power after
 // them, as pages of their own)
 const CAL_CATS = [['dcv', 'DC volts', ['dcv']], ['acv', 'AC volts', ['acv']], ['dci', 'DC current', ['dci']], ['aci', 'AC current', ['aci']],
@@ -17,7 +16,8 @@ const CAL_CATS = [['dcv', 'DC volts', ['dcv']], ['acv', 'AC volts', ['acv']], ['
 const CAL_CAT_OF = fn => (fn === '2w' || fn === '4w' ? 'res' : fn);
 // a day as the section's lines say it: "19 Dec", or "19 Dec 2026" with the year
 const calDay = (d, year = false) => d ? `${d.getDate()} ${['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][d.getMonth()]}${year ? ' ' + d.getFullYear() : ''}` : '';
-const calKey = (fn, r) => { const fid = CAL_FUNCS.find(x => x[0] === fn)[1]; return `${fid}_${fid === 2 || fid === 3 ? Math.min(r, 5) : r}`; };
+// the file a range reads by: DC current's 3 A by 1 A's, 10 A and AC current's 3 A by the top one (the meter's own rule, range::stock_index)
+const calKey = (fn, r) => { const fid = CAL_FUNCS.find(x => x[0] === fn)[1]; return `${fid}_${fid === 2 && r === 5 ? 4 : fid === 2 || fid === 3 ? Math.min(r, 5) : r}`; };
 // the ranges that show to 140 % set by hand: a point at 130 % is offered on them (AC volts on its one side)
 const CAL_SLOTS = { '0_0': [1.3, -1.3], '0_1': [1.3, -1.3], '1_0': [1.3], '1_1': [1.3] };
 // the readings a point is the mean of

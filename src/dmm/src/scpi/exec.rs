@@ -20,14 +20,14 @@
 //! run stops and readings are taken when the program triggers them. LOCAL, or the last session leaving, gives the
 //! meter back, running free.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::time::{Duration, Instant};
 
 use crate::core::instrument::{Command, CommandError, Snapshot};
 use crate::core::reading::Status;
 use crate::core::runtime::Core;
 use crate::core::trigger::{Source, State as TriggerState};
-use crate::settings::Function;
+use crate::settings::{Function, Rate};
 
 use super::error::{code, esr, Error, Result};
 use super::format;
@@ -235,14 +235,23 @@ impl Cx<'_> {
         if own.range != crate::settings::Range::Auto {
             self.apply(Change::Range(own.range))?;
         }
-        if self.snap().setup.rate != own.rate {
-            self.apply(Change::Rate(own.rate))?;
-        }
+        self.take_rate(f, own.rate)?;
         if own.null {
             self.apply(Change::Reference(if own.null_auto { None } else { Some(own.null_value) }))?;
             self.apply(Change::Rel(true))?;
         }
         Ok(())
+    }
+
+    /// The meter takes the rate of `f`, its present function: the counter's gate where the counter measures.
+    pub fn take_rate(&mut self, f: Function, rate: Rate) -> Result<()> {
+        if self.snap().setup.rate_in_force() == rate {
+            return Ok(());
+        }
+        self.apply(match f {
+            Function::Freq | Function::Period => Change::Gate(rate),
+            _ => Change::Rate(rate),
+        })
     }
 
     /// The readings of SCPI's memory from `lo` to `hi`, as answered.
@@ -291,6 +300,8 @@ pub struct Executor {
     hp34401a: Table<Handler>,
     pub model: Model,
     sessions: BTreeMap<SessionId, Registers>,
+    /// Sessions that have closed and not ended yet: what they sent before runs in its turn ([`Executor::end_closed`]).
+    closed: BTreeSet<SessionId>,
     queue: VecDeque<(SessionId, Job)>,
     running: Option<Running>,
     outputs: Vec<Output>,
@@ -306,6 +317,7 @@ impl Executor {
             hp34401a: super::hp34401a::table(),
             model: Model { language, ..Model::default() },
             sessions: BTreeMap::new(),
+            closed: BTreeSet::new(),
             queue: VecDeque::new(),
             running: None,
             outputs: Vec::new(),
@@ -399,32 +411,57 @@ impl Executor {
             Input::Local => self.go_local(inst),
             Input::Unterminated => self.regs(s).push(Error::new(code::QUERY_UNTERMINATED)),
             Input::Closed => {
-                self.drop_work(s, inst);
-                self.sessions.remove(&s);
-                if self.model.lock.is_some_and(|(o, _)| o == s) {
-                    self.model.lock = None;
-                }
-                if self.sessions.is_empty() {
-                    self.go_local(inst);
-                }
+                self.closed.insert(s);
+                self.end_closed(inst);
             }
         }
     }
 
-    /// Drops a session's queued and running work; a READ? it was waiting in is aborted.
+    /// Ends the sessions that have closed and have nothing left to run. What a client sent whole before it went runs
+    /// first (`echo "CONF:VOLT" | nc`), but a query of its that waits has nobody to answer and is dropped. Whether
+    /// anything ended.
+    fn end_closed(&mut self, inst: &mut dyn Instrument) -> bool {
+        let waits = |r: &Running| r.wait.is_some() && self.closed.contains(&r.session);
+        let dropped = self.running.as_ref().is_some_and(waits);
+        if dropped {
+            self.drop_running(inst);
+        }
+        let at_work = |s: SessionId| {
+            self.running.as_ref().is_some_and(|r| r.session == s) || self.queue.iter().any(|(o, _)| *o == s)
+        };
+        let over: Vec<SessionId> = self.closed.iter().copied().filter(|&s| !at_work(s)).collect();
+        for &s in &over {
+            self.closed.remove(&s);
+            self.model.opc.remove(&s);
+            self.sessions.remove(&s);
+            if self.model.lock.is_some_and(|(o, _)| o == s) {
+                self.model.lock = None;
+            }
+            if self.sessions.is_empty() {
+                self.go_local(inst);
+            }
+        }
+        dropped || !over.is_empty()
+    }
+
+    /// Drops a session's queued and running work.
     fn drop_work(&mut self, s: SessionId, inst: &mut dyn Instrument) {
         self.queue.retain(|(o, _)| *o != s);
         if self.running.as_ref().is_some_and(|r| r.session == s) {
-            let r = self.running.take().expect("running");
-            if matches!(r.wait, Some((Wait::Read, _))) {
-                let _ = inst.core().call(Command::Abort);
-                let total = inst.core().memory().span().total;
-                if let Some(a) = self.model.acq.as_mut() {
-                    a.end.get_or_insert(total);
-                }
-            }
+            self.drop_running(inst);
         }
         self.model.opc.remove(&s);
+    }
+
+    /// Drops the running message; a READ? it was waiting in is aborted.
+    fn drop_running(&mut self, inst: &mut dyn Instrument) {
+        if self.running.take().is_some_and(|r| matches!(r.wait, Some((Wait::Read, _)))) {
+            let _ = inst.core().call(Command::Abort);
+            let total = inst.core().memory().span().total;
+            if let Some(a) = self.model.acq.as_mut() {
+                a.end.get_or_insert(total);
+            }
+        }
     }
 
     /// The meter goes REMOTE (not out of a lockout).
@@ -468,6 +505,7 @@ impl Executor {
                 if let Some((w, since)) = r.wait {
                     let session = r.session;
                     match self.finish_wait(inst, session, w, since) {
+                        None if self.end_closed(inst) => continue,
                         None => break,
                         Some(result) => {
                             let r = self.running.as_mut().expect("running");
@@ -487,11 +525,12 @@ impl Executor {
                         }
                     }
                 }
-                if !self.step(inst) {
+                if !self.step(inst) && !self.end_closed(inst) {
                     break;
                 }
                 continue;
             }
+            self.end_closed(inst);
             let Some((s, job)) = self.queue.pop_front() else { break };
             self.sync(inst);
             match job {

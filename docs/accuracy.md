@@ -107,8 +107,7 @@ with the value as measured, before REL.
 **Where there is no figure**
 
 - A temperature: the sensor sets its accuracy, the sheet has no table.
-- A range the sheet does not list for the model: the firmware offers 3 A on the DM858 (the 10 A circuit), which
-  Rigol does not specify.
+- A range the sheet does not list for the model: the firmware offers 3 A on the DM858, which Rigol does not specify.
 - An AC voltage or current below 5 % of its range: the figures are for sine inputs above that.
 - A capacitance without REL, or below 10 % of its range: the figures are for REL and for 10 to 120 % of the range.
 - A frequency below 20 Hz or above 100 kHz.
@@ -120,11 +119,12 @@ either.
 
 **Medium and Fast: an allowance of our own.** The sheet's figures are for the slow mode only, and the meter starts
 at Medium. So that a reading at Medium or Fast still carries an honest figure, the firmware adds counts of that
-rate's 4.5-digit read-out to the sheet's figure: **one count at Medium, two at Fast**. This is not Rigol's guarantee.
+rate's 4.5 digits to the sheet's figure: **one count at Medium, two at Fast**. This is not Rigol's guarantee.
 It covers the coarser last place (half a count) and the scatter measured at those rates, up to 0.54 counts at Medium
 and 0.9 at Fast ([resolution.md](resolution.md)). The functions whose rate the manual fixes (continuity, diode,
 capacitance, frequency, period, sensor) add nothing. The read-out writes the counts out, as in
-`0.03 % + 0.004 % + 1 count`.
+`0.03 % + 0.004 % + 1 count`. A current shows a digit more than 4.5, so the same allowance reads `+ 10 counts` there at
+Medium and `+ 20 counts` at Fast.
 
 ## When the read-out shows it
 
@@ -132,12 +132,12 @@ The figure is shown only while the specification can hold. It gives way to a wor
 
 - the meter is still warming up (`Warmup`, `src/dmm/src/warmup.rs`: the front end's temperature is still drifting,
   [below](#the-warm-up)),
-- a DC volts range from 10 V up was switched to within about 2 s, and its input filter's tail may still hold a few
-  counts of the input before (`Status::SETTLING`,
+- a DC volts range from 10 V up or DC current was switched to within about 2 s, and the input filter's tail may still
+  hold a few counts of the input before (`Status::SETTLING`,
   [dm858-measurement.md](dm858-measurement.md#settling-autorange-losses)): Settling, in place of warming up while both
   hold,
 - the reading has no calibration behind it, or lies past the calibration points beyond the data sheet's overrange -
-  the 100 mV and 1 V ranges' 120 to 140 % set by hand (`Status::UNCAL`, `Status::EXTRAPOLATED`); up to the overrange
+  the 120 to 140 % the lower volt ranges show set by hand (`Status::UNCAL`, `Status::EXTRAPOLATED`); up to the overrange
   the data sheet holds over the points' outer segment carried on, as the stock reads it,
 - the input overloads the range, or there is no reading,
 - the specification has no figure for it (the list above).
