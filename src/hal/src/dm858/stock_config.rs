@@ -271,12 +271,11 @@ const Q1: u8 = 0x02;
 /// with 5 V on the jack and 9 mA through the current jack, against a 34461A in series: the top range, where auto
 /// range starts, read an overload that auto range then never came down from; the 1 A range read double; the
 /// 100 mA range read 0.48 % high. With Q1 off they read the current (the 100 mA range to 0.02 %), and with nothing
-/// on the V jack the top range reads the same either way, as the 10 mA range does with the 5 V there. The 100 uA
-/// and 1 mA ranges go the same way without a measurement of their own: with the V jack open, as in calibration,
-/// Q1 has nothing to let in. AC current keeps the stock's bytes: not measured (docs/components/DCPower.md).
+/// on the V jack the top range reads the same either way, as the 10 mA range does with the 5 V there.
 ///
 /// Why it works, from a traced board: Q1's relay is the V jack's AC/DC coupling. With Q1 at 0 it is pulled in and the
-/// jack sits behind a 100 nF capacitor, so its DC cannot reach the front end; an AC voltage there still can.
+/// jack sits behind a 100 nF capacitor, so its DC cannot reach the front end; an AC voltage there still can, and the
+/// divider's tap in the row keeps that out (`TAP_10K`).
 fn dc_current_byte(stock: u8) -> u8 {
     stock & !Q1
 }
@@ -520,6 +519,14 @@ pub fn row_for(cfg: &super::frontend::Config) -> Result<StockConfig, StockError>
     if ui.func == 0 && cfg.range <= 1 && cfg.dcv_input == DcvInput::High {
         stock.m595 |= Q6_DIVIDER_OFF;
     }
+    // The current ranges: the V jack through the divider's 10 kOhm tap. The stock's rows open every tap, and a voltage
+    // on the jack stands on SENSE undivided, from where it gets into the amps (docs/components/DCPower.md, The V jack
+    // on the current ranges)
+    if matches!(ui.func, 2 | 3) {
+        for (reg, val) in TAP_10K {
+            set_reg_bits(&mut stock.hy3131, reg, 0xff, val);
+        }
+    }
     // The 100 mV range: the comparator watches OP1's output (the x10 amplifier) with both thresholds at their ends,
     // +-162 mV at the input - where a swing's peaks near the amplifier's clipping (stock_hw's peaks_seen). The row's
     // own R20 selects an input for a comparator it leaves off.
@@ -546,27 +553,17 @@ pub fn row_for(cfg: &super::frontend::Config) -> Result<StockConfig, StockError>
 }
 
 /// Power's row (docs/components/DCPower.md, The set-up): AC current's for the amps' range - the amps on AD2 through
-/// OP1 - and over it the volts' path: the input divider's 10 kOhm tap with the filter that keeps it flat to 5 kHz
-/// (2Ah-2Fh), the amplifiers on AGND (R32) until the front end has the converters' zero, the peak hold on AD2's
-/// samples (R29). AD3 (R34-R36) is not in the row: the front end starts it with AD2 on one clock edge
-/// (`power_start_writes`).
+/// OP1, the volts divided by 1000 onto SENSE (`TAP_10K`) - and over it the volts' path: the amplifiers on AGND (R32)
+/// until the front end has the converters' zero, the peak hold on AD2's samples (R29). AD3 (R34-R36) is not in the row:
+/// the front end starts it with AD2 on one clock edge (`power_start_writes`).
 fn power_row(cfg: &super::frontend::Config) -> Result<StockConfig, StockError> {
     let aci = super::frontend::Config { function: super::frontend::WireFunction::Aci, ..*cfg };
     let mut stock = row_for(&aci)?;
-    for (reg, val) in POWER_TAP {
-        set_reg_bits(&mut stock.hy3131, reg, 0xff, val);
-    }
     set_reg_bits(&mut stock.hy3131, 0x32, 0xff, POWER_R32_AGND);
     // OP2's negative input as on 100 mA's row, where the volts' path was measured: the 10 mA and 1 A rows switch it
     // (OPS<2>), and the volts read at AD3's rail there
     set_reg_bits(&mut stock.hy3131, 0x25, OPS2, 0);
     set_reg_bits(&mut stock.hy3131, 0x29, ENPKH | PKHSEL_MASK, ENPKH);
-    // 3 A and 10 A: AC current's rows pull RL3 in, which joins the input to the PTC and RLU - in power the V jack
-    // carries the supply there, and the volts read 14.4 V for 10 V with the amps at their rail. Released, as on 1 A's
-    // row: the same 9 mOhm shunt (R21), read alike (measured: linear to 0.002 % from 1 to 5 A)
-    if cfg.range >= 5 {
-        stock.m595 |= RL3_RELEASED;
-    }
     // AD2's reference at 1: AC current's rows from 1 A up set it at a third, and after a start AD2 then often read some
     // 100 counts high, falling over seconds - under the zero taken on AGND in the first second, so each start's amps
     // zero landed on one of two levels (docs/components/DCPower.md, AD2's reference). The amps read fewer counts there
@@ -633,17 +630,15 @@ pub fn power_drops_ad2rg(range: i8) -> bool {
 /// (`calibration::POWER_AMPS_RATIO`) - 3.033 on the unit measured.
 pub const AD2_REF_RATIO: f64 = 3.0;
 
-/// The 595's Q2: RL3, which pulls in when its bit is 0 (docs/components/FrontEnd.md).
-const RL3_RELEASED: u8 = 0x04;
-
 /// R26's AD2RG: AD2's reference at a third of its own, three times the counts.
 const AD2RG: u8 = 0x10;
 
 /// R25's OPS<2>: OP2's negative input (the pin OP2N or OP2's output).
 const OPS2: u8 = 0x02;
 
-/// Power's volts path: the divider's 10 kOhm tap and its filter (measured flat: 1.001 at 1 kHz, 0.996 at 5 kHz).
-pub const POWER_TAP: [(u8, u8); 4] = [(0x2a, 0x22), (0x2d, 0x0d), (0x2e, 0x28), (0x2f, 0xa0)];
+/// The divider's 10 kOhm tap onto SENSE and its filter: power's volts path (measured flat: 1.001 at 1 kHz, 0.996 at
+/// 5 kHz), and what keeps the V jack out of the current ranges.
+const TAP_10K: [(u8, u8); 4] = [(0x2a, 0x22), (0x2d, 0x0d), (0x2e, 0x28), (0x2f, 0xa0)];
 /// R32: OP2 on SENSE and OP1 on PB1 - the volts and the amps; both on AGND, for the converters' zero.
 pub const POWER_R32_INPUTS: u8 = 0x8d;
 pub const POWER_R32_AGND: u8 = 0xbb;
@@ -706,10 +701,12 @@ pub const CMP_ON_OP1O: u8 = 0x50;
 /// configuration. DCI "3A" is the fine row on the DM858E - its stock's top range, calibrated there by `cali_2_5` - but
 /// on the DM858 the stock has no 3 A and calibrates the coarse row to 10 A: our 3 A there is that range, its row and
 /// its file, with a 3 A full scale. 10 A is the coarse row. ACI's 3 A and 10 A share one row, the file scales them.
+/// The byte is the stock's for its own top range, index 5; the table's last one pulls RL3 in, which joins the V jack
+/// to the input through the PTC.
 fn top_current_row(ct: i32, range: i32, m: super::model::Model) -> Option<(usize, usize)> {
     match (ct, range) {
-        (2, 5) if m == super::model::Model::DM858E => Some((6, 6)),
-        (2, 5) | (2, 6) | (3, 5) | (3, 6) => Some((6, 5)),
+        (2, 5) if m == super::model::Model::DM858E => Some((5, 6)),
+        (2, 5) | (2, 6) | (3, 5) | (3, 6) => Some((5, 5)),
         _ => None,
     }
 }
@@ -812,31 +809,38 @@ mod tests {
         (0..26).map(|i| (s.hy3131[2 * i], s.hy3131[2 * i + 1])).find(|(r, _)| *r == 0x22).unwrap().1
     }
 
-    /// Power's rows keep AC current's relays but on 3 A and 10 A, where RL3 stays released as on 1 A: in power the V
-    /// jack is live, and RL3 would join it to the PTC.
+    /// A voltage on the V jack stays out of the amps: every current and power row has the divider's 10 kOhm tap on
+    /// SENSE, and none pulls RL3 in, which would join the jack to the input. DC current has it behind C3 too. Power's
+    /// relays are AC current's, and the top ranges' 1 A's.
     #[test]
-    fn power_keeps_rl3_released_on_the_top_current_rows() {
+    fn the_v_jack_stays_out_of_the_current_rows() {
         use super::super::frontend::{Config, WireFunction, WireRate};
         use super::super::sensor::SensorType;
-        let cfg = |function, range| Config {
-            function,
-            range,
-            rate: WireRate::Medium,
-            sensor: SensorType::TcK,
-            chop: true,
-            dcv_input: Default::default(),
-            power_sense: false,
+        const RL3_RELEASED: u8 = 0x04;
+        let row = |function, range| {
+            let cfg = Config {
+                function,
+                range,
+                rate: WireRate::Medium,
+                sensor: SensorType::TcK,
+                chop: true,
+                dcv_input: Default::default(),
+                power_sense: false,
+            };
+            row_for(&cfg).unwrap()
         };
-        for range in 0..=6 {
-            let aci = row_for(&cfg(WireFunction::Aci, range)).unwrap().m595;
-            for f in [WireFunction::DcPower, WireFunction::AcPower] {
-                let power = row_for(&cfg(f, range)).unwrap().m595;
-                let want = if range >= 5 { aci | RL3_RELEASED } else { aci };
-                assert_eq!(power, want, "{f:?} range {range}");
+        for f in [WireFunction::Dci, WireFunction::Aci, WireFunction::DcPower, WireFunction::AcPower] {
+            for range in 0..=6 {
+                let r = row(f, range);
+                for (reg, val) in TAP_10K {
+                    assert_eq!(reg_of(&r.hy3131, reg), Some(val), "{f:?} range {range} R{reg:02x}");
+                }
+                assert!(r.m595 & RL3_RELEASED != 0, "{f:?} range {range}: {:02x}", r.m595);
+                assert_eq!(r.m595 & Q1 == 0, f == WireFunction::Dci, "{f:?} range {range}: {:02x}", r.m595);
+                assert_eq!(r.m595 | Q1, row(WireFunction::Aci, range).m595, "{f:?} range {range}");
             }
+            assert_eq!(row(f, 6).m595, row(f, 4).m595, "{f:?}: 10 A's relays are 1 A's");
         }
-        let one_amp = row_for(&cfg(WireFunction::Aci, 4)).unwrap().m595;
-        assert_eq!(row_for(&cfg(WireFunction::DcPower, 6)).unwrap().m595, one_amp, "10 A's relays are 1 A's");
     }
 
     /// Where AD1 does not read by it, both ends of its pre-filter are on one node, COM or SENSE: left across the
@@ -952,11 +956,11 @@ mod tests {
     fn the_top_current_rows_follow_the_model() {
         use super::super::model::Model;
         // DCI 3 A: the fine row on the DM858E, the 10 A range's coarse row on the DM858; 10 A and ACI: the coarse
-        assert_eq!(top_current_row(2, 5, Model::DM858E), Some((6, 6)));
-        assert_eq!(top_current_row(2, 5, Model::DM858), Some((6, 5)));
-        assert_eq!(top_current_row(2, 6, Model::DM858), Some((6, 5)));
-        assert_eq!(top_current_row(3, 5, Model::DM858E), Some((6, 5)));
-        assert_eq!(top_current_row(3, 6, Model::DM858), Some((6, 5)));
+        assert_eq!(top_current_row(2, 5, Model::DM858E), Some((5, 6)));
+        assert_eq!(top_current_row(2, 5, Model::DM858), Some((5, 5)));
+        assert_eq!(top_current_row(2, 6, Model::DM858), Some((5, 5)));
+        assert_eq!(top_current_row(3, 5, Model::DM858E), Some((5, 5)));
+        assert_eq!(top_current_row(3, 6, Model::DM858), Some((5, 5)));
         assert_eq!(top_current_row(2, 4, Model::DM858), None);
         // the two models' 3 A rows convert at the same rate: the timing table needs no model
         assert_eq!(r22(&row_on(2, 5, 1, Model::DM858)), r22(&row_on(2, 5, 1, Model::DM858E)));
@@ -1188,20 +1192,20 @@ mod tests {
         assert_eq!(m595(0, 2), 0x07); // DCV 10 V: Q2, Q1, Q0
         assert_eq!(m595(1, 0), 0x00); // ACV 100 mV
         assert_eq!(m595(1, 1), 0x04); // ACV 1 V: Q2
-                                      // DC current: the stock's 1e 1e 2e 2e 06 06 02 without Q1 (the V jack)
+                                      // DC current: the stock's 1e 1e 2e 2e 06 06 without Q1 (the V jack)
         assert_eq!(m595(2, 0), 0x1c); // DCI 100 µA: Q4, Q3, Q2
         assert_eq!(m595(2, 1), 0x1c); // DCI 1 mA
         assert_eq!(m595(2, 2), 0x2c); // DCI 10 mA: Q5, Q3, Q2
         assert_eq!(m595(2, 3), 0x2c); // DCI 100 mA
         assert_eq!(m595(2, 4), 0x04); // DCI 1 A: Q2
-        assert_eq!(m595(2, 5), 0x00); // DCI 3 A: the 10A circuit, its byte the table's last
-        assert_eq!(m595(2, 6), 0x00); // DCI 10 A
+        assert_eq!(m595(2, 5), 0x04); // DCI 3 A: the 10A circuit, 1 A's relays
+        assert_eq!(m595(2, 6), 0x04); // DCI 10 A
         assert_eq!(m595(3, 0), 0x1e); // ACI: DC current's table with Q1
         assert_eq!(m595(3, 2), 0x2e);
         assert_eq!(m595(3, 0), 0x1e); // ACI 100 µA: the DCI shunt bytes (the same input path)
         assert_eq!(m595(3, 4), 0x06); // ACI 1 A
-        assert_eq!(m595(3, 5), 0x02); // ACI 3 A: the 10A circuit
-        assert_eq!(m595(3, 6), 0x02); // ACI 10 A
+        assert_eq!(m595(3, 5), 0x06); // ACI 3 A: the 10A circuit
+        assert_eq!(m595(3, 6), 0x06); // ACI 10 A
         assert_eq!(m595(4, 3), 0x02); // Ω 2WR 100 kΩ: Q1
         assert_eq!(m595(6, 0), 0x02); // CAP: Q1
         assert_eq!(m595(7, 0), 0x02); // CONT: Q1
