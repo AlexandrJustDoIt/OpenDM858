@@ -10,7 +10,7 @@
 //!   opendm858 --repl [--display]  commands from stdin
 //!   opendm858 --serve [ADDR]    the running meter in a web browser (default 127.0.0.1:8080): the screen as PNG,
 //!                               the mouse as the touch screen, a command box for script lines (src/serve.rs)
-//!   opendm858 --update-check [--channel stable|rc|beta] [--download]   the release this meter would be offered on
+//!   opendm858 --update-check [--channel stable|early] [--download]   the release this meter would be offered on
 //!                               GitHub, and with --download its update fetched and checked into /tmp (src/ota.rs)
 //!   opendm858 --live [--display] [--input V] [--function NAME]   the running meter, what the meter's init starts:
 //!                               measures, reads the panel and the touch screen, takes script lines on the command

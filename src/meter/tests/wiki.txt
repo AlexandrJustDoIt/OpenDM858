@@ -92,5 +92,11 @@ press Later
 settings updates
 expect visible Download
 shot target/test-shots/wiki-settings-updates.png
+# going back: the older versions, and the popup about one
+press Older versions
+shot target/test-shots/wiki-settings-older-versions.png
+press Version 0.0.2
+shot target/test-shots/wiki-older-version-popup.png
+press Close
 press Close
 update later

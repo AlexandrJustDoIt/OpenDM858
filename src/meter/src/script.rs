@@ -666,8 +666,7 @@ fn command(app: &mut App, view: &mut dyn View, line: &str) -> Result<(), String>
             "fixture" => {
                 let path = arg(2)?;
                 let json = std::fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
-                let found = crate::ota::pick(&json, app.ota.channel, crate::ota::Version::running())?;
-                app.ota_found(found, false);
+                app.ota_found(crate::ota::read(&json)?, false);
                 app.poll_ota();
             }
             "check" => app.run(Action::UpdateCheck),

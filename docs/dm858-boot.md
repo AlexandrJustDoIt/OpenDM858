@@ -216,18 +216,19 @@ Two windows are left:
 at every write of every path, and reads what the meter would boot (CI runs it with `--quick`). It counts an empty slot
 under OpenDM858's loader as one that boots the stock, so it does not report the first window.
 
-**From our system** - *Updates → Install from the USB stick* in the settings opens a file browser on the USB stick (the
-app mounts `/dev/sda1` and the like at `/mnt/usb`; `/media` and `/mnt/media_rw` count too). Only the stick is listed:
-the UDISK volume holds backups, not updates. Picking a `.GEL`, `.tar.gz` or a boot image (`.img`) asks *Install this
-update?* (files named like backups are refused); a GEL is unpacked to `/tmp`. The app takes the image and the loader
-from it (a bare image: the loader next to it), keeps the loader as above and puts it at sector 16 first when ours is
-there and differs (a stock loader stays: the owner's choice). The loader it replaces is kept in
+**From our system** - *Updates > From the USB stick* in the settings opens a file browser on the USB stick (the app
+mounts `/dev/sda1` and the like at `/mnt/usb`; `/media` and `/mnt/media_rw` count too). Only the stick is listed: the
+UDISK volume holds backups, not updates. Picking a `.GEL`, `.tar.gz` or a boot image (`.img`) asks *Install this
+update?* (files named like backups are refused); a download - the release on offer, or one of *Updates > Older
+versions* - ends in the same question. A GEL is unpacked to `/tmp`. The app takes the image and the loader from it (a
+bare image: the loader next to it), keeps the loader as above and puts it at sector 16 first when ours is there and
+differs (a stock loader stays: the owner's choice). The loader it replaces is kept in
 `/data/opendm858/opendm858-loader-before-update.bin` until the new one reads back right, then deleted. A write that
 fails puts it back at once; after a meter stopped half way the file is still there, and a FEL boot puts it back:
 `emmc-install.sh loader install /data/opendm858/opendm858-loader-before-update.bin --yes`. Then the app keeps the
 current slot inside the meter (`/data/opendm858/opendm858-p10-backup.img`, one file, overwritten each time - on the
-stick it looked like an update), writes p10 as above and restarts the meter. The running system is in RAM, so rewriting
-the slot underneath it is safe. Versions of the app itself are in About.
+stick it looked like an update), writes p10 as above and restarts the meter. The running system is in RAM, so
+rewriting the slot underneath it is safe. Versions of the app itself are in About.
 
 **Over ssh** - copy `emmc-install.sh`, `u-boot-sunxi-with-spl.bin` and `opendm858-boot.img` into one folder on
 the meter and run `emmc-install.sh install opendm858-boot.img --yes`. It does what the app does: checks both files

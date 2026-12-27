@@ -100,10 +100,10 @@ pub enum Overlay {
     /// The settings, on a section or a page under one.
     Settings(Page),
     Keyboard(Keyboard),
-    /// The question before an update is installed, with the file's name.
+    /// The question before an update is installed, with the file's name, or the version's of a download.
     InstallConfirm(String),
-    /// A newer release on GitHub: Later, What's new, Download (`App::ota`).
-    UpdateFound,
+    /// The popup about a release on GitHub, by its version: a newer one on offer, or an older one picked (`App::ota`).
+    Update(crate::ota::Version),
     /// The curtain, with the pane open in its messages' place.
     Curtain(Option<Pane>),
     /// The front panel's power key was pressed: SHUT DOWN, RESTART or CANCEL, over everything else.
@@ -127,7 +127,7 @@ impl Overlay {
             Overlay::Settings(p) => format!("settings:{}", p.word()),
             Overlay::Keyboard(_) => "keyboard".into(),
             Overlay::InstallConfirm(_) => "confirm".into(),
-            Overlay::UpdateFound => "update".into(),
+            Overlay::Update(_) => "update".into(),
             Overlay::Curtain(None) => "curtain".into(),
             Overlay::Curtain(Some(p)) => format!("curtain:{}", p.word()),
             Overlay::PowerMenu => "power".into(),
@@ -237,7 +237,7 @@ impl App {
         self.overlays.iter().any(|o| matches!(o, Overlay::Fuses))
     }
 
-    /// The file the install question asks about, while it asks.
+    /// What the install question asks about, a file or a version, while it asks.
     pub fn install_confirm(&self) -> Option<&str> {
         self.overlays.iter().rev().find_map(|o| match o {
             Overlay::InstallConfirm(name) => Some(name.as_str()),
