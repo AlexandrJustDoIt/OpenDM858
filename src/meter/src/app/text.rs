@@ -4,14 +4,14 @@
 //! The reading and the range as text, as the screen shows them.
 
 use opendm858_dmm::accuracy::{self, Measured, Note, Unspecified};
-use opendm858_dmm::core::{ranges, Status};
+use opendm858_dmm::core::{ranges, trigger, Status};
 use opendm858_dmm::{Function, Range, Rate, Reading, Unit, WarmupState};
 use opendm858_hal::dm858::{model, range};
 
 use super::App;
 
-/// How long the input's new path - another function, a range set by hand or by autorange - may go without a reading
-/// before the read-out stops showing the last one, which is of another path, and runs its busy pattern instead.
+/// How long the input's new path - a range set by hand or by autorange - may go without a reading before the read-out
+/// stops showing the last one, which is of another path, and runs its busy pattern instead.
 /// Autorange's quick steps in DC volts stay under it; capacitance's search, AC volts' settling and the slow ranges
 /// do not.
 pub const BUSY_AFTER: std::time::Duration = std::time::Duration::from_millis(500);
@@ -33,15 +33,18 @@ pub fn busy_glyph(step: u64) -> char {
 }
 
 impl App {
-    /// The step of the busy pattern while the read-out awaits a reading of the path the input runs on now: the path
-    /// moved (`Snapshot::path_moved`) more than [`BUSY_AFTER`] ago with no reading on it since. Only while the meter
-    /// runs free: a hold, a Single and a program keep the last reading on show, as they asked for it.
+    /// The step of the busy pattern while a measurement runs - free, a Single's or a program's - and the read-out has
+    /// no reading of the path the input runs on now: at once where it shows none, else from [`BUSY_AFTER`] after the
+    /// path moved (`Snapshot::path_moved`). Held, or waiting for its trigger, the meter measures nothing: the last
+    /// reading stays on show, or dashes.
     pub fn busy_step(&self) -> Option<u64> {
-        if self.meter.is_holding() || self.meter.is_single_armed() || self.program_has_meter() {
-            return None;
-        }
-        let moved = self.meter.snapshot().path_moved?;
-        let waited = self.meter.now_ns().saturating_sub(moved).checked_sub(BUSY_AFTER.as_nanos() as u64)?;
+        let snap = self.meter.snapshot();
+        let trigger::State::Sampling { from, .. } = snap.trigger else { return None };
+        let now = self.meter.now_ns();
+        let waited = match self.last {
+            None => now.saturating_sub(snap.path_moved.unwrap_or(from)),
+            Some(_) => now.saturating_sub(snap.path_moved?).checked_sub(BUSY_AFTER.as_nanos() as u64)?,
+        };
         Some(waited / self.busy_step_ns.max(1))
     }
 

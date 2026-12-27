@@ -2265,9 +2265,10 @@ fn the_lxi_identification_names_the_meter_and_its_addresses() {
     assert!(app.lxi_identification().contains("<Hostname>a&lt;b&amp;c</Hostname>"));
 }
 
-/// While the read-out awaits a reading of the input's new path it runs the busy pattern, from half a second after
-/// the move - capacitance's window takes seconds to its first reading - a step a frame here, two neighbouring segments
-/// of a ring running clockwise; the reading ends it. Held, the meter measures nothing and the pattern does not run.
+/// While a measurement runs and the read-out has no reading of the input's path to show, it runs the busy pattern - at
+/// once after another function, whose readings start with none (capacitance's window takes seconds to its first), half
+/// a second after a range set by hand - a step a frame here, two neighbouring segments of a ring running clockwise;
+/// the reading ends it. Held, the meter measures nothing: dashes, and nothing runs.
 #[test]
 fn a_new_path_without_a_reading_runs_the_busy_pattern() {
     let ring: Vec<u32> = (0..6).map(|s| busy_glyph(s) as u32 - 0xE000).collect();
@@ -2281,22 +2282,19 @@ fn a_new_path_without_a_reading_runs_the_busy_pattern() {
     assert_eq!(app.busy_step(), None, "DC volts read");
     app.run(Action::Function(Function::Cap));
     let mut steps = Vec::new();
-    for _ in 0..80 {
-        match app.busy_step() {
-            Some(s) => {
-                assert_eq!(app.main_text(), text::MEASURING);
-                steps.push(s);
-            }
-            None if app.last.is_some() => break,
-            None => {}
-        }
+    while let Some(s) = app.busy_step() {
+        assert_eq!(app.main_text(), text::MEASURING);
+        steps.push(s);
+        assert!(steps.len() < 80, "no reading: {steps:?}");
         app.measure();
     }
     assert_eq!(app.main_text(), "23.00 µF", "capacitance's first reading ends it: {steps:?}");
-    assert!(steps.len() >= 10, "seconds without a reading: {steps:?}");
+    assert!(steps.len() >= 15, "seconds without a reading: {steps:?}");
+    assert!(steps[0] <= 1, "from the change on, not half a second later: {steps:?}");
     assert!(steps.windows(2).all(|w| w[1] == w[0] + 1), "a step a frame: {steps:?}");
-    // a range by hand starts another wait; held, nothing is measured and nothing runs
+    // a range by hand keeps the reading for half a second; held, nothing is measured and nothing runs
     app.run(Action::Range(6));
+    assert_eq!((app.busy_step(), app.main_text().as_str()), (None, "23.00 µF"));
     for _ in 0..8 {
         app.measure();
     }
@@ -2305,6 +2303,23 @@ fn a_new_path_without_a_reading_runs_the_busy_pattern() {
     app.measure();
     assert!(app.meter.is_holding());
     assert_eq!(app.busy_step(), None, "held");
+    app.run(Action::Function(Function::Cap));
+    app.run(Action::Function(Function::Dcv));
+    app.measure();
+    assert_eq!((app.busy_step(), app.main_text().as_str()), (None, "---"), "held, nothing measured");
+    // a Single measures: the pattern until its reading, which stays on show
+    app.run(Action::Function(Function::Cap));
+    app.measure();
+    assert_eq!((app.busy_step(), app.main_text().as_str()), (None, "---"));
+    app.run(Action::Single);
+    let mut steps = 0;
+    while app.busy_step().is_some() {
+        steps += 1;
+        assert!(steps < 80, "no reading");
+        app.measure();
+    }
+    assert!(steps >= 10, "a Single's reading takes seconds: {steps} steps");
+    assert_eq!(app.main_text(), "23.00 µF");
 }
 
 /// A capacitor too small for the range's charge ramp reads as UL - no number, the other way from OL - and the block

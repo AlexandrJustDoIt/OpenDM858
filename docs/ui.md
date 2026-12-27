@@ -627,11 +627,13 @@ the Value font list by family name. `App::set_value_faces` gets the list; a save
 DSEG7. A script or a shot loads only DSEG7, so it draws the same on every machine; `OPEN_DM_FONTS_DIR` names
 another folder for both.
 
-**The busy pattern.** When the input's path moves - another function, a range set by hand or by autorange - and half
-a second (`BUSY_AFTER` in `app/text.rs`) passes with no reading on it, the read-out shows no number: the last one is
-of another path. Its last cell runs two neighbouring segments round the ring instead, until the reading comes. The
-core says when the path moved (`Snapshot::path_moved`); a hold, a Single and a program keep the last reading on show,
-as they asked for it. A step stands 100 ms in a script, and on the meter the whole number of the display's frames
+**The busy pattern.** While a measurement runs - free, a SINGLE's or a program's - and there is no reading of the
+input's path to show, the read-out's last cell runs two neighbouring segments round the ring until the reading comes:
+at once after another function, whose readings start with none, and half a second (`BUSY_AFTER` in `app/text.rs`)
+after the path moved under a reading on show - a range set by hand or by autorange -, which is of another path from
+then. The core says when the path moved (`Snapshot::path_moved`) and whether its trigger model takes readings. Three
+dashes stand for the rest: the meter measures nothing - held, or a program has not asked for a reading yet - or a
+counter finds no signal. A step stands 100 ms in a script, and on the meter the whole number of the display's frames
 closest to it (eight, at 79.75 Hz): the live loop draws each step at once, as it draws a touch, so that every
 step stands as long as the others. The pattern is a character of OpenDM858 Segments: DSEG7's 8 cut into its seven
 segments, one character for each of the 128 patterns (U+E000 + the lit segments' bits: a 1, b 2, c 4, d 8, e 16,
