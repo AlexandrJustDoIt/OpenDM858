@@ -179,12 +179,16 @@ impl UserCal {
     ///   point's index or `-`, `pct` and `floor` `-` where not given. A point line may stop after `when` (its value its
     ///   reference, no uncertainty, a number of its own);
     /// - `off` function range index - that factory point inactive;
-    /// - `uncertainty` function range pct floor - the range's measurements without one of their own take it.
+    /// - `uncertainty` function range pct floor - the range's measurements without one of their own take it; with
+    ///   nothing but a pct, all that are left without one do;
+    /// - `on no` - none of the measurements in use: a factory point's value reads by the factory's, one of the user's
+    ///   own is inactive; power's, which have no choice, are left out.
     ///
     /// Lines it does not know, and broken ones, are left out.
     pub fn parse(text: &str) -> Self {
         let mut cal = Self::default();
         let mut ranges: Vec<(u8, u8, f64, f64)> = Vec::new();
+        let (mut all, mut off) = (None, false);
         let num = |v: &str| v.parse::<f64>().ok().filter(|x| x.is_finite());
         let size = |v: &str| num(v).filter(|x| *x >= 0.0);
         for line in text.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')) {
@@ -243,6 +247,8 @@ impl UserCal {
                         ranges.push((f, r, pct, floor));
                     }
                 }
+                ["uncertainty", pct] => all = size(pct),
+                ["on", v] => off = *v == "no",
                 _ => {}
             }
         }
@@ -254,6 +260,16 @@ impl UserCal {
         for (f, r, pct, floor) in ranges {
             for p in cal.points.iter_mut().filter(|p| p.function == f && p.range == r && p.uncertainty.is_none()) {
                 p.uncertainty = Some((pct, floor));
+            }
+        }
+        for p in cal.points.iter_mut().filter(|p| p.uncertainty.is_none()) {
+            p.uncertainty = all.map(|pct| (pct, 0.0));
+        }
+        if off {
+            cal.points.retain(|p| p.function != POWER_FILE);
+            for p in cal.points.clone() {
+                let choice = if p.over.is_some() { Choice::Factory } else { Choice::Inactive };
+                cal.set_choice(p.function, p.range, p.value(), Some(choice));
             }
         }
         cal
@@ -1060,8 +1076,8 @@ mod tests {
         assert_eq!(pick(&factory, 0, 0, &cal).1[1].unwrap().scatter, 0.0, "typed: none");
     }
 
-    /// The file round-trips; a point line that stops after its time, an `off` and an `uncertainty` line read as
-    /// what they say; lines it does not know, and broken ones, are left out.
+    /// The file round-trips; a point line that stops after its time, an `off`, an `uncertainty` and an `on` line read
+    /// as what they say; lines it does not know, and broken ones, are left out.
     #[test]
     fn the_users_file_reads_back() {
         let uses = vec![
@@ -1088,6 +1104,18 @@ mod tests {
             [(1, 0.3, Some((0.01, 2e-6))), (2, 1.3, Some((0.01, 2e-6)))]
         );
         assert_eq!(short.uses, [Use { function: 0, range: 1, value: Value::Factory(4), choice: Choice::Inactive }]);
+        // one uncertainty for all, and none of the measurements in use: each value as without them
+        let points = "uncertainty 0.002\npoint 0 1 2 5 0.3 typed 7\npoint 0 1 - 9 1.3 measured 8\n\
+                      point 12 15 - 4 0 measured 9\n";
+        let on = UserCal::parse(&format!("on yes\n{points}"));
+        assert!(on.points.iter().all(|p| p.uncertainty == Some((0.002, 0.0))) && on.uses.is_empty());
+        assert_eq!(on.choice(0, 1, Value::Factory(2), true), Choice::Mine(1));
+        assert!(power_point(&on, POWER_VOLTS_ZERO).is_some());
+        let off = UserCal::parse(&format!("on no\n{points}"));
+        assert_eq!(off.choice(0, 1, Value::Factory(2), true), Choice::Factory);
+        assert_eq!(off.choice(0, 1, Value::Own(1.3), false), Choice::Inactive);
+        assert!(power_point(&off, POWER_VOLTS_ZERO).is_none(), "power's have no choice to be off by");
+        assert_eq!((off.points.len(), UserCal::parse(&off.text())), (2, off), "kept, to be chosen again");
         let odd = UserCal::parse("on no\npoint 0 0 - x 1 measured 0\nwhat now\nuncertainty -1\nuse 0 0 - x 3\n");
         assert!(odd.points.is_empty() && odd.uses.is_empty());
         assert_eq!(UserCal::parse(""), UserCal::default(), "no file: nothing in it");
