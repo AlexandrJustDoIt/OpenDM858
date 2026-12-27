@@ -18,7 +18,7 @@ use opendm858_dmm::core::Status;
 use opendm858_dmm::{Function, Range, Rate, Reading};
 use opendm858_hal::dm858::calibration::{self as hal, How, Point, UserCal, UserPoint};
 use opendm858_hal::dm858::frontend::{Debug, DebugReply, PowerCounts};
-use opendm858_hal::dm858::{model, range, stock_config};
+use opendm858_hal::dm858::{range, stock_config};
 
 use super::App;
 
@@ -111,6 +111,9 @@ pub const fn function_name(f: Function) -> &'static str {
     }
 }
 
+/// The largest value a range's page takes, as a share of its end ([`CalRange::end`]).
+pub const MOST: f64 = 1.5;
+
 /// A range with a calibration file: a function and the meter's range index (0 for those with one range).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct CalRange {
@@ -123,17 +126,19 @@ impl CalRange {
         Self { function, range }
     }
 
-    /// The meter's ranges with a file of their own, a function's in turn (the two top current ranges read by one file:
-    /// the first of them stands for both).
+    /// A function's ranges, the smallest first.
+    fn of(f: Function) -> impl Iterator<Item = Self> {
+        (0..range::range_count(f.wire()).max(1) as u8).map(move |r| Self::new(f, r))
+    }
+
+    /// The meter's ranges with a file of their own, a function's in turn. Where two read by one file the larger stands
+    /// for both: every value of theirs fits on it.
     pub fn all() -> Vec<Self> {
         let mut out: Vec<Self> = Vec::new();
-        for f in FUNCTIONS {
-            let n = range::range_count(f.wire()).max(1) as u8;
-            for r in 0..n {
-                let at = Self::new(f, r);
-                if at.file().is_some() && !out.iter().any(|o| o.function == f && o.file() == at.file()) {
-                    out.push(at);
-                }
+        for at in FUNCTIONS.into_iter().flat_map(Self::of).filter(|at| at.file().is_some()) {
+            match out.iter_mut().find(|o| o.file() == at.file()) {
+                Some(o) => *o = at,
+                None => out.push(at),
             }
         }
         out
@@ -146,7 +151,16 @@ impl CalRange {
 
     /// The full scale its file's references are written for, in the function's plain unit.
     pub fn file_fs(self) -> f64 {
-        hal::file_full_scale(self.function.wire(), self.range as i8, model::model())
+        hal::file_full_scale(self.function.wire(), self.range as i8)
+    }
+
+    /// Where its page ends, in the function's plain unit: its file's full scale, but a current range's own. 3 A of DC
+    /// current goes past its file's 1 A, and AC current's file past a meter's 3 A.
+    pub fn end(self) -> f64 {
+        match self.function {
+            Function::Dci | Function::Aci => range::full_scale(self.function.wire(), self.range as i8),
+            _ => self.file_fs(),
+        }
     }
 
     /// Its factory points and the file's path; none without a file.
@@ -157,7 +171,7 @@ impl CalRange {
 
     /// The factory's largest reference: the range's full scale in the file's unit.
     fn full(self) -> Option<f64> {
-        self.factory().map(|(p, _)| p.iter().map(|q| q.reference.abs()).fold(0.0, f64::max)).filter(|f| *f > 0.0)
+        self.factory().map(|(p, _)| hal::full_of(&p)).filter(|f| *f > 0.0)
     }
 
     /// A reference in the file's unit, in the function's plain unit; and back.
@@ -180,20 +194,17 @@ impl CalRange {
         Some(Self::new(function, r.parse().ok()?))
     }
 
-    /// Its name on the section's row: its full scale (`100 mV`), or the two current ranges that read by the top file.
+    /// Its name on the section's row: the full scale of each range that reads by its file (`100 mV`, `1 A and 3 A`).
     pub fn label(self) -> String {
         let units = crate::keyboard::units_of(self.function.unit());
         match self.function {
             Function::Cont => crate::keyboard::si_text(1000.0, units),
             Function::Diode => crate::keyboard::si_text(2.0, units),
-            f @ (Function::Dci | Function::Aci) if self.range >= 5 && range::range_count(f.wire()) > 6 => {
-                format!(
-                    "{} and {}",
-                    crate::keyboard::si_text(range::full_scale(f.wire(), 5), units),
-                    crate::keyboard::si_text(range::full_scale(f.wire(), 6), units)
-                )
-            }
-            f => crate::keyboard::si_text(range::full_scale(f.wire(), self.range as i8), units),
+            f => Self::of(f)
+                .filter(|at| at.file() == self.file())
+                .map(|at| crate::keyboard::si_text(range::full_scale(f.wire(), at.range as i8), units))
+                .collect::<Vec<_>>()
+                .join(" and "),
         }
     }
 
@@ -707,6 +718,8 @@ impl Calibration {
                 });
             }
         }
+        // (what a file holds past the meter's top range: nothing there can take it)
+        out.retain(|v| v.nominal.abs() <= MOST * at.end());
         out.sort_by(|a, b| b.nominal.total_cmp(&a.nominal));
         out
     }
@@ -1074,10 +1087,10 @@ impl App {
         let nominal = self.cal.nominal(p.value);
         let units = crate::keyboard::units_of(at.function.unit());
         let (unit, factor) = crate::keyboard::si_unit(at.file_fs(), units);
-        let (w, r, m) = (at.function.wire(), at.range as i8, model::model());
+        let (w, r) = (at.function.wire(), at.range as i8);
         // how far the factory's line is from the reference at a count: the correction, in the range's unit
         let correction = |count: f64| {
-            hal::factory_reads(w, r, count, m)
+            hal::factory_reads(w, r, count)
                 .map_or(String::new(), |f| format!("Correction {:+.4} {unit}", (p.reference - f) / factor))
         };
         let sub = match (p.edit, p.added) {
@@ -1110,7 +1123,7 @@ impl App {
                     .filter(|r| r.function == at.function && !r.overload)
                     .and_then(|r| r.count)
                     .filter(|c| c.is_finite());
-                let value = live.and_then(|c| hal::value_at(w, r, c, m, &self.cal.user));
+                let value = live.and_then(|c| hal::value_at(w, r, c, &self.cal.user));
                 let note = live.map_or("No reading yet".to_string(), |c| format!("Count {}", count_text(c)));
                 ("Reading now", note, value.map_or("\u{2014}".to_string(), |v| cal_measured_text(at, v)), -1.0)
             }
@@ -1552,9 +1565,8 @@ impl App {
             }
             PowerJob::Ratio => {
                 let Some(&(range, amps, _)) = counts.last() else { return };
-                let m = model::model();
                 let zero = self.cal.user.of(hal::POWER_FILE, range).last().map_or(0.0, |p| p.point.count);
-                let Some(per) = hal::power_cal(range as i8, m, &self.cal.user).map(|c| c.amps_per_count) else {
+                let Some(per) = hal::power_cal(range as i8, &self.cal.user).map(|c| c.amps_per_count) else {
                     self.power_cal_refuse(format!("No AC current calibration for {}", power_range_label(range)));
                     return;
                 };
@@ -1625,11 +1637,30 @@ pub(crate) mod tests {
         let all = CalRange::all();
         assert!(all.contains(&CalRange::new(Function::Dcv, 0)) && all.contains(&CalRange::new(Function::Diode, 0)));
         assert!(!all.iter().any(|a| matches!(a.function, Function::Freq | Function::Period | Function::Sensor)));
-        let top: Vec<_> = all.iter().filter(|a| a.function == Function::Dci && a.file() == Some((2, 5))).collect();
-        assert_eq!(top.len(), 1, "the two top current ranges read by one file: one row");
         assert_eq!(CalRange::new(Function::Dcv, 0).label(), "100 mV");
         assert_eq!(CalRange::parse("dcv-0"), Some(CalRange::new(Function::Dcv, 0)));
         assert_eq!(CalRange::new(Function::Ohm2, 1).word(), "2wr-1");
+    }
+
+    /// The top current ranges' pages: DC current's 3 A with 1 A, to 3 A; AC current's with 10 A, but to 3 A on a meter
+    /// that ends there. These files have none for 10 A: its points are worked out.
+    #[test]
+    fn the_top_current_ranges_pages() {
+        with_files();
+        let all = CalRange::all();
+        let labels = |f| all.iter().filter(|a| a.function == f).map(|a| a.label()).collect::<Vec<_>>();
+        assert_eq!(labels(Function::Dci)[3..], ["100 mA", "1 A and 3 A", "10 A"]);
+        assert_eq!(labels(Function::Aci)[3..], ["100 mA", "1 A", "3 A and 10 A"]);
+        let shared = all.iter().find(|a| a.label() == "1 A and 3 A").unwrap();
+        assert_eq!((shared.range, shared.file_fs(), shared.end()), (5, 1.0, 3.0), "it takes a value at 3 A");
+        let nominals = |f, range| {
+            let at = CalRange::new(f, range);
+            Calibration::default().values(at).iter().map(|v| v.nominal).collect::<Vec<_>>()
+        };
+        assert_eq!(CalRange::new(Function::Dci, 6).file(), Some((2, hal::WORKED_OUT)));
+        assert_eq!(nominals(Function::Dci, 6), [10.0, 7.0, 3.0, 0.0, -3.0, -7.0, -10.0]);
+        assert_eq!(nominals(Function::Aci, 6), [10.0, 5.0, 3.0, 1.0, 0.0]);
+        assert_eq!(nominals(Function::Aci, 5), [3.0, 1.0, 0.0]);
     }
 
     /// A range's values: the factory's points and the two 130 % places, the largest first; a measurement at a place
@@ -1701,7 +1732,7 @@ pub(crate) mod tests {
         let p = app.cal.pop.as_ref().unwrap();
         assert_eq!(p.phase, PopPhase::Done, "32 readings came");
         assert!(!p.can_ok(), "no uncertainty yet: OK waits");
-        let want = hal::count_for(Function::Dcv.wire(), 0, 0.1, model::model(), &UserCal::default()).unwrap();
+        let want = hal::count_for(Function::Dcv.wire(), 0, 0.1, &UserCal::default()).unwrap();
         assert!((p.count.unwrap() - want).abs() < 1.0, "the factory's line at 100 mV: {:?} for {want}", p.count);
         if let Some(p) = app.cal.pop.as_mut() {
             (p.pct, p.floor) = (Some(0.002), Some(3e-6));
@@ -1864,8 +1895,7 @@ pub(crate) mod tests {
         assert!((reference - 10.0).abs() < 1e-9 && (read - 10.0).abs() < 1e-4, "{reference} {read}");
         assert!((count - (10.0 * SIM_POWER_VOLTS_COUNTS + SIM_POWER_VOLTS_ZERO)).abs() < 1e-6, "{count}");
         app.run(Action::PowerCalSave);
-        let m = model::model();
-        let per = |app: &App| hal::power_volts_per_count(0, m, &app.cal.user);
+        let per = |app: &App| hal::power_volts_per_count(0, &app.cal.user);
         assert!((per(&app) - 10.0 / count).abs() < 1e-15, "no zero yet: the scale through the converters' zero");
         app.cal.set_power(hal::POWER_VOLTS_ZERO, Point { count: SIM_POWER_VOLTS_ZERO, reference: 0.0 }, 1);
         assert!((per(&app) - 1.0 / SIM_POWER_VOLTS_COUNTS).abs() < 1e-15, "the zero taken after: the unit's own");

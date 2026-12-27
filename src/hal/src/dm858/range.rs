@@ -53,6 +53,23 @@ pub fn range_count(function: WireFunction) -> usize {
     }
 }
 
+/// The stock's index of a range, which its rows, its relay bytes and its calibration files go by: ours, but for the two
+/// top current ranges, where the stock has one. That one takes the shunt straight to the converter, to 10 A: our 10 A,
+/// and AC current's 3 A, whose peaks 1 A's row does not hold. DC current's 3 A is measured as 1 A is, through the
+/// amplifier: ten times the counts an ampere, to 4.5 A.
+pub fn stock_index(function: WireFunction, range: i8) -> u8 {
+    match (function, range) {
+        (WireFunction::Dci, 5) => 4,
+        _ if on_ten_amps(function, range) => 5,
+        _ => range.max(0) as u8,
+    }
+}
+
+/// Whether a range is measured on the stock's 10 A range ([`stock_index`]).
+pub fn on_ten_amps(function: WireFunction, range: i8) -> bool {
+    matches!((function, range), (WireFunction::Dci, 6) | (WireFunction::Aci, 5 | 6))
+}
+
 /// Full scale of a range index, or `0.0` for autorange and for functions whose table is unknown.
 pub fn full_scale(function: WireFunction, range: i8) -> f64 {
     if range < 0 {
@@ -187,6 +204,21 @@ mod tests {
         assert_eq!(full_scale(WireFunction::Dci, 6), 10.0);
         assert_eq!(full_scale(WireFunction::Ohm4, 6), 5e7);
         assert_eq!(full_scale(WireFunction::Dcv, -1), 0.0);
+    }
+
+    /// Every range goes by its own index in the stock, but the two top current ranges: DC current's 3 A by 1 A's, the
+    /// others by the stock's 10 A.
+    #[test]
+    fn the_stock_has_one_top_current_range() {
+        use WireFunction::{Aci, Cap, Dci, Dcv, Ohm2};
+        assert_eq!([4, 5, 6].map(|r| stock_index(Dci, r)), [4, 4, 5]);
+        assert_eq!([4, 5, 6].map(|r| stock_index(Aci, r)), [4, 5, 5]);
+        for f in [Dcv, Ohm2, Cap] {
+            for r in 0..range_count(f) {
+                assert_eq!(usize::from(stock_index(f, r as i8)), r, "{f:?}");
+            }
+        }
+        assert!(on_ten_amps(Dci, 6) && on_ten_amps(Aci, 5) && !on_ten_amps(Dci, 5) && !on_ten_amps(Ohm2, 6));
     }
 
     #[test]

@@ -1631,9 +1631,8 @@ fn cal_range_page(app: &App, at: CalRange) -> Vec<Group> {
     if yours > 0 {
         reads.push_str(&format!("; {yours} {} yours", if yours == 1 { "value uses" } else { "values use" }));
     }
-    let fs = at.file_fs();
     let units = crate::keyboard::units_of(at.function.unit());
-    let end = crate::keyboard::si_text(1.3 * fs, units);
+    let end = crate::keyboard::si_text(1.3 * at.end(), units);
     let (low, high) = if at.two_way() { (format!("\u{2212}{end}"), format!("+{end}")) } else { ("0".to_string(), end) };
     let scale =
         Row::new("", Kind::Scale { low, mid: if at.two_way() { "0".into() } else { String::new() }, high }).note(reads);
@@ -1800,7 +1799,7 @@ fn power_phase_text(s: &super::calibration::PowerStep) -> String {
 /// beside what power read by the calibration in use, with SAVE and AGAIN - or why it was refused.
 fn power_page(app: &App, job: PowerJob) -> Vec<Group> {
     use opendm858_dmm::Function;
-    use opendm858_hal::dm858::{calibration as hal, model};
+    use opendm858_hal::dm858::calibration as hal;
     let Some(s) = app.cal.power.as_ref().filter(|s| s.job == job) else {
         return vec![Group::report(Severity::Info, "Nothing measured here: the Calibration section opens this page")];
     };
@@ -1818,12 +1817,11 @@ fn power_page(app: &App, job: PowerJob) -> Vec<Group> {
     // what power reads by now: the user's figures, with when each was taken, or the nominal ones
     let taken = |place: u8| user.of(hal::POWER_FILE, place).last().map(|p| (p.point, p.when));
     let when = |t: u64| format!("Taken {}", cal_when_text(app, t));
-    let model = model::model();
     let mut now = Vec::new();
     match job {
         PowerJob::Zeros => {
             for range in 0..power_ranges() {
-                let per = hal::power_amps_per_count(range as i8, model, user);
+                let per = hal::power_amps_per_count(range as i8, user);
                 now.push(match taken(range) {
                     Some((p, t)) => {
                         fact(&power_range_label(range), signed_text(p.count * per, Function::Dci)).note(when(t))
@@ -1831,7 +1829,7 @@ fn power_page(app: &App, job: PowerJob) -> Vec<Group> {
                     None => fact(&power_range_label(range), "Nominal").note("No zero of yours on this range"),
                 });
             }
-            let per = hal::power_volts_per_count(0, model, user);
+            let per = hal::power_volts_per_count(0, user);
             now.push(match taken(hal::POWER_VOLTS_ZERO) {
                 Some((p, t)) => fact("Volts", signed_text(p.count * per, Function::Dcv)).note(when(t)),
                 None => fact("Volts", "Nominal").note("No volts zero of yours"),
@@ -1886,15 +1884,14 @@ fn power_page(app: &App, job: PowerJob) -> Vec<Group> {
             );
         }
         Some(PowerResult::Zeros { amps, volts, volts_spread }) => {
-            let model = model::model();
             for &(range, count) in amps {
-                let per = hal::power_amps_per_count(range as i8, model, user);
+                let per = hal::power_amps_per_count(range as i8, user);
                 let was = hal::power_point(user, range).map_or("None before".to_string(), |p| {
                     format!("Was {}", signed_text(p.count * per, Function::Dci))
                 });
                 m.push(fact(&power_range_label(range), signed_text(count * per, Function::Dci)).note(was));
             }
-            let per = hal::power_volts_per_count(0, model, user);
+            let per = hal::power_volts_per_count(0, user);
             let was = hal::power_point(user, hal::POWER_VOLTS_ZERO)
                 .map_or("None before".to_string(), |p| format!("Was {}", signed_text(p.count * per, Function::Dcv)));
             let spread = signed_text(volts_spread * per, Function::Dcv);

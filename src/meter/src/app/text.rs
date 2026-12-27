@@ -157,13 +157,7 @@ impl App {
         };
         // the value the figure is for, as `trust_own` takes it: the measured one, before REL
         let value = if matches!(r.calculation, None | Some("REL")) { r.raw } else { r.value + r.rel.unwrap_or(0.0) };
-        opendm858_hal::dm858::calibration::own_uncertainty(
-            r.function.wire(),
-            range as i8,
-            value,
-            model::model(),
-            &self.cal.user,
-        )
+        opendm858_hal::dm858::calibration::own_uncertainty(r.function.wire(), range as i8, value, &self.cal.user)
     }
 
     /// The places a quantity much smaller than a reading is written in on the range on show - a drift a minute: those

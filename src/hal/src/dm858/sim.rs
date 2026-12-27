@@ -400,7 +400,7 @@ impl SimConverter {
         let range = self.cfg.range.max(0);
         // (no edits: the factory's points alone)
         let chip = super::calibration::UserCal::default();
-        let aci = super::calibration::power_cal(range, super::model::model(), &chip)
+        let aci = super::calibration::power_cal(range, &chip)
             .map_or(range::full_scale(WireFunction::Aci, range) / 100_000.0, |c| c.amps_per_count);
         let ratio = if super::stock_config::power_drops_ad2rg(range) { SIM_POWER_RATIO } else { 1.0 };
         Some(PowerCounts {
@@ -569,9 +569,7 @@ impl SimConverter {
     /// converter); none where no points decode the function, or for no value.
     fn count_of(&self, v: f64) -> Option<f64> {
         let user = super::calibration::UserCal::default();
-        v.is_finite()
-            .then(|| super::calibration::count_for(self.cfg.function, self.cfg.range, v, super::model::model(), &user))
-            .flatten()
+        v.is_finite().then(|| super::calibration::count_for(self.cfg.function, self.cfg.range, v, &user)).flatten()
     }
 
     /// A conversion ending at `e`.

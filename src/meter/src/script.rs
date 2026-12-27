@@ -364,7 +364,7 @@ fn command(app: &mut App, view: &mut dyn View, line: &str) -> Result<(), String>
                     }
                 }
                 "amps" => {
-                    use opendm858_hal::dm858::{frontend::WireFunction, model, range, stock_config};
+                    use opendm858_hal::dm858::{frontend::WireFunction, range, stock_config};
                     let a: f64 = arg(2)?.parse().map_err(|_| "power amps: A is not a number")?;
                     let r = counts.range;
                     if !stock_config::power_drops_ad2rg(r) {
@@ -372,7 +372,7 @@ fn command(app: &mut App, view: &mut dyn View, line: &str) -> Result<(), String>
                     }
                     let zero = app.cal.user.of(cal::POWER_FILE, r.max(0) as u8).last().map(|p| p.point.count);
                     let zero = zero.ok_or("power amps: take the range's zero first (power zero amps)")?;
-                    let per = cal::power_cal(r, model::model(), &app.cal.user).map(|c| c.amps_per_count);
+                    let per = cal::power_cal(r, &app.cal.user).map(|c| c.amps_per_count);
                     let per = per.ok_or("power amps: no AC current calibration for the range")?;
                     let full = range::full_scale(WireFunction::Aci, r);
                     let point = cal::power_amps_ratio_point(counts.amps - zero, per, a, full)
