@@ -50,10 +50,10 @@ settled = byte of the steady state, intermediate ones not counted). The same byt
 | `0x02` | CONT; DIODE (after a transition); ohm 2WR (obs. r0-r6 in this session, byte did not change with range); ohm 4WR (incl. auto/ranges, obs.); CAP (r0-r7, settled in this session) |
 | `0x03` | DCV r0-r1 (e.g. 100 mV/1 V and auto input), Sensors (obs. r2 auto) |
 | `0x04` | ACV r1-r4 (manual ranges 1 V...750 V); Freq r1,r3,r4 |
-| `0x06` | DCI r4-r5 (1 A, 3 A DM858E); ACI r5 (obs. transition, DM858E) |
+| `0x06` | DCI r4-r5 (1 A, 3 A DM858E); ACI r4 (1 A, read on a DM858, 2026-12-27) and r5 (obs. transition, DM858E) |
 | `0x07` | DCV r2-r4 (10 V...1000 V), also intermediate on entering ACV/DCV |
 | `0x1e` | DCI r0-r1 (100 uA, 1 mA, incl. auto); ACI r0-r1 (incl. auto) |
-| `0x2e` | DCI r2-r3 (10 mA, 100 mA); ACI r2-r4 (10 mA, 100 mA, 1 A) |
+| `0x2e` | DCI r2-r3 (10 mA, 100 mA); ACI r2-r3 (10 mA, 100 mA) |
 
 The table of pairs below links them to a specific `FM_UpdateConfig`.
 
@@ -110,4 +110,5 @@ patched). **The correlation is approximate.** The raw strace is not in the repos
   burst. The full rows are the binary's tables.
 - **ohm 2WR range changes:** in this capture, separate 595 writes were not observed on an ohm 2WR range change (byte did
   not change/cache).
-- **DM858E vs DM858:** DCI/ACI range 5 was observed as 3 A (DM858E); the DM858's 10 A was not captured.
+- **DM858E vs DM858:** DCI/ACI range 5 was observed as 3 A (DM858E); on a DM858 (2026-12-27) it is 10 A, with the same
+  byte.

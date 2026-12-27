@@ -23,13 +23,6 @@ settled under 0.05 degrees C a minute over 3 minutes, warming again over 0.15 ([
 - **Then:** the settle threshold where the drift stands 30 minutes after power-on (the data sheet's warm-up), and a
   time-left estimate from the curve. SCPI's `SYST:TEMP?` reads the die sensor too.
 
-### AC current's relay byte on 1 A
-
-The stock was captured with relay byte 2e on 1 A, where OpenDM858 writes 06
-([dm858-595-map.md](dm858-595-map.md)). 2e is the byte of 10 and 100 mA, whose shunt is the 10 Ohm one.
-
-- **To find out:** the stock's byte there once more, settled, with a current flowing.
-
 ### Capacitance on a film capacitor
 
 Capacitance measures as the stock does, on the factory's points
@@ -108,6 +101,6 @@ sheet's 120 %); AC volts 10 V has AD2's counts of 1 V but its front end is not m
 
 DC current up to 100 mA reads pulses low once they pass about 0.4 A, where the input's diode bridge starts to take a
 part of the current, and says nothing of it: pulses from 10 mA to 0.5 A, a tenth of the time, read 52 mA of their 59 mA
-on 100 mA, by autorange too. On 1 A they read right, and up to 0.3 A on 100 mA. AD1 has no peak hold, and AD2 beside it
-moves its reading. To find out: a look with AC current's row now and then, or when a reading moves; and what the stock
-shows.
+on 100 mA, by autorange too. On 1 A they read right, and up to 0.3 A on 100 mA. The stock reads them low as well, 56 mA
+on 100 mA and by autorange. AD1 has no peak hold, and AD2 beside it moves its reading. To find out: a look with AC
+current's row now and then, or when a reading moves.
