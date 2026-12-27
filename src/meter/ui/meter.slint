@@ -823,14 +823,15 @@ export global Meter {
     callback power-down();
     callback power-restart();
     callback power-cancel();
-    // a newer release on GitHub (src/app/ota.rs `UpdateWords`): the popup, its open tab (0 the release, 1 what is new
-    // in it), its title and what the release is, its facts, its note (what DOWNLOAD does, or how far the download is,
-    // or why it failed) and whether it downloads; its notes as lines, how high they are together and how far they are
-    // scrolled (as the lists above)
+    // a release on GitHub (src/app/ota.rs `UpdateWords`): the popup, its open tab (0 the release, 1 what is new in it),
+    // its title and what the release is, whether it is from before the one running, its facts, its note (what DOWNLOAD
+    // does, or how far the download is, or why it failed) and whether it downloads; its notes as lines, how high they
+    // are together and how far they are scrolled (as the lists above)
     in property <bool> update-shown;
     in property <int> update-tab;
     in property <string> update-title;
     in property <string> update-kind;
+    in property <bool> update-older;
     in property <[CurtainFact]> update-facts;
     in property <string> update-note;
     in property <bool> update-busy;

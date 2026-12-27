@@ -229,9 +229,7 @@ impl Binding {
     /// new one's start at the top. (The power menu, when it is open, is the only popup on the screen.)
     pub(super) fn push_update(&self, ui: &MainWindow, app: &App) {
         let g = ui.global::<UiMeter>();
-        let words = app
-            .update_words()
-            .filter(|_| app.overlays().iter().any(|o| matches!(o, Overlay::UpdateFound)) && !app.power_menu_open());
+        let words = app.update_words().filter(|_| !app.power_menu_open());
         g.set_update_shown(words.is_some());
         let Some(w) = words else {
             self.keep_scroll(ui, List::Notes, String::new(), 0, 0);
@@ -240,6 +238,7 @@ impl Binding {
         g.set_update_tab(i32::from(app.ota.tab == crate::app::UpdateTab::Notes));
         g.set_update_title(w.title.as_str().into());
         g.set_update_kind(w.kind.into());
+        g.set_update_older(w.older);
         sync_rows(
             &self.update_facts,
             w.facts.iter().map(|(name, value)| CurtainFact {

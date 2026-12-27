@@ -1,14 +1,24 @@
 # Updates over the network, without the network: GitHub's list of releases from a file (a script never asks GitHub).
 # A newer release pops up once nothing is open, the release on the popup's first tab and its notes on the second; the
-# Updates settings have the channel, the look after each start, Check now and the USB stick's browser.
+# Updates settings have the channel, the look after each start, Check now, the older versions and the USB stick's
+# browser.
 expect update not checked
 expect overlays none
+
+# the older versions before a look has found any: the page asks as it opens - a script has no network - and Check now
+# says how that went
+settings updates/older
+expect overlays settings:updates/older
+expect visible Check now
+expect update failed
+shot target/test-shots/update-older-none.png
+press Close
 
 # found while the settings are open: the popup waits until they close
 press Menu
 update fixture tests/data/update-releases.json
 expect update 9.0.0 available
-expect overlays settings:measurement
+expect overlays settings:updates
 press Close
 frames 1
 expect overlays update
@@ -48,18 +58,34 @@ expect overlays settings:updates update
 press Later
 expect overlays settings:updates
 
-# the channels: Beta also takes the betas and the RCs; a new channel starts afresh
-press Channel: Beta
+# the channels: Early takes the early versions too
+press Channel: Early
 expect overlays settings:updates
-expect update failed
-update fixture tests/data/update-releases.json
-expect update 9.1.0-beta2 available
-press Channel: RC
-update fixture tests/data/update-releases.json
-expect update 9.0.0 available
+expect update 9.1.0-early.2 available
+press What's new
+shot target/test-shots/update-early.png
+press Update tab
+press Later
 press Channel: Stable
-update fixture tests/data/update-releases.json
 expect update 9.0.0 available
+
+# the older versions: the stable ones before this one, each to the same popup; it closes back to the page
+press Older versions
+expect overlays settings:updates/older
+expect visible Version 0.0.2
+expect visible Version 0.0.1
+expect hidden Version 0.0.3-early
+shot target/test-shots/update-older.png
+press Version 0.0.2
+expect overlays settings:updates/older update
+shot target/test-shots/update-older-popup.png
+press What's new tab
+press Update tab
+# (the last Close is the popup's, over the settings')
+press Close
+expect overlays settings:updates/older
+press Back
+expect overlays settings:updates
 
 # the look after each start, off and on
 press Check at start
@@ -70,3 +96,10 @@ expect overlays none
 # Download in a script says there is no network, and installs nothing
 update download
 expect overlays none
+
+# a list without an older stable version: the page says so
+update fixture tests/data/update-first.json
+settings updates/older
+expect hidden Check now
+shot target/test-shots/update-older-first.png
+press Close

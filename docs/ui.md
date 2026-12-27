@@ -454,12 +454,13 @@ Display. In the rail's row the title - a section's name, a page's after it - wit
   time. What is hidden (a dot first) and the system's own folders are left out; a folder on show is read again every
   two seconds. The meter's web page lists the same folders and downloads their files while *Remote control* is on.
 - **A newer release** pops up as the calibration's measurement popup does: one box over the screen dimmed, its tab
-  strip inside its outline (`UpdatePopup`, `App::update_words`). *Update*: the version and what it is (a release, a
-  release candidate, a beta), when it came out, its size, the version this meter has and the channel, then what
-  DOWNLOAD does - or how far the download is, or why it failed. *What's new*: the release's notes, a heading per part
+  strip inside its outline (`UpdatePopup`, `App::update_words`). *Update*: the version and what it is (a new release,
+  an early version), when it came out, its size, the version this meter has and the channel, then what DOWNLOAD does -
+  or how far the download is, or why it failed. *What's new*: the release's notes, a heading per part
   and its points a list with a bullet each, scrolling (`layout::note_layout` wraps them by the pixel). LATER at its
   foot's left puts the version off until the next start; DOWNLOAD at its right, dim while it downloads. *What's new*
-  in Updates and in the curtain's Software pane opens it on its notes, over them.
+  in Updates and in the curtain's Software pane opens it on its notes, over them. A version tapped in *Updates > Older
+  versions* opens the same popup as *An older version*, with CLOSE in LATER's place.
 - **Dim when idle** (Display): after 1, 5 or 15 minutes without a touch or a key the backlight goes down to 10 %.
   A touch only wakes it - it presses nothing it could not see, whatever the finger does until it lifts
   (`SlintView::waking`) - and a key wakes it and acts.

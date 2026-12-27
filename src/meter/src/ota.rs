@@ -3,11 +3,10 @@
 
 //! Updates over the network: the project's releases on GitHub (docs/dm858-build.md, Version and releases).
 //!
-//! A release is a tag `vMAJOR.MINOR.PATCH`, a release candidate has `-RC` after it and a beta `-beta` (a number may
-//! follow: `-RC2`, `-beta.3`); for one version a beta comes before the release candidates and they before the
-//! release. Its update is the asset [`GEL`], checked against the SHA-256 GitHub gives for it as it downloads. The
-//! channel decides what the meter is offered: Stable the releases, Release candidates those and the RCs, Beta all
-//! three - never a version older than or equal to the one running.
+//! A stable version is a tag `vMAJOR.MINOR.PATCH`; an early version of it has `-early` after that, with a number where
+//! there are several (`-early.2`), and comes before it. A release's update is the asset [`GEL`], checked against the
+//! SHA-256 GitHub gives for it as it downloads. The meter is offered the newest version of its channel, when that is
+//! newer than the one running ([`newest`]); the stable versions before that one are there to go back to ([`older`]).
 //!
 //! The check and the download run on threads of their own (`app::ota`) and report on a channel ([`Event`]), which the
 //! app polls each turn. HTTPS is rustls with ring's crypto and Mozilla's root certificates built in (the meter has no
@@ -17,7 +16,6 @@
 //! tests' server), and `OPEN_DM_UPDATE_AS=0.0.4` makes the meter take itself for that version, so a meter that has the
 //! newest is offered it again.
 
-use std::cmp::Ordering;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -33,53 +31,39 @@ pub const GEL: &str = "OpenDM858Update.GEL";
 pub const DIR: &str = "/tmp/opendm858-updates";
 /// GitHub's API, unless `OPEN_DM_UPDATE_URL` says otherwise.
 const API: &str = "https://api.github.com";
+/// How many releases a page of GitHub's list holds, the most it gives; and the most pages asked for.
+const PER_PAGE: usize = 100;
+const PAGES: usize = 20;
 
-/// How far a version is from its release: a beta, a release candidate, or the release itself - in that order.
+/// How far a version is: an early one, with its number (0 without one), or the stable one after them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Stage {
-    Beta,
-    Rc,
-    Final,
+    Early(u32),
+    Stable,
 }
 
-/// A release's version, as its tag and `src/meter/Cargo.toml` write it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+/// A release's version, as its tag and `src/meter/Cargo.toml` write it. (Its order is its fields' order.)
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Version {
     pub major: u32,
     pub minor: u32,
     pub patch: u32,
     pub stage: Stage,
-    /// the number after `-RC` or `-beta` (0 without one)
-    pub n: u32,
 }
 
 impl Version {
-    /// `v0.0.6`, `0.0.6-RC`, `v0.0.6-rc2`, `v0.0.6-beta.3` (case aside); `None` for anything else.
+    /// `v1.2.3`, `1.2.3-early`, `v1.2.3-early.4`; `None` for anything else.
     pub fn parse(s: &str) -> Option<Version> {
         let s = s.trim();
-        let s = s.strip_prefix(['v', 'V']).unwrap_or(s);
-        let (nums, pre) = match s.split_once('-') {
-            Some((a, b)) => (a, Some(b)),
-            None => (s, None),
+        let s = s.strip_prefix('v').unwrap_or(s);
+        let (nums, stage) = match s.split_once("-early") {
+            Some((nums, "")) => (nums, Stage::Early(0)),
+            Some((nums, n)) => (nums, Stage::Early(number(n.strip_prefix('.')?)?)),
+            None => (s, Stage::Stable),
         };
         let mut it = nums.split('.');
         let (major, minor, patch) = (number(it.next()?)?, number(it.next()?)?, number(it.next()?)?);
-        if it.next().is_some() {
-            return None;
-        }
-        let (stage, n) = match pre {
-            None => (Stage::Final, 0),
-            Some(p) => {
-                let p = p.to_ascii_lowercase();
-                let (stage, rest) = match p.strip_prefix("beta") {
-                    Some(r) => (Stage::Beta, r),
-                    None => (Stage::Rc, p.strip_prefix("rc")?),
-                };
-                let rest = rest.strip_prefix('.').unwrap_or(rest);
-                (stage, if rest.is_empty() { 0 } else { number(rest)? })
-            }
-        };
-        Some(Version { major, minor, patch, stage, n })
+        it.next().is_none().then_some(Version { major, minor, patch, stage })
     }
 
     /// The version this program runs: its own, or `OPEN_DM_UPDATE_AS`'s.
@@ -88,7 +72,7 @@ impl Version {
             .ok()
             .and_then(|v| Version::parse(&v))
             .or_else(|| Version::parse(env!("CARGO_PKG_VERSION")))
-            .unwrap_or(Version { major: 0, minor: 0, patch: 0, stage: Stage::Final, n: 0 })
+            .unwrap_or(Version { major: 0, minor: 0, patch: 0, stage: Stage::Stable })
     }
 }
 
@@ -97,50 +81,34 @@ fn number(s: &str) -> Option<u32> {
     (!s.is_empty() && s.bytes().all(|b| b.is_ascii_digit())).then(|| s.parse().ok()).flatten()
 }
 
-impl Ord for Version {
-    fn cmp(&self, o: &Self) -> Ordering {
-        (self.major, self.minor, self.patch, self.stage, self.n).cmp(&(o.major, o.minor, o.patch, o.stage, o.n))
-    }
-}
-
-impl PartialOrd for Version {
-    fn partial_cmp(&self, o: &Self) -> Option<Ordering> {
-        Some(self.cmp(o))
-    }
-}
-
 impl std::fmt::Display for Version {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "{}.{}.{}", self.major, self.minor, self.patch)?;
-        let n = if self.n > 0 { self.n.to_string() } else { String::new() };
         match self.stage {
-            Stage::Final => Ok(()),
-            Stage::Rc => write!(f, "-RC{n}"),
-            Stage::Beta => write!(f, "-beta{n}"),
+            Stage::Stable => Ok(()),
+            Stage::Early(0) => write!(f, "-early"),
+            Stage::Early(n) => write!(f, "-early.{n}"),
         }
     }
 }
 
-/// Which releases the meter is offered.
+/// Which versions the meter is offered.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Channel {
-    /// the releases
+    /// the stable ones
     #[default]
     Stable,
-    /// the releases and the release candidates
-    Rc,
-    /// the releases, the release candidates and the betas
-    Beta,
+    /// the early ones too
+    Early,
 }
 
 impl Channel {
-    pub const ALL: [Channel; 3] = [Channel::Stable, Channel::Rc, Channel::Beta];
+    pub const ALL: [Channel; 2] = [Channel::Stable, Channel::Early];
 
     pub fn name(self) -> &'static str {
         match self {
             Channel::Stable => "Stable",
-            Channel::Rc => "Release candidates",
-            Channel::Beta => "Beta",
+            Channel::Early => "Early",
         }
     }
 
@@ -148,22 +116,22 @@ impl Channel {
     pub fn word(self) -> &'static str {
         match self {
             Channel::Stable => "stable",
-            Channel::Rc => "rc",
-            Channel::Beta => "beta",
+            Channel::Early => "early",
         }
     }
 
+    /// The channel a word names; `rc` and `beta` ask for versions before their time too.
     pub fn parse(w: &str) -> Option<Channel> {
-        Channel::ALL.into_iter().find(|c| c.word().eq_ignore_ascii_case(w.trim()))
+        match w.trim().to_ascii_lowercase().as_str() {
+            "stable" => Some(Channel::Stable),
+            "early" | "rc" | "beta" => Some(Channel::Early),
+            _ => None,
+        }
     }
 
-    /// Whether a version at `stage` is offered on this channel.
-    pub fn takes(self, stage: Stage) -> bool {
-        match self {
-            Channel::Stable => stage == Stage::Final,
-            Channel::Rc => stage >= Stage::Rc,
-            Channel::Beta => true,
-        }
+    /// Whether `v` is offered on this channel.
+    pub fn takes(self, v: Version) -> bool {
+        self == Channel::Early || v.stage == Stage::Stable
     }
 }
 
@@ -189,16 +157,31 @@ pub struct Asset {
     pub sha256: [u8; 32],
 }
 
-/// The release the meter should be offered, from GitHub's list of releases `json`: the newest on `channel` that is
-/// newer than `running` and has its update with a SHA-256; `None` when there is none.
-pub fn pick(json: &str, channel: Channel, running: Version) -> Result<Option<Release>, String> {
-    let v: serde_json::Value = serde_json::from_str(json).map_err(|e| format!("GitHub's answer: {e}"))?;
-    let list = v.as_array().ok_or("GitHub's answer is not a list of releases")?;
-    Ok(list
-        .iter()
-        .filter_map(release)
-        .filter(|r| channel.takes(r.version.stage) && r.version > running)
-        .max_by_key(|r| r.version))
+/// The entries of GitHub's answer `json`, a page of its list of releases.
+fn entries(json: &str) -> Result<Vec<serde_json::Value>, String> {
+    serde_json::from_str(json).map_err(|e| format!("GitHub's answer is not a list of releases: {e}"))
+}
+
+/// The releases among `entries` that have an update for the meter, the newest version first.
+fn releases<'a>(entries: impl IntoIterator<Item = &'a serde_json::Value>) -> Vec<Release> {
+    let mut list: Vec<Release> = entries.into_iter().filter_map(release).collect();
+    list.sort_by_key(|r| std::cmp::Reverse(r.version));
+    list
+}
+
+/// The releases of GitHub's list `json`, as [`check`] gives them (a script's, from a file).
+pub fn read(json: &str) -> Result<Vec<Release>, String> {
+    Ok(releases(&entries(json)?))
+}
+
+/// The version the meter is offered from `list` ([`check`]'s): the newest on `channel`, when it is newer than `running`.
+pub fn newest(list: &[Release], channel: Channel, running: Version) -> Option<&Release> {
+    list.iter().find(|r| channel.takes(r.version)).filter(|r| r.version > running)
+}
+
+/// The stable versions of `list` ([`check`]'s) before `running`, the newest first.
+pub fn older(list: &[Release], running: Version) -> impl Iterator<Item = &Release> {
+    list.iter().filter(move |r| r.version.stage == Stage::Stable && r.version < running)
 }
 
 /// One release from GitHub's answer; `None` for a draft, a tag that is no version, or one without the update and its
@@ -295,18 +278,24 @@ fn net_error(e: ureq::Error) -> String {
     }
 }
 
-/// Asks `api` for the releases and picks the one for `channel` (see [`pick`]).
-pub fn check(api: &str, channel: Channel, running: Version) -> Result<Option<Release>, String> {
+/// Asks `api` for the releases that have an update, all of them, the newest version first.
+pub fn check(api: &str) -> Result<Vec<Release>, String> {
     clock_ok()?;
-    let url = format!("{api}/repos/{REPO}/releases?per_page=30");
-    allowed(&url)?;
-    let mut answer = agent(Duration::from_secs(30))
-        .get(&url)
-        .header("Accept", "application/vnd.github+json")
-        .call()
-        .map_err(net_error)?;
-    let json = answer.body_mut().with_config().limit(8 << 20).read_to_string().map_err(net_error)?;
-    pick(&json, channel, running)
+    let agent = agent(Duration::from_secs(30));
+    let mut all = Vec::new();
+    for page in 1..=PAGES {
+        let url = format!("{api}/repos/{REPO}/releases?per_page={PER_PAGE}&page={page}");
+        allowed(&url)?;
+        let mut answer = agent.get(&url).header("Accept", "application/vnd.github+json").call().map_err(net_error)?;
+        let json = answer.body_mut().with_config().limit(8 << 20).read_to_string().map_err(net_error)?;
+        let got = entries(&json)?;
+        let last = got.len() < PER_PAGE;
+        all.extend(got);
+        if last {
+            break;
+        }
+    }
+    Ok(releases(&all))
 }
 
 /// Fetches the release's update into `dir`, its size and SHA-256 checked as it comes, `progress(done, total)` as it
@@ -356,42 +345,41 @@ fn fetch(r: &Release, part: &Path, progress: &mut dyn FnMut(u64, u64)) -> Result
 /// What the update threads report.
 #[derive(Debug)]
 pub enum Event {
-    /// The check: the release the meter is offered, if any.
-    Checked(Result<Option<Release>, String>),
-    /// The download so far: bytes done, of the total.
-    Progress(u64, u64),
-    /// The download: the checked file.
-    Downloaded(Result<PathBuf, String>),
+    /// The check: every release with an update, the newest version first.
+    Checked(Result<Vec<Release>, String>),
+    /// The download of a version so far: bytes done, of the total.
+    Progress(Version, u64, u64),
+    /// The download of a version: the checked file.
+    Downloaded(Version, Result<PathBuf, String>),
 }
 
-/// `opendm858 --update-check [--channel stable|rc|beta] [--download]`: what the meter would be offered, and with
-/// `--download` the update fetched and checked into [`DIR`] (nothing is installed).
+/// `opendm858 --update-check [--channel stable|early] [--download]`: the stable versions the meter could go back to and
+/// what it would be offered, and with `--download` that update fetched and checked into [`DIR`] (nothing is installed).
 pub fn cli(channel: Option<&str>, fetch: bool) {
     let channel = match channel.map(Channel::parse) {
         Some(Some(c)) => c,
         Some(None) => {
-            eprintln!("opendm858: --channel stable, rc or beta");
+            eprintln!("opendm858: --channel stable or early");
             std::process::exit(2);
         }
         None => Channel::Stable,
     };
     let running = Version::running();
     println!("running {running}, channel {}, asking {}", channel.name(), api());
-    let found = match check(&api(), channel, running) {
-        Ok(Some(r)) => r,
-        Ok(None) => {
-            println!("up to date");
-            return;
-        }
-        Err(e) => {
-            eprintln!("opendm858: {e}");
-            std::process::exit(1);
-        }
+    let list = check(&api()).unwrap_or_else(|e| {
+        eprintln!("opendm858: {e}");
+        std::process::exit(1);
+    });
+    let back: Vec<String> = older(&list, running).map(|r| r.version.to_string()).collect();
+    println!("older stable versions: {}", if back.is_empty() { "none".into() } else { back.join(", ") });
+    let Some(found) = newest(&list, channel, running) else {
+        println!("up to date");
+        return;
     };
     println!("{} ({}), {}, {} bytes: {}", found.version, found.tag, found.date, found.gel.size, found.gel.url);
     if fetch {
         let t = std::time::Instant::now();
-        match download(&found, Path::new(DIR), &mut |_, _| {}) {
+        match download(found, Path::new(DIR), &mut |_, _| {}) {
             Ok(p) => println!("downloaded and checked: {} in {:.1} s", p.display(), t.elapsed().as_secs_f64()),
             Err(e) => {
                 eprintln!("opendm858: {e}");
@@ -410,33 +398,47 @@ mod tests {
     }
 
     #[test]
-    fn versions_read_like_the_tags_and_order_beta_rc_release() {
-        assert_eq!(v("v0.0.5"), Version { major: 0, minor: 0, patch: 5, stage: Stage::Final, n: 0 });
-        assert_eq!(v("0.1.2-RC").stage, Stage::Rc);
-        assert_eq!(v("v0.1.2-rc2").n, 2);
-        assert_eq!(v("V0.1.2-Beta.3"), Version { major: 0, minor: 1, patch: 2, stage: Stage::Beta, n: 3 });
-        for bad in ["", "v1", "v1.2", "v1.2.3.4", "v1.2.x", "v+1.2.3", "v1.2.3-alpha", "v1.2.3-rcx", "1.2.3-"] {
+    fn versions_read_like_the_tags_and_the_early_ones_come_first() {
+        assert_eq!(v("v0.0.5"), Version { major: 0, minor: 0, patch: 5, stage: Stage::Stable });
+        assert_eq!(v("0.1.2-early").stage, Stage::Early(0));
+        assert_eq!(v("v0.1.2-early.3"), Version { major: 0, minor: 1, patch: 2, stage: Stage::Early(3) });
+        for bad in [
+            "",
+            "v1",
+            "v1.2",
+            "v1.2.3.4",
+            "v1.2.x",
+            "v+1.2.3",
+            "1.2.3-",
+            "v1.2.3-beta",
+            "v1.2.3-RC1",
+            "v1.2.3-early2",
+            "v1.2.3-early.",
+            "v1.2.3-early.x",
+            "v1.2.3-early.1.2",
+            "nightly",
+        ] {
             assert_eq!(Version::parse(bad), None, "{bad:?}");
         }
         let order =
-            ["v0.0.5", "v0.0.6-beta", "v0.0.6-beta.2", "v0.0.6-RC", "v0.0.6-RC2", "v0.0.6", "v0.0.10-beta", "v0.1.0"];
+            ["v0.0.5", "v0.0.6-early", "v0.0.6-early.2", "v0.0.6-early.10", "v0.0.6", "v0.0.10-early", "v0.1.0"];
         for w in order.windows(2) {
             assert!(v(w[0]) < v(w[1]), "{} < {}", w[0], w[1]);
         }
-        assert_eq!(v("v0.0.6-rc2").to_string(), "0.0.6-RC2");
-        assert_eq!(v("v0.0.6-beta").to_string(), "0.0.6-beta");
-        let own = env!("CARGO_PKG_VERSION");
-        assert_eq!(Version::parse(own).map(|v| v.to_string()).as_deref(), Some(own), "this program's own version");
+        for own in ["0.0.6", "0.0.6-early", "0.0.6-early.2", env!("CARGO_PKG_VERSION")] {
+            assert_eq!(v(own).to_string(), own, "written as it was read");
+        }
     }
 
     #[test]
-    fn a_channel_takes_its_stage_and_the_steadier_ones() {
-        assert!(Channel::Stable.takes(Stage::Final) && !Channel::Stable.takes(Stage::Rc));
-        assert!(Channel::Rc.takes(Stage::Final) && Channel::Rc.takes(Stage::Rc) && !Channel::Rc.takes(Stage::Beta));
-        assert!(Channel::ALL.iter().all(|c| c.takes(Stage::Final)) && Channel::Beta.takes(Stage::Beta));
+    fn a_channel_and_its_word() {
+        assert!(Channel::Stable.takes(v("0.0.6")) && !Channel::Stable.takes(v("0.0.6-early.2")));
+        assert!(Channel::Early.takes(v("0.0.6")) && Channel::Early.takes(v("0.0.6-early.2")));
         for c in Channel::ALL {
             assert_eq!(Channel::parse(c.word()), Some(c));
         }
+        assert_eq!((Channel::parse("rc"), Channel::parse("beta")), (Some(Channel::Early), Some(Channel::Early)));
+        assert_eq!(Channel::parse("nightly"), None);
     }
 
     /// A release as GitHub's API lists it (the fields the meter reads).
@@ -457,28 +459,40 @@ mod tests {
     const GOOD: &str = "sha256:ad813070ad3beccfeed3b39d15c98815295e3e0ab20036068fc8fc13816a212b";
 
     #[test]
-    fn the_newest_release_on_the_channel_with_a_checked_update_is_picked() {
+    fn the_newest_of_the_channel_is_offered_and_the_stable_ones_before_are_the_way_back() {
         let list = [
-            entry("v0.0.7-beta", false, Some(GOOD)),
-            entry("v0.0.6-RC2", false, Some(GOOD)),
-            entry("v0.0.6-RC3", false, None),
-            entry("v0.0.6-RC4", false, Some("md5:1234")),
+            entry("v0.0.5", false, Some(GOOD)),
+            entry("v0.0.7-early", false, Some(GOOD)),
+            entry("v0.0.6", false, Some(GOOD)),
+            entry("v0.0.6-early.2", false, Some(GOOD)),
+            entry("v0.0.7-early.2", false, None),
+            entry("v0.0.7-early.3", false, Some("md5:1234")),
             entry("v0.0.8", true, Some(GOOD)),
             entry("nightly", false, Some(GOOD)),
-            entry("v0.0.5", false, Some(GOOD)),
             entry("v0.0.4", false, Some(GOOD)),
         ];
-        let json = format!("[{}]", list.join(","));
-        let at = |c: Channel, running: &str| pick(&json, c, v(running)).unwrap().map(|r| r.tag);
-        assert_eq!(at(Channel::Stable, "0.0.4").as_deref(), Some("v0.0.5"));
-        assert_eq!(at(Channel::Stable, "0.0.5"), None, "nothing newer: no draft, no RC");
-        assert_eq!(at(Channel::Rc, "0.0.5").as_deref(), Some("v0.0.6-RC2"), "RC3 has no update, RC4 no SHA-256");
-        assert_eq!(at(Channel::Beta, "0.0.5").as_deref(), Some("v0.0.7-beta"));
-        assert_eq!(at(Channel::Stable, "0.0.6-RC2"), None, "never back to an older release");
-        let r = pick(&json, Channel::Stable, v("0.0.4")).unwrap().unwrap();
+        let list = read(&format!("[{}]", list.join(","))).unwrap();
+        let tags: Vec<&str> = list.iter().map(|r| r.tag.as_str()).collect();
+        assert_eq!(
+            tags,
+            ["v0.0.7-early", "v0.0.6", "v0.0.6-early.2", "v0.0.5", "v0.0.4"],
+            "no draft, no tag that is no version, none without its update and SHA-256"
+        );
+        let offer = |c, running| newest(&list, c, v(running)).map(|r| r.tag.as_str());
+        assert_eq!(offer(Channel::Stable, "0.0.4"), Some("v0.0.6"), "the newest at once, not the next one");
+        assert_eq!(offer(Channel::Stable, "0.0.6-early.2"), Some("v0.0.6"), "an early version leads to its stable one");
+        assert_eq!(offer(Channel::Stable, "0.0.6"), None, "nothing newer that is stable");
+        assert_eq!(offer(Channel::Early, "0.0.6"), Some("v0.0.7-early"));
+        assert_eq!(offer(Channel::Stable, "0.0.7-early"), None, "an older version is never offered");
+        assert_eq!(offer(Channel::Early, "0.0.7-early"), None, "nor the one that runs");
+        let back = |running| older(&list, v(running)).map(|r| r.tag.as_str()).collect::<Vec<_>>();
+        assert_eq!(back("0.0.7-early"), ["v0.0.6", "v0.0.5", "v0.0.4"], "stable ones only, the newest first");
+        assert_eq!(back("0.0.6"), ["v0.0.5", "v0.0.4"]);
+        assert_eq!(back("0.0.4"), [""; 0]);
+        let r = &list[3];
         assert_eq!((r.date.as_str(), r.notes.as_str(), r.gel.size), ("2026-12-10", "notes of v0.0.5", 14340591));
         assert_eq!(r.gel.sha256[..3], [0xad, 0x81, 0x30]);
-        assert!(pick("{\"message\": \"Not Found\"}", Channel::Stable, v("0.0.4")).is_err());
+        assert!(read("{\"message\": \"Not Found\"}").is_err());
     }
 
     #[test]
@@ -489,19 +503,23 @@ mod tests {
         assert!(allowed("ftp://x").is_err());
     }
 
-    /// A server on this machine answering every request with `answer` (head and body), as often as asked.
-    fn serve(answer: Vec<u8>) -> String {
+    /// A server on this machine giving every request `answer`'s (head and body) for what it asks, as often as asked.
+    fn serve_by(answer: impl Fn(&str) -> Vec<u8> + Send + 'static) -> String {
         let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = l.local_addr().unwrap();
         std::thread::spawn(move || {
-            for s in l.incoming().flatten() {
-                let mut s = s;
+            for mut s in l.incoming().flatten() {
                 let mut req = [0u8; 4096];
-                let _ = s.read(&mut req);
-                let _ = s.write_all(&answer);
+                let n = s.read(&mut req).unwrap_or(0);
+                let _ = s.write_all(&answer(&String::from_utf8_lossy(&req[..n])));
             }
         });
         format!("http://{addr}")
+    }
+
+    /// The same with one answer to everything.
+    fn serve(answer: Vec<u8>) -> String {
+        serve_by(move |_| answer.clone())
     }
 
     fn http(body: &[u8]) -> Vec<u8> {
@@ -553,13 +571,25 @@ mod tests {
     }
 
     #[test]
-    fn the_check_asks_the_api_and_picks() {
-        let json = format!("[{},{}]", entry("v0.0.5", false, Some(GOOD)), entry("v0.0.6-RC", false, Some(GOOD)));
-        let api = serve(http(json.as_bytes()));
-        assert_eq!(check(&api, Channel::Stable, v("0.0.4")).unwrap().map(|r| r.tag).as_deref(), Some("v0.0.5"));
-        assert_eq!(check(&api, Channel::Rc, v("0.0.5")).unwrap().map(|r| r.tag).as_deref(), Some("v0.0.6-RC"));
+    fn the_check_reads_every_page_of_the_list() {
+        // a full page of early versions, and the only stable one on the page after it
+        let first: Vec<String> =
+            (0..PER_PAGE).map(|n| entry(&format!("v0.0.6-early.{n}"), false, Some(GOOD))).collect();
+        let (first, second) = (first.join(","), entry("v0.0.5", false, Some(GOOD)));
+        let api = serve_by(move |ask| {
+            let page = ask.split_whitespace().nth(1).and_then(|url| url.split_once("&page=")).map(|(_, n)| n);
+            let list = match page {
+                Some("1") => first.as_str(),
+                Some("2") => second.as_str(),
+                _ => panic!("asked for {ask:?}"),
+            };
+            http(format!("[{list}]").as_bytes())
+        });
+        let list = check(&api).unwrap();
+        assert_eq!(list.len(), PER_PAGE + 1);
+        assert_eq!((list[0].tag.as_str(), list[PER_PAGE].tag.as_str()), ("v0.0.6-early.99", "v0.0.5"));
         let refused = serve(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_vec());
-        assert!(check(&refused, Channel::Stable, v("0.0.4")).unwrap_err().contains("too many requests"));
-        assert!(check("http://example.com", Channel::Stable, v("0.0.4")).unwrap_err().contains("not HTTPS"));
+        assert!(check(&refused).unwrap_err().contains("too many requests"));
+        assert!(check("http://example.com").unwrap_err().contains("not HTTPS"));
     }
 }

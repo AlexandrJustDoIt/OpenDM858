@@ -586,7 +586,7 @@ function curPane(x, y, w, h) {
 const SET_SECS = [['measure', 'Measurement', 'tile-accuracy'], ['cal', 'Calibration', 'set-calibration'], ['display', 'Display', 'set-display'], ['sound', 'Sound', 'tile-beeper'], ['network', 'Network', 'status-lan'],
   ['time', 'Date & time', 'set-clock'], ['usb', 'USB stick', 'status-usb-storage'], ['updates', 'Updates', 'tile-software'], ['system', 'System', 'set-system'], ['help', 'Help', 'set-help'], ['about', 'About', 'msg-info']];
 // the pages under the sections, and the lists that open under a row's button (the key each sets in ui.cfg)
-const SET_PAGES = { wired: 'Wired', wifi: 'Wi-Fi', remote: 'Remote access', programs: 'Programs', hardware: 'Hardware', usens: 'User sensors' };
+const SET_PAGES = { wired: 'Wired', wifi: 'Wi-Fi', remote: 'Remote access', programs: 'Programs', older: 'Older versions', hardware: 'Hardware', usens: 'User sensors' };
 // Help: the connections of every function, in the calibration's categories - [page word, name, the posts it uses]
 const HELP = [
   ['Volts', [['dcv', 'DC volts', 'HI and LO'], ['acv', 'AC volts', 'HI and LO'], ['freq', 'Frequency and period', 'HI and LO']]],
@@ -885,6 +885,7 @@ function setRowsAll(sec, page) {
     const d = stickDir(); if (!d) return [{ t: 'note', sev: 'info', text: 'No USB stick. Put one in to see its files.' }];
     return [{ g: `${countText(d.kids.length)}, 14.2 GB free` }, { t: 'files', d }];
   }
+  if (page === 'older') return OLDER.map((u, i) => link(`Version ${u.v}`, `released ${dayText(u.at, { time: false })}`, u.size, `set:older:${i}`));
   if (page === 'hardware') return [fact('Processor', '12 % of 4 cores'), fact('Processor temperature', '48 \u00b0C'), fact('Memory', '61 MB of 245 MB in use'), fact('Storage', '212 MB of 3.4 GB in use'),
     fact('Running', '', { hook: 'uptime2' }), fact('Inside', ui.warming ? '36.8 \u00b0C, rising 0.4 \u00b0C a minute' : '41.3 \u00b0C, steady'), fact('Counter clock', '24 MHz, +1.2 ppm')];
   const lim = w => siText(kbSpec(w).cur), d = nowD(), p2 = n => String(n).padStart(2, '0');
@@ -954,9 +955,11 @@ function setRowsAll(sec, page) {
       ui.update && cmd(`Version ${UPD.v}`, 'DOWNLOAD', 'set:upd:download', { note: `${UPD.size}, released ${dayText(UPD.at, { time: false })}; asks before it installs` }),
       ui.update && link('What’s new', `in ${UPD.v}`, '', 'set:upop:notes'),
       { g: 'Looking for updates' },
-      seg('Channel', 'channel', ['Stable', 'RC', 'Beta']),
+      seg('Channel', 'channel', ['Stable', 'Early']),
       sw('Check at start', 'atStart'),
       cmd('Check now', 'CHECK', 'set:cmd:check', { note: `Last checked ${dayText(nowD().getTime() - 47 * 60e3)}` }),
+      { g: 'Going back' },
+      link('Older versions', 'a stable version from before this one', '', 'set:page:older'),
       { g: 'From a file' },
       link('From the USB stick', 'an update file on it', ui.usb ? '' : 'No stick', 'set:files:open')].filter(Boolean);
     case 'system': return [{ g: 'Start' },
@@ -1182,27 +1185,33 @@ function keyboardHtml(P) {
 // on the function keys' columns 3-8 (the screen's middle), the card 16 px around them. A tile acts at once - the menu is
 // the question; a tap outside is CANCEL, and the key pressed again shuts down. Over everything, the curtain and the
 // settings included, and it takes touches through the touch lock.
-// ---------------------------------------------------------------- the update on offer
+// ---------------------------------------------------------------- the update on offer, and an older version
 // As the meter shows it at the start, and from Settings > Updates: one popup like the measurement's - its tabs inside
 // the outline, the release on the first (facts, one line each), its notes on the second (a heading per part, its
-// points as a list), LATER and DOWNLOAD at its foot. The power menu, when it opens, is the only popup on the screen.
+// points as a list), LATER and DOWNLOAD at its foot. A version tapped in Updates > Older versions opens the same popup
+// (`ui.upop.old`), with CLOSE for LATER. The power menu, when it opens, is the only popup on the screen.
 const UPD = { v: '0.0.7', size: '9.4 MB', at: new Date(2026, 11, 12, 10, 0).getTime(), notes: [
   ['Calibration', ['Every value keeps its measurements: the factory’s and each of yours, with its date and its uncertainty',
     'A measurement in a popup: the reference’s exact value, then MEASURE, then OK', 'Help in the popup: how to wire the reference, a zero included']],
   ['Settings', ['Pages open from tiles that say what is behind them', 'The breadcrumb goes back one level at a time', 'Help: the connections of every function']],
   ['Fixes', ['A release carries the app of its own version']]] };
+const OLDER = [
+  { v: '0.0.5', size: '9.1 MB', at: new Date(2026, 11, 10, 10, 0).getTime(), notes: [['Trend', ['Hours of readings on one chart', 'Two fingers zoom and move it']]] },
+  { v: '0.0.4', size: '8.7 MB', at: new Date(2026, 11, 9, 10, 0).getTime(), notes: [['Display', ['The screen drawn at the panel’s own rate']]] }];
+const updOf = () => (ui.upop && ui.upop.old != null ? OLDER[ui.upop.old] : UPD);
 function updPopHtml() {
   const p = ui.upop; if (!p || ui.power) return '';
+  const u = updOf(), old = u !== UPD;
   const W = GT.KW * 2 + GT.GAP, bs = `flex:none;width:${W}px;height:${GT.TH}px;padding:0;font-size:14px;letter-spacing:.04em`;
   const tab = (k, w) => `<button class="cptab${p.tab === k ? ' on' : ''}" data-act="upd:tab:${k}">${w}</button>`;
   const fact = (n, v) => `<div class="srow"><span class="sn"><span class="sn1">${n}</span></span><span class="sfact">${v}</span></div>`;
   const body = p.tab === 'notes'
-    ? `<div class="unotes">${UPD.notes.map(([h, items]) => `<h3>${h}</h3><ul>${items.map(x => `<li>${x}</li>`).join('')}</ul>`).join('')}</div>`
-    : `<div class="cprows ufacts">${fact('Released', dayText(UPD.at, { time: false }))}${fact('Size', UPD.size)}${fact('This meter has', 'OpenDM858 0.0.6')}`
-      + `${fact('Channel', ui.cfg.channel || 'Stable')}</div><p class="dim" style="margin:12px 0 0;font-size:14px">DOWNLOAD fetches it and checks it; the meter asks before it installs.</p>`;
+    ? `<div class="unotes">${u.notes.map(([h, items]) => `<h3>${h}</h3><ul>${items.map(x => `<li>${x}</li>`).join('')}</ul>`).join('')}</div>`
+    : `<div class="cprows ufacts">${fact('Released', dayText(u.at, { time: false }))}${fact('Size', u.size)}${fact('This meter has', 'OpenDM858 0.0.6')}`
+      + `${old ? '' : fact('Channel', ui.cfg.channel || 'Stable')}</div><p class="dim" style="margin:12px 0 0;font-size:14px">DOWNLOAD fetches it and checks it; the meter asks before it installs.${old ? ' Settings it does not know are lost.' : ''}</p>`;
   return `<div class="a cpscrim" data-act="upd:none" style="z-index:65"></div><div class="a cpop" style="z-index:66;--ground:${PAL[app.pal].bg}"><div class="cptabs">${tab('update', 'Update')}${tab('notes', 'What’s new')}</div>`
-    + `<div class="cpanel"><div class="cptitle"><span class="cv">OpenDM858 ${UPD.v}</span><span class="cs">A new release for this meter</span></div>${body}`
-    + `<div class="cpfoot">${B('upd:later', '', bs, 'LATER')}<span style="flex:1"></span>${B('upd:download', 'on', bs, 'DOWNLOAD')}</div></div></div>`;
+    + `<div class="cpanel"><div class="cptitle"><span class="cv">OpenDM858 ${u.v}</span><span class="cs">${old ? 'An older version' : 'A new release for this meter'}</span></div>${body}`
+    + `<div class="cpfoot">${B('upd:later', '', bs, old ? 'CLOSE' : 'LATER')}<span style="flex:1"></span>${B('upd:download', 'on', bs, 'DOWNLOAD')}</div></div></div>`;
 }
 
 const PWR_ICON = {

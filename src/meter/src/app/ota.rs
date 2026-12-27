@@ -2,8 +2,9 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 //! Updates over the network, the app's side (the releases and the downloads are `crate::ota`): one look after each
-//! start once the network and the clock are up, *Check now*, the popup when a newer release is found - the release on
-//! one tab, its notes on the other - and the download that ends in the usual "Install this update?" question.
+//! start once the network and the clock are up, *Check now*, the popup about a release - a newer one found, or an older
+//! one picked from Settings > Updates > Older versions - with its notes on a second tab, and the download that ends in
+//! the usual "Install this update?" question.
 
 use log::{info, warn};
 use std::path::PathBuf;
@@ -28,12 +29,14 @@ pub enum UpdateTab {
     Notes,
 }
 
-/// What the update popup says of the release on offer (ui/overlays.slint `UpdatePopup`).
+/// What the update popup says of its release (ui/overlays.slint `UpdatePopup`).
 #[derive(Clone, Debug, PartialEq)]
 pub struct UpdateWords {
-    /// "OpenDM858 9.0.0", and what it is: a release, a release candidate, a beta
+    /// "OpenDM858 9.0.0", and what it is: a new release, an early version, an older one
     pub title: String,
     pub kind: &'static str,
+    /// a version from before the one running: nothing to put off until later
+    pub older: bool,
     /// its facts, a name and a value each
     pub facts: Vec<(&'static str, String)>,
     /// what DOWNLOAD does; while it runs, how far it is; after a failure, why
@@ -49,18 +52,18 @@ pub struct UpdateWords {
 pub enum Busy {
     Idle,
     Checking,
-    /// bytes done of the total
-    Downloading(u64, u64),
+    /// a version: its bytes done of the total
+    Downloading(Version, u64, u64),
 }
 
 /// The meter's updates: the settings, what the last look found, and what runs.
 pub struct Ota {
-    /// which releases are offered (Settings > Updates, kept in the settings)
+    /// which versions are offered (Settings > Updates, kept in the settings)
     pub channel: Channel,
     /// look once after each start (Settings > Updates, kept in the settings)
     pub at_start: bool,
-    /// what the last look found: `None` before one, `Some(None)` nothing newer
-    pub found: Option<Option<Release>>,
+    /// what the last look found: every release with an update, the newest version first; `None` before one
+    list: Option<Vec<Release>>,
     pub busy: Busy,
     /// the last look's or download's failure
     pub error: Option<String>,
@@ -74,7 +77,7 @@ pub struct Ota {
     since: Instant,
     /// the popup waits for the screen to be free
     popup_due: bool,
-    /// the version *Later* put off: not popped up again this start
+    /// the version *Later* put off: neither it nor one before it pops up again this start
     later: Option<Version>,
     /// the popup's open tab
     pub tab: UpdateTab,
@@ -88,7 +91,7 @@ impl Default for Ota {
         Self {
             channel: Channel::Stable,
             at_start: true,
-            found: None,
+            list: None,
             busy: Busy::Idle,
             error: None,
             api: ota::api(),
@@ -106,54 +109,82 @@ impl Default for Ota {
 }
 
 impl Ota {
-    /// The release on offer.
+    /// The release on offer: the channel's newest, when it is newer than the one running.
     pub fn release(&self) -> Option<&Release> {
-        self.found.as_ref().and_then(Option::as_ref)
+        ota::newest(self.list.as_ref()?, self.channel, Version::running())
+    }
+
+    /// The stable versions to go back to, the newest first; `None` before a look.
+    pub fn older(&self) -> Option<Vec<&Release>> {
+        Some(ota::older(self.list.as_ref()?, Version::running()).collect())
     }
 
     /// The state in a few words, for the menu row and the scripts' `expect update`.
     pub fn status(&self) -> String {
-        match (self.busy, &self.found, &self.error) {
+        match (self.busy, self.release(), &self.error) {
             (Busy::Checking, ..) => "checking".into(),
-            (Busy::Downloading(done, total), ..) => format!("downloading {}%", done * 100 / total.max(1)),
-            (_, Some(Some(r)), _) => format!("{} available", r.version),
+            (Busy::Downloading(_, done, total), ..) => format!("downloading {}%", done * 100 / total.max(1)),
+            (_, Some(r), _) => format!("{} available", r.version),
             (_, _, Some(e)) => short(e).into(),
-            (_, Some(None), None) => "up to date".into(),
-            (_, None, None) => "not checked".into(),
+            _ if self.list.is_some() => "up to date".into(),
+            _ => "not checked".into(),
         }
     }
 }
 
 impl App {
-    /// What the update popup says of the release on offer: its title and kind, its facts - when it came out, how big
-    /// it is, the version this meter has, the channel it came on - and its note.
+    /// The release the update popup is about, while it is open.
+    fn update_shown(&self) -> Option<&Release> {
+        let version = self.overlays.iter().find_map(|o| match o {
+            Overlay::Update(v) => Some(*v),
+            _ => None,
+        })?;
+        self.ota.list.as_ref()?.iter().find(|r| r.version == version)
+    }
+
+    /// The day a release came out.
+    pub fn released(&self, r: &Release) -> String {
+        super::clock::parse_date(&r.date)
+            .map_or(r.date.clone(), |(y, m, d)| super::clock::day_words(y, m, d, self.local().year))
+    }
+
+    /// What the update popup says of its release, while it is open: its title and kind, its facts - when it came out,
+    /// how big it is, the version this meter has, the channel an offer came on - and its note.
     pub fn update_words(&self) -> Option<UpdateWords> {
         let o = &self.ota;
-        let r = o.release()?;
+        let r = self.update_shown()?;
+        let running = Version::running();
+        let older = r.version < running;
         let kind = match r.version.stage {
-            Stage::Final => "A new release for this meter",
-            Stage::Rc => "A release candidate for this meter",
-            Stage::Beta => "A beta for this meter",
+            _ if older => "An older version",
+            Stage::Stable => "A new release for this meter",
+            Stage::Early(_) => "An early version for this meter",
         };
-        let released = super::clock::parse_date(&r.date)
-            .map_or(r.date.clone(), |(y, m, d)| super::clock::day_words(y, m, d, self.local().year));
-        let channel = if o.channel == Channel::Rc { "RC".to_string() } else { o.channel.name().to_string() };
-        let (note, downloading) = match (o.busy, &o.error) {
-            (Busy::Downloading(done, total), _) => {
-                (format!("Downloading {} of {}", super::bytes_text(done), super::bytes_text(total)), true)
-            }
-            (_, Some(e)) => (format!("Download failed: {e}"), false),
-            _ => ("DOWNLOAD fetches it and checks it; the meter asks before it installs.".into(), false),
+        let mut facts = vec![
+            ("Released", self.released(r)),
+            ("Size", super::bytes_text(r.gel.size)),
+            ("This meter has", format!("OpenDM858 {running}")),
+        ];
+        let mut note = "DOWNLOAD fetches it and checks it; the meter asks before it installs.".to_string();
+        if older {
+            note.push_str(" Settings it does not know are lost.");
+        } else {
+            facts.push(("Channel", o.channel.name().to_string()));
+        }
+        if let Some(e) = &o.error {
+            note = format!("Download failed: {e}");
+        }
+        let downloading = if let Busy::Downloading(v, done, total) = o.busy {
+            note = format!("Downloading {v}: {} of {}", super::bytes_text(done), super::bytes_text(total));
+            true
+        } else {
+            false
         };
         Some(UpdateWords {
             title: format!("OpenDM858 {}", r.version),
             kind,
-            facts: vec![
-                ("Released", released),
-                ("Size", super::bytes_text(r.gel.size)),
-                ("This meter has", format!("OpenDM858 {}", Version::running())),
-                ("Channel", channel),
-            ],
+            older,
+            facts,
             note,
             downloading,
             notes: r.notes.clone(),
@@ -184,7 +215,7 @@ impl App {
                     self.ota.busy = Busy::Idle;
                     let asked = std::mem::take(&mut self.ota.asked);
                     match got {
-                        Ok(found) => self.ota_found(found, asked),
+                        Ok(list) => self.ota_found(list, asked),
                         Err(e) => {
                             warn!("update check: {e}");
                             if asked {
@@ -194,15 +225,13 @@ impl App {
                         }
                     }
                 }
-                Event::Progress(done, total) => self.ota.busy = Busy::Downloading(done, total),
-                Event::Downloaded(got) => {
+                Event::Progress(v, done, total) => self.ota.busy = Busy::Downloading(v, done, total),
+                Event::Downloaded(v, got) => {
                     self.ota.busy = Busy::Idle;
                     match got {
                         Ok(path) => {
-                            self.overlays.retain(|o| !matches!(o, Overlay::UpdateFound));
-                            if let Err(e) = self.install_from(&path.to_string_lossy()) {
-                                self.toast = format!("Update: {e}");
-                            }
+                            self.close_update();
+                            self.ask_install(path, format!("OpenDM858 {v}"));
                         }
                         Err(e) => {
                             warn!("update download: {e}");
@@ -216,26 +245,40 @@ impl App {
         // the popup waits until nothing is open over the read-outs: never over a menu, the keyboard or a page
         if self.ota.popup_due && self.screen == Screen::Main && self.overlays.is_empty() {
             self.ota.popup_due = false;
-            self.ota.tab = UpdateTab::Update;
-            self.push_overlay(Overlay::UpdateFound);
+            if let Some(v) = self.ota.release().map(|r| r.version) {
+                self.open_update(v, UpdateTab::Update);
+            }
         }
+    }
+
+    /// The popup about the release `v` of the list, on its `tab`.
+    fn open_update(&mut self, v: Version, tab: UpdateTab) {
+        self.close_update();
+        self.ota.tab = tab;
+        // (a failure from before it is no longer its news)
+        self.ota.error = None;
+        self.push_overlay(Overlay::Update(v));
+    }
+
+    fn close_update(&mut self) {
+        self.overlays.retain(|o| !matches!(o, Overlay::Update(_)));
     }
 
     /// What a look found: the popup for a newer release (unless *Later* put that one off), a word when nothing newer
     /// came of a look the person asked for.
-    pub(crate) fn ota_found(&mut self, found: Option<Release>, asked: bool) {
+    pub(crate) fn ota_found(&mut self, list: Vec<Release>, asked: bool) {
         self.ota.error = None;
-        match &found {
-            Some(r) => {
-                info!("update {} available ({})", r.version, r.tag);
-                self.ota.popup_due = asked || self.ota.later != Some(r.version);
-            }
+        self.ota.list = Some(list);
+        let offer = self.ota.release().map(|r| r.version);
+        self.ota.popup_due = offer.is_some() && (asked || self.ota.later < offer);
+        match offer {
+            Some(v) => info!("update {v} available"),
             None if asked => {
-                self.toast = format!("Up to date: {} is the newest on {}", Version::running(), self.ota.channel.name());
+                let (running, channel) = (Version::running(), self.ota.channel.name());
+                self.toast = format!("Up to date: nothing newer than {running} on {channel}");
             }
             None => {}
         }
-        self.ota.found = Some(found);
     }
 
     /// The live meter's look after its start: once, when the network has an address and the clock is set; given up
@@ -267,9 +310,8 @@ impl App {
         self.ota.busy = Busy::Checking;
         self.ota.asked = asked;
         let (api, tx) = (self.ota.api.clone(), self.ota.tx.clone());
-        let (channel, running) = (self.ota.channel, Version::running());
         std::thread::spawn(move || {
-            let _ = tx.send(Event::Checked(ota::check(&api, channel, running)));
+            let _ = tx.send(Event::Checked(ota::check(&api)));
         });
     }
 
@@ -281,9 +323,18 @@ impl App {
         }
     }
 
-    /// *Download*: the release on offer into the download folder, checked, then the "Install this update?" question.
+    /// The page of older versions opens: a look, unless one has found them already.
+    pub(super) fn update_list(&mut self) {
+        if self.ota.list.is_none() && self.ota.busy == Busy::Idle {
+            self.ota.started = true;
+            self.spawn_ota_check(false);
+        }
+    }
+
+    /// *Download*: the popup's release - without the popup the one on offer - into the download folder, checked, then
+    /// the "Install this update?" question.
     pub(super) fn update_download(&mut self) {
-        let Some(r) = self.ota.release().cloned() else { return };
+        let Some(r) = self.update_shown().or_else(|| self.ota.release()).cloned() else { return };
         if self.ota.busy != Busy::Idle {
             return;
         }
@@ -292,35 +343,38 @@ impl App {
             return;
         }
         self.ota.error = None;
-        self.ota.busy = Busy::Downloading(0, r.gel.size);
+        self.ota.busy = Busy::Downloading(r.version, 0, r.gel.size);
         let (dir, tx) = (self.ota.dir.clone(), self.ota.tx.clone());
         std::thread::spawn(move || {
             let mut last = 0u64;
             let got = ota::download(&r, &dir, &mut |done, total| {
                 if done - last >= 256 * 1024 || done == total {
                     last = done;
-                    let _ = tx.send(Event::Progress(done, total));
+                    let _ = tx.send(Event::Progress(r.version, done, total));
                 }
             });
-            let _ = tx.send(Event::Downloaded(got));
+            let _ = tx.send(Event::Downloaded(r.version, got));
         });
     }
 
-    /// *Later*: the popup goes, and this version does not pop up again until the next start.
+    /// *Later*, *Close* on an older version: the popup goes. Neither its version nor one before it pops up again until
+    /// the next start.
     pub(super) fn update_later(&mut self) {
-        self.overlays.retain(|o| !matches!(o, Overlay::UpdateFound));
-        self.ota.later = self.ota.release().map(|r| r.version);
+        self.ota.later = self.ota.later.max(self.update_shown().map(|r| r.version));
+        self.close_update();
     }
 
-    /// *What's new* (the curtain's Software pane, the settings' Updates): the popup on its notes, over them.
+    /// *What's new* (the curtain's Software pane, the settings' Updates): the popup about the release on offer, on its
+    /// notes, over them.
     pub(super) fn update_notes(&mut self) {
-        if self.ota.release().is_none() {
-            return;
+        if let Some(v) = self.ota.release().map(|r| r.version) {
+            self.open_update(v, UpdateTab::Notes);
         }
-        self.ota.tab = UpdateTab::Notes;
-        if !self.overlays.iter().any(|o| matches!(o, Overlay::UpdateFound)) {
-            self.push_overlay(Overlay::UpdateFound);
-        }
+    }
+
+    /// An older version tapped on its page: the popup about it.
+    pub(super) fn update_show(&mut self, v: Version) {
+        self.open_update(v, UpdateTab::Update);
     }
 }
 
@@ -408,15 +462,20 @@ mod tests {
         format!("http://{addr}")
     }
 
-    fn release(url: String, size: u64, sha256: [u8; 32]) -> Release {
+    fn release(version: &str, url: &str, size: u64, sha256: [u8; 32]) -> Release {
         Release {
-            version: Version::parse("v9.0.0").unwrap(),
-            tag: "v9.0.0".into(),
-            name: "OpenDM858 9.0.0".into(),
+            version: Version::parse(version).unwrap(),
+            tag: format!("v{version}"),
+            name: format!("OpenDM858 {version}"),
             date: "2027-03-01".into(),
-            notes: "# 9.0.0".into(),
-            gel: ota::Asset { url, size, sha256 },
+            notes: format!("# {version}"),
+            gel: ota::Asset { url: url.into(), size, sha256 },
         }
+    }
+
+    /// A list with the one release 9.0.0, whose update nobody fetches.
+    fn on_offer() -> Vec<Release> {
+        vec![release("9.0.0", "https://example.com/x", 9_400_000, [0; 32])]
     }
 
     /// Polls `app` until `done` says so (the download runs on its own thread).
@@ -439,13 +498,13 @@ mod tests {
         let mut app = App::new();
         app.ota.dir = std::env::temp_dir().join(format!("opendm858-app-ota-{}", std::process::id()));
         app.ota.api = "http://127.0.0.1:9".into();
-        app.ota_found(Some(release(url.clone(), body.len() as u64, sha)), false);
+        app.ota_found(vec![release("9.0.0", &url, body.len() as u64, sha)], false);
         app.poll_ota();
         assert_eq!(app.overlay_words(), "update", "the popup, the screen being free");
         app.run(Action::UpdateDownload);
         assert!(app.ota.status().starts_with("downloading"));
         until(&mut app, |a| a.install_confirm().is_some());
-        assert_eq!(app.install_confirm(), Some(ota::GEL));
+        assert_eq!(app.install_confirm(), Some("OpenDM858 9.0.0"), "the version, not the file every release has");
         assert_eq!(app.overlay_words(), "confirm", "the popup gave way to the question");
         assert_eq!(app.pending_install.as_deref(), Some(app.ota.dir.join(ota::GEL).as_path()));
         app.run(Action::BrowseCancel);
@@ -454,7 +513,7 @@ mod tests {
         // another SHA-256: nothing to install, and the popup says why
         let mut wrong = sha;
         wrong[5] ^= 0x40;
-        app.ota_found(Some(release(url, body.len() as u64, wrong)), true);
+        app.ota_found(vec![release("9.0.0", &url, body.len() as u64, wrong)], true);
         app.poll_ota();
         app.run(Action::UpdateDownload);
         until(&mut app, |a| a.ota.busy == Busy::Idle);
@@ -469,7 +528,7 @@ mod tests {
     fn the_popup_waits_for_a_free_screen_and_later_puts_it_off() {
         let mut app = App::new();
         app.run(Action::SettingsOpen(Page::section(SettingsSection::System)));
-        app.ota_found(Some(release("https://example.com/x".into(), 1, [0; 32])), false);
+        app.ota_found(on_offer(), false);
         app.poll_ota();
         assert_eq!(app.overlay_words(), "settings:system", "not over the settings");
         app.run(Action::SettingsToggle);
@@ -478,10 +537,10 @@ mod tests {
         app.run(Action::UpdateLater);
         assert_eq!(app.overlay_words(), "none");
         // found again (another look): put off; a look the person asked for shows it anyway
-        app.ota_found(Some(release("https://example.com/x".into(), 1, [0; 32])), false);
+        app.ota_found(on_offer(), false);
         app.poll_ota();
         assert_eq!(app.overlay_words(), "none");
-        app.ota_found(Some(release("https://example.com/x".into(), 1, [0; 32])), true);
+        app.ota_found(on_offer(), true);
         app.poll_ota();
         assert_eq!(app.overlay_words(), "update");
         // its tabs: the release, then what is new in it
@@ -509,14 +568,77 @@ mod tests {
     fn the_popup_says_what_the_release_is() {
         let mut app = App::new();
         assert_eq!(app.update_words(), None, "nothing on offer");
-        app.ota_found(Some(release("https://example.com/x".into(), 9_400_000, [0; 32])), false);
+        app.ota_found(on_offer(), false);
+        app.poll_ota();
         let w = app.update_words().unwrap();
-        assert_eq!((w.title.as_str(), w.kind), ("OpenDM858 9.0.0", "A new release for this meter"));
+        assert_eq!((w.title.as_str(), w.kind, w.older), ("OpenDM858 9.0.0", "A new release for this meter", false));
         let names: Vec<_> = w.facts.iter().map(|f| f.0).collect();
         assert_eq!(names, ["Released", "Size", "This meter has", "Channel"]);
         assert_eq!(w.facts[1].1, "9.4 MB");
         assert_eq!(w.facts[3].1, "Stable");
         assert!(w.note.starts_with("DOWNLOAD fetches it"), "{}", w.note);
+        // an early version of the next one, on its channel
+        let mut list = on_offer();
+        list.insert(0, release("9.1.0-early.2", "https://example.com/y", 1, [0; 32]));
+        app.run(Action::UpdateLater);
+        app.ota_found(list, false);
+        app.poll_ota();
+        assert_eq!(app.overlay_words(), "none", "Stable is offered 9.0.0 still, which Later put off");
+        app.ota.channel = Channel::Early;
+        app.run(Action::UpdateNotes);
+        let w = app.update_words().unwrap();
+        assert_eq!((w.title.as_str(), w.kind), ("OpenDM858 9.1.0-early.2", "An early version for this meter"));
+        assert_eq!(w.facts[3].1, "Early");
+    }
+
+    #[test]
+    fn an_older_version_is_picked_on_its_page_and_installed_like_an_update() {
+        let body = b"an older version's update ".repeat(3000);
+        let sha: [u8; 32] = sha2::Sha256::digest(&body).into();
+        let url = format!("{}/OpenDM858Update.GEL", serve(body.clone()));
+        let old = Version::parse("0.0.1").unwrap();
+        let page = Page::sub(crate::app::settings::Sub::OlderVersions);
+        let rows = |app: &App| -> Vec<(String, Option<Action>)> {
+            let groups = crate::app::settings::groups(app, page);
+            groups.into_iter().flat_map(|g| g.rows).map(|r| (r.name.clone(), r.kind.action())).collect()
+        };
+        let mut app = App::new();
+        app.ota_offline();
+        app.ota.dir = std::env::temp_dir().join(format!("opendm858-app-back-{}", std::process::id()));
+        app.run(Action::SettingsOpen(page));
+        assert_eq!(
+            rows(&app),
+            [("Check now".to_string(), Some(Action::UpdateCheck))],
+            "no look has brought a list yet"
+        );
+        // the newest on offer as well: its popup waits for the settings to close, and the page has the older one only
+        let mut list = on_offer();
+        app.ota_found(list.clone(), false);
+        assert_eq!(rows(&app), [("There is no older stable version".to_string(), None)]);
+        list.push(release("0.0.1", &url, body.len() as u64, sha));
+        list.push(release("0.0.1-early", "https://example.com/z", 1, [0; 32]));
+        app.ota_found(list, false);
+        assert_eq!(rows(&app), [("Version 0.0.1".to_string(), Some(Action::UpdateShow(old)))]);
+        app.run(Action::UpdateShow(old));
+        assert_eq!(app.overlay_words(), "settings:updates/older update");
+        let w = app.update_words().unwrap();
+        assert_eq!((w.title.as_str(), w.kind, w.older), ("OpenDM858 0.0.1", "An older version", true));
+        assert!(!w.facts.iter().any(|f| f.0 == "Channel") && w.note.contains("Settings it does not know"), "{w:?}");
+        // closing it puts nothing newer off
+        app.run(Action::UpdateLater);
+        assert_eq!(app.overlay_words(), "settings:updates/older");
+        assert!(app.ota.later < Version::parse("9.0.0"));
+        // DOWNLOAD fetches the version in the popup, not the one on offer, and the question names it
+        app.ota.api = "http://127.0.0.1:9".into();
+        app.run(Action::UpdateShow(old));
+        app.run(Action::UpdateDownload);
+        assert!(app.update_words().unwrap().note.starts_with("Downloading 0.0.1: "));
+        until(&mut app, |a| a.install_confirm().is_some());
+        assert_eq!(app.install_confirm(), Some("OpenDM858 0.0.1"));
+        assert_eq!(std::fs::read(app.pending_install.as_deref().unwrap()).unwrap(), body);
+        app.run(Action::BrowseCancel);
+        assert_eq!(app.overlay_words(), "settings:updates/older");
+        let _ = std::fs::remove_dir_all(&app.ota.dir);
     }
 
     #[test]
@@ -526,14 +648,14 @@ mod tests {
         let mut app = App::new();
         app.state_file = Some(path.clone());
         app.ota_offline();
-        app.run(Action::UpdateChannelSet(Channel::Beta));
+        app.run(Action::UpdateChannelSet(Channel::Early));
         app.run(Action::UpdateAtStartToggle);
         let text = std::fs::read_to_string(&path).unwrap();
-        assert!(text.contains("update_channel=beta\nupdate_check=off\n"), "{text}");
+        assert!(text.contains("update_channel=early\nupdate_check=off\n"), "{text}");
         let mut back = App::new();
         back.state_file = Some(path.clone());
         back.restore_saved_state();
-        assert_eq!((back.ota.channel, back.ota.at_start), (Channel::Beta, false));
+        assert_eq!((back.ota.channel, back.ota.at_start), (Channel::Early, false));
         let _ = std::fs::remove_file(&path);
     }
 

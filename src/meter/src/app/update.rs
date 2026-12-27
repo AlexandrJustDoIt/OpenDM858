@@ -152,11 +152,16 @@ impl App {
             return Err(format!("{path}: no such file"));
         }
         update_file_kind(&name)?;
-        self.pending_install = Some(p.to_path_buf());
+        self.ask_install(p.to_path_buf(), name);
+        Ok(())
+    }
+
+    /// The question "Install this update?" about the update at `path`, which it calls `name`.
+    pub(super) fn ask_install(&mut self, path: std::path::PathBuf, name: String) {
+        self.pending_install = Some(path);
         // (the question is drawn under the curtain: the curtain goes)
         self.close_curtain();
         self.push_overlay(Overlay::InstallConfirm(name));
-        Ok(())
     }
 }
 

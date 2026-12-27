@@ -245,12 +245,14 @@ pub enum Action {
     UpdateChannelSet(crate::ota::Channel),
     /// Settings > Updates: the look after each start on or off.
     UpdateAtStartToggle,
-    /// The popup or Settings > Updates: the release on offer downloaded and checked, then the install question.
+    /// The popup, or Settings > Updates for the release on offer: downloaded and checked, then the install question.
     UpdateDownload,
     /// The popup: away until the next start.
     UpdateLater,
-    /// The curtain's Software pane or Settings > Updates: the popup, on the release's notes.
+    /// The curtain's Software pane or Settings > Updates: the popup, on the notes of the release on offer.
     UpdateNotes,
+    /// Updates > Older versions: the popup about one of them.
+    UpdateShow(crate::ota::Version),
     /// The popup: one of its tabs - the release, or what is new in it.
     UpdateTab(super::UpdateTab),
     /// Display > Scale: the trend's value scale.
@@ -417,6 +419,7 @@ impl Action {
                 | Action::TrendValueZoom { .. }
                 | Action::UpdateLater
                 | Action::UpdateNotes
+                | Action::UpdateShow(_)
                 | Action::UpdateTab(_)
                 | Action::KbInput(_)
                 | Action::KbDel
@@ -1036,7 +1039,6 @@ impl App {
             Action::UpdateChannelSet(c) => {
                 if c != self.ota.channel {
                     self.ota.channel = c;
-                    self.ota.found = None;
                     self.save_state();
                     self.update_check();
                 }
@@ -1048,6 +1050,7 @@ impl App {
             Action::UpdateDownload => self.update_download(),
             Action::UpdateLater => self.update_later(),
             Action::UpdateNotes => self.update_notes(),
+            Action::UpdateShow(v) => self.update_show(v),
             Action::UpdateTab(t) => self.ota.tab = t,
             Action::TrendScaleSet(scale) => {
                 self.trend.set_scale(scale);
@@ -1235,9 +1238,11 @@ impl App {
                 self.screen = Screen::Main;
             }
             Action::SettingsOpen(page) => {
-                // the networks in range, fresh each time their page opens
-                if page.sub == Some(super::settings::Sub::Wifi) && self.settings_page() != Some(page) {
-                    self.wifi_scan();
+                match page.sub {
+                    // the networks in range, fresh each time their page opens
+                    Some(super::settings::Sub::Wifi) if self.settings_page() != Some(page) => self.wifi_scan(),
+                    Some(super::settings::Sub::OlderVersions) => self.update_list(),
+                    _ => {}
                 }
                 self.open_settings(page);
                 self.screen = Screen::Main;

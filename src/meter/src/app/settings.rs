@@ -118,6 +118,8 @@ pub enum Sub {
     Wifi,
     Remote,
     Programs,
+    /// The stable versions to go back to (Updates).
+    OlderVersions,
     /// What the meter says about its processor, memory, storage and clocks (About).
     Hardware,
     /// A category of the calibration (Calibration): a function's ranges - resistance's 2-wire and 4-wire together,
@@ -146,6 +148,7 @@ impl Sub {
             Self::Wifi => "Wi-Fi".into(),
             Self::Remote => "Remote access".into(),
             Self::Programs => "Programs".into(),
+            Self::OlderVersions => "Older versions".into(),
             Self::Hardware => "Hardware".into(),
             Self::CalFunction(f) => category_name(f).into(),
             Self::CalPower => "Power".into(),
@@ -169,6 +172,7 @@ impl Sub {
             Self::Wifi => "wifi".into(),
             Self::Remote => "remote".into(),
             Self::Programs => "programs".into(),
+            Self::OlderVersions => "older".into(),
             Self::Hardware => "hardware".into(),
             Self::CalFunction(f) => category_word(f),
             Self::CalPower => "power".into(),
@@ -186,6 +190,7 @@ impl Sub {
     pub const fn section(self) -> SettingsSection {
         match self {
             Self::Wired | Self::Wifi | Self::Remote | Self::Programs => SettingsSection::Network,
+            Self::OlderVersions => SettingsSection::Updates,
             Self::Hardware => SettingsSection::About,
             Self::CalFunction(_) | Self::CalPower | Self::CalFrequency | Self::CalRange(_) | Self::Power(_) => {
                 SettingsSection::Calibration
@@ -285,7 +290,7 @@ impl Page {
                 .into_iter()
                 .find(|t| t.word().eq_ignore_ascii_case(word))
                 .map(|t| Self::sub(Sub::HelpWiring(t))),
-            Some(word) => [Sub::Wired, Sub::Wifi, Sub::Remote, Sub::Programs, Sub::Hardware]
+            Some(word) => [Sub::Wired, Sub::Wifi, Sub::Remote, Sub::Programs, Sub::OlderVersions, Sub::Hardware]
                 .into_iter()
                 .find(|s| s.word().eq_ignore_ascii_case(word) && s.section() == section)
                 .map(Self::sub),
@@ -711,6 +716,7 @@ fn groups_as_set(app: &App, page: Page) -> Vec<Group> {
         Some(Sub::Wifi) => wifi_page(app),
         Some(Sub::Remote) => remote_page(app),
         Some(Sub::Programs) => programs_page(app),
+        Some(Sub::OlderVersions) => older_versions_page(app),
         Some(Sub::Hardware) => hardware_page(app),
         Some(Sub::CalFunction(f)) => cal_category_page(app, f),
         Some(Sub::CalPower) => power_groups(app),
@@ -1987,11 +1993,10 @@ fn updates(app: &App) -> Vec<Group> {
     let mut out = Vec::new();
     let mut this = vec![fact("Installed", format!("OpenDM858 {running}"))];
     if let Some(r) = o.release() {
-        let released = super::clock::parse_date(&r.date)
-            .map_or(r.date.clone(), |(y, m, d)| super::clock::day_words(y, m, d, app.local().year));
+        let (size, released) = (super::bytes_text(r.gel.size), app.released(r));
         this.push(
             command(&format!("Version {}", r.version), "DOWNLOAD", Action::UpdateDownload)
-                .note(format!("{}, released {released}; asks before it installs", super::bytes_text(r.gel.size)))
+                .note(format!("{size}, released {released}; asks before it installs"))
                 .label("Download"),
         );
         this.push(
@@ -2001,15 +2006,8 @@ fn updates(app: &App) -> Vec<Group> {
         );
     }
     out.push(Group::titled("This meter", this));
-    let channels = crate::ota::Channel::ALL
-        .iter()
-        .map(|c| {
-            (
-                if *c == crate::ota::Channel::Rc { "RC".to_string() } else { c.name().to_string() },
-                Action::UpdateChannelSet(*c),
-            )
-        })
-        .collect();
+    let channels =
+        crate::ota::Channel::ALL.iter().map(|c| (c.name().to_string(), Action::UpdateChannelSet(*c))).collect();
     let at = crate::ota::Channel::ALL.iter().position(|c| *c == o.channel);
     out.push(Group::titled(
         "Looking for updates",
@@ -2018,6 +2016,10 @@ fn updates(app: &App) -> Vec<Group> {
             switch("Check at start", o.at_start, Action::UpdateAtStartToggle),
             command("Check now", "CHECK", Action::UpdateCheck).note(check_note(o)),
         ],
+    ));
+    out.push(Group::titled(
+        "Going back",
+        vec![link_tile("Older versions", "a stable version from before this one", "", Sub::OlderVersions)],
     ));
     let stick = app.stick().is_some();
     out.push(Group::titled(
@@ -2030,6 +2032,29 @@ fn updates(app: &App) -> Vec<Group> {
         .note("an update file on it")],
     ));
     out
+}
+
+/// The stable versions before the one running: a tile each, the newest first, to the popup about it. Until a look has
+/// found them the row that looks, which says how that went.
+fn older_versions_page(app: &App) -> Vec<Group> {
+    let rows = match app.ota.older() {
+        None => vec![command("Check now", "CHECK", Action::UpdateCheck).note(check_note(&app.ota))],
+        Some(older) if older.is_empty() => {
+            vec![Row::new("There is no older stable version", Kind::TextLine { dim: true })]
+        }
+        Some(older) => older
+            .iter()
+            .map(|r| {
+                let size = super::bytes_text(r.gel.size);
+                Row::new(
+                    &format!("Version {}", r.version),
+                    Kind::Link { value: size, action: Action::UpdateShow(r.version) },
+                )
+                .note(format!("released {}", app.released(r)))
+            })
+            .collect(),
+    };
+    vec![Group { title: None, report: None, cmd: None, rows }]
 }
 
 fn system(app: &App) -> Vec<Group> {
@@ -2260,7 +2285,7 @@ mod tests {
     fn all_pages() -> Vec<Page> {
         let mut pages: Vec<Page> = SettingsSection::ALL.iter().map(|s| Page::section(*s)).collect();
         pages.extend([Sub::Wired, Sub::Wifi, Sub::Remote, Sub::Programs].map(Page::sub));
-        pages.push(Page::sub(Sub::Hardware));
+        pages.extend([Sub::OlderVersions, Sub::Hardware].map(Page::sub));
         pages.extend(CATEGORIES.map(|f| Page::sub(Sub::CalFunction(f))));
         pages.push(Page::sub(Sub::CalPower));
         pages.push(Page::sub(Sub::CalFrequency));
@@ -2375,6 +2400,7 @@ mod tests {
         let updates = Page::section(SettingsSection::Updates);
         assert_eq!(action(updates, "Check at start"), Some(Action::UpdateAtStartToggle));
         assert_eq!(action(updates, "Check now"), Some(Action::UpdateCheck));
+        assert_eq!(action(updates, "Older versions"), Some(Action::SettingsOpen(Page::sub(Sub::OlderVersions))));
         assert_eq!(action(updates, "From the USB stick"), Some(Action::FilesOpen));
         let system = Page::section(SettingsSection::System);
         assert_eq!(action(system, "Restart"), Some(Action::PowerRestart));
@@ -2398,7 +2424,7 @@ mod tests {
         );
         assert_eq!(at, Some(0));
         let (channels, at) = options(updates, "Channel");
-        assert_eq!(channels.iter().map(|c| c.0.as_str()).collect::<Vec<_>>(), ["Stable", "RC", "Beta"]);
+        assert_eq!(channels.iter().map(|c| c.0.as_str()).collect::<Vec<_>>(), ["Stable", "Early"]);
         assert_eq!(at, Some(0));
         let (starts, _) = options(system, "Starts with");
         assert_eq!(starts[1].1, Action::BootDefaultSet(false));
