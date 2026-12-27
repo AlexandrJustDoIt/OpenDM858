@@ -4,8 +4,9 @@
 Manual 5.2, confirmed by the data sheet). A current shows 5.5 digits at every rate. This page is the one place for what
 that means: the counts behind the digits, the resolution of every range, how the read-out lays the digits out, where
 the code keeps each rule, and what has to be measured before the meter may show more.** The range table below is
-checked against the read-out by a test (`the_resolution_guide_matches_the_read_out` in `src/meter/src/app/tests.rs`): a
-change to the digits that does not change this page too fails the build, and so does the reverse.
+checked against the read-out by a test (`the_resolution_guide_matches_the_read_out` in
+`src/app/meter/src/app/tests.rs`): a change to the digits that does not change this page too fails the build, and so
+does the reverse.
 
 ## Digits and counts
 
@@ -33,7 +34,7 @@ change to the digits that does not change this page too fails the build, and so 
 The rate is selectable on DCV, DCI, ACV, ACI, 2WR and 4WR only; the other functions run at the rate the manual fixes for
 them (`Rate::fixed_for`). Capacitance reads a place more than the manual's 3.5 digits: the count behind it resolves
 finer ([Capacitance's scatter](#capacitances-scatter) below has what that place is worth). In the code the rating is
-`Rate::resolution_halves` in `src/dmm/src/settings.rs`, tested.
+`Rate::resolution_halves` in `src/app/dmm/src/settings.rs`, tested.
 
 **DC and AC current show 5.5 digits at Medium and Fast too,** a place more than their rating (`Rate::shown_halves`
 beside it; the read-out, the table below and its test follow that one). The readings are the same, written one digit
@@ -44,9 +45,9 @@ rate SCPI picks for a resolution, and the volts and the amps beside a power.
 ## Why the rate sets the digits
 
 A reading is the mean of the conversions in a window: Fast 25 ms, Medium 100 ms, Slow 400 ms
-(`src/dmm/src/core/timing.rs`; 100 and 400 ms are whole cycles of both 50 and 60 Hz, 25 ms is not). How many conversions
-that is depends on how long one takes, which the register row the function writes decides
-(`src/hal/src/dm858/timing.rs`, held to the rows by its tests):
+(`src/app/dmm/src/core/timing.rs`; 100 and 400 ms are whole cycles of both 50 and 60 Hz, 25 ms is not). How many
+conversions that is depends on how long one takes, which the register row the function writes decides
+(`src/app/hal/src/dm858/timing.rs`, held to the rows by its tests):
 
 | Function | One conversion | Per reading: Fast, Medium, Slow |
 |---|---|---|
@@ -64,7 +65,7 @@ Slow rate's 5.5 digits come from averaging - 64 DCV conversions have an eighth o
 from the long conversions of the ohm rows. Medium averages a quarter as many: one digit less, so the last place shows
 the reading and not the converter's noise. At Slow the default filter, Auto, averages on top where the stock does:
 DCI over 8 readings (3.2 s), the ohms over 16 (6.4 s), a step starting the average over (`FilterSpec::effective`,
-`src/dmm/src/core/config.rs`; measured under [At Slow with Auto](#at-slow-with-auto)).
+`src/app/dmm/src/core/config.rs`; measured under [At Slow with Auto](#at-slow-with-auto)).
 
 ## How the read-out lays the digits out
 
@@ -73,8 +74,8 @@ DCI over 8 readings (3.2 s), the ohms over 16 (6.4 s), a step starting the avera
   `  12.34`, `-  1.23`, `   0.12` - the sign and the point stay where they are whatever the reading; another range
   (autorange) moves them. A value rounding to zero has no sign.
 - **Cells:** every character is a cell at least as wide as an 8, a point shares its digit's cell
-  (`src/meter/ui/readout.slint`), and the value's size is measured on every cell an 8: the digits never shift and the
-  size changes with the range, not with the reading.
+  (`src/app/meter/ui/readout.slint`), and the value's size is measured on every cell an 8: the digits never shift and
+  the size changes with the range, not with the reading.
 - **The SI prefix is the range's** (`100 mV`, `1 kOhm`, `10 nF`), never the reading's: 50 mV on the 1 V range reads
   `0.0500 V`.
 - **Continuity** reads its 1 kOhm in ohms: `1000.0 Ohm` at 4.5 digits, so 0.1 Ohm. **Diode:** its 2 V full scale
@@ -102,15 +103,15 @@ DCI over 8 readings (3.2 s), the ohms over 16 (6.4 s), a step starting the avera
   gives the range in use and the resolution of the rate's rating (`"VOLT +1.00000000E+01,+1.00000000E-04"`).
 
 These cases are pinned by `every_range_reads_to_its_resolution`, `the_sign_and_the_point_keep_their_places_on_a_range`
-and `the_statistics_read_as_the_read_out_does` (`src/meter/src/app/tests.rs`), and the trend's by
+and `the_statistics_read_as_the_read_out_does` (`src/app/meter/src/app/tests.rs`), and the trend's by
 `the_trend_reads_in_the_read_out_s_prefix_while_its_values_fit` and `the_marks_share_one_set_of_decimals`
-(`src/meter/src/ui/scale.rs`).
+(`src/app/meter/src/ui/scale.rs`).
 
 ## Every range's digits
 
 The full scale of each range as the read-out shows it (Ohm for the ohm sign, u for micro):
 
-<!-- resolution table: checked against the read-out by src/meter/src/app/tests.rs -->
+<!-- resolution table: checked against the read-out by src/app/meter/src/app/tests.rs -->
 | Function | Range | Slow | Medium, Fast |
 |---|---|---|---|
 | DCV | 100 mV | `100.000 mV` | `100.00 mV` |
@@ -173,10 +174,10 @@ in `Rate::resolution_halves`), the meter has to show, for every range it affects
    400 ms, where the chip's own specification is 2 counts of 50,000.
 2. **The same digit everywhere on the range:** linearity across the range within a count of the new resolution,
    against a reference (the Fluke, `docs/dm858-reference-measurements.md`), and the calibration tables
-   (`kernel/sunxi/caldata`, interpolated) fine enough not to step.
+   (`src/kernel/sunxi/caldata`, interpolated) fine enough not to step.
 3. **Stability over the reading:** drift within the window and from reading to reading below a count - warm-up
-   (`src/dmm/src/warmup.rs`), the chopper (DCV's row runs AD1 unchopped, the ohm and DCI rows chopped), the reference's
-   70 ppm per degree.
+   (`src/app/dmm/src/warmup.rs`), the chopper (DCV's row runs AD1 unchopped, the ohm and DCI rows chopped), the
+   reference's 70 ppm per degree.
 
 Ways to get there, each to be measured, not assumed: a longer window or the filter (white noise falls with the square
 root of the conversions averaged, until drift takes over - the Allan deviation of a long run shows where); AD1's own
@@ -419,15 +420,15 @@ and the stock's:
 
 | What | Where |
 |---|---|
-| The rating per rate and function | `Rate::resolution_halves`, `Rate::fixed_for` - `src/dmm/src/settings.rs` |
-| The digits the read-out shows | `Rate::shown_halves` - `src/dmm/src/settings.rs` |
-| Full scales, overrange, the converter's ceiling | `src/hal/src/dm858/range.rs` |
-| Places, resolution, prefix, sign, counters | `places`, `Places`, `read_parts`, `range_decimals`, `fixed`, `counter_places`, `range_prefix` - `src/meter/src/app/text.rs` |
-| The statistics, the axis prefix, the cursor | `push_trend` - `src/meter/src/ui/bind/charts.rs`, through `App::places` |
-| How SCPI writes a number, `CONF?` | `nr3`, `reading` - `src/dmm/src/scpi/format.rs`; `conf_text`, `resolution` - `src/dmm/src/scpi/model.rs` |
-| The cells and the value's size | `Digits`, `Value` - `src/meter/ui/readout.slint`; the shape in `src/meter/src/ui/bind/reading.rs` |
-| Conversion periods | `src/hal/src/dm858/timing.rs` |
-| Rate windows | `src/dmm/src/core/timing.rs` |
+| The rating per rate and function | `Rate::resolution_halves`, `Rate::fixed_for` - `src/app/dmm/src/settings.rs` |
+| The digits the read-out shows | `Rate::shown_halves` - `src/app/dmm/src/settings.rs` |
+| Full scales, overrange, the converter's ceiling | `src/app/hal/src/dm858/range.rs` |
+| Places, resolution, prefix, sign, counters | `places`, `Places`, `read_parts`, `range_decimals`, `fixed`, `counter_places`, `range_prefix` - `src/app/meter/src/app/text.rs` |
+| The statistics, the axis prefix, the cursor | `push_trend` - `src/app/meter/src/ui/bind/charts.rs`, through `App::places` |
+| How SCPI writes a number, `CONF?` | `nr3`, `reading` - `src/app/dmm/src/scpi/format.rs`; `conf_text`, `resolution` - `src/app/dmm/src/scpi/model.rs` |
+| The cells and the value's size | `Digits`, `Value` - `src/app/meter/ui/readout.slint`; the shape in `src/app/meter/src/ui/bind/reading.rs` |
+| Conversion periods | `src/app/hal/src/dm858/timing.rs` |
+| Rate windows | `src/app/dmm/src/core/timing.rs` |
 
 ## Still open
 

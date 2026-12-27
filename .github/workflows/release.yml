@@ -1,4 +1,4 @@
-# A release: for a tag v* on main every file of it is built from the tagged commit (kernel/sunxi/release.sh) and
+# A release: for a tag v* on main every file of it is built from the tagged commit (src/kernel/sunxi/release.sh) and
 # published at once - the meters are offered it on their next look. The app, the kernel and the loader are built side
 # by side, each on a machine of its own, as none needs another; the last job packs them. No tests run here: they are
 # started by hand on develop before (ci.yml; docs/dm858-build.md, Version and releases). Run by hand on a branch
@@ -18,11 +18,11 @@ jobs:
       matrix:
         include:
           - part: app
-            path: target/armv7-unknown-linux-musleabihf/release/opendm858
+            path: src/app/target/armv7-unknown-linux-musleabihf/release/opendm858
           - part: kernel
-            path: kernel/sunxi/out/base
+            path: src/kernel/sunxi/out/base
           - part: loader
-            path: kernel/sunxi/uboot/out
+            path: src/kernel/sunxi/uboot/out
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -41,13 +41,13 @@ jobs:
             identical | behind) ;;
             *) echo "tag $GITHUB_REF_NAME is not on main ($at): a release is a commit of main"; exit 1 ;;
           esac
-      # The tag is the version the meter shows - `v0.0.3` for src/meter/Cargo.toml 0.0.3 - and the notes are that
+      # The tag is the version the meter shows - `v0.0.3` for src/app/meter/Cargo.toml 0.0.3 - and the notes are that
       # version's: the GitHub release, About and the meter's What's new cannot drift apart.
-      - name: The tag is the version in src/meter/Cargo.toml, and docs/ReleasePreview.md its notes
+      - name: The tag is the version in src/app/meter/Cargo.toml, and docs/ReleasePreview.md its notes
         if: github.ref_type == 'tag'
         run: |
-          v=$(sed -n 's/^version = "\(.*\)"/\1/p' src/meter/Cargo.toml | head -1)
-          [ "v$v" = "$GITHUB_REF_NAME" ] || { echo "tag $GITHUB_REF_NAME does not match src/meter/Cargo.toml version $v"; exit 1; }
+          v=$(sed -n 's/^version = "\(.*\)"/\1/p' src/app/meter/Cargo.toml | head -1)
+          [ "v$v" = "$GITHUB_REF_NAME" ] || { echo "tag $GITHUB_REF_NAME does not match src/app/meter/Cargo.toml version $v"; exit 1; }
           t=$(head -1 docs/ReleasePreview.md)
           [ "$t" = "# OpenDM858 $v" ] || { echo "docs/ReleasePreview.md starts \"$t\", not \"# OpenDM858 $v\""; exit 1; }
       - name: The ARM GCC (the app's C; rustup installs the pinned Rust, and Docker is on the runner)
@@ -56,7 +56,7 @@ jobs:
           sudo apt-get update -q
           sudo apt-get install -y --no-install-recommends gcc-arm-linux-gnueabihf libc6-dev-armhf-cross
       - name: The part
-        run: sh kernel/sunxi/release.sh ${{ matrix.part }}
+        run: sh src/kernel/sunxi/release.sh ${{ matrix.part }}
       - uses: actions/upload-artifact@v7
         with:
           name: part-${{ matrix.part }}
@@ -77,22 +77,22 @@ jobs:
       - uses: actions/download-artifact@v8
         with:
           name: part-app
-          path: target/armv7-unknown-linux-musleabihf/release
+          path: src/app/target/armv7-unknown-linux-musleabihf/release
       - uses: actions/download-artifact@v8
         with:
           name: part-kernel
-          path: kernel/sunxi/out/base
+          path: src/kernel/sunxi/out/base
       - uses: actions/download-artifact@v8
         with:
           name: part-loader
-          path: kernel/sunxi/uboot/out
+          path: src/kernel/sunxi/uboot/out
       - name: Every file of the release
-        run: sh kernel/sunxi/release.sh files
+        run: sh src/kernel/sunxi/release.sh files
       - name: The files, as a download of this run
         uses: actions/upload-artifact@v7
         with:
           name: release-files
-          path: kernel/sunxi/out/release/
+          path: src/kernel/sunxi/out/release/
           if-no-files-found: error
       # A release made by hand for the tag keeps its text and gets these files; otherwise the release is made here:
       # titled by its version, the notes below the title of docs/ReleasePreview.md, a pre-release for an early version.
@@ -103,11 +103,11 @@ jobs:
         run: |
           tag=$GITHUB_REF_NAME
           if gh release view "$tag" >/dev/null 2>&1; then
-            gh release upload "$tag" kernel/sunxi/out/release/* --clobber
+            gh release upload "$tag" src/kernel/sunxi/out/release/* --clobber
           else
             pre=
             case "$tag" in *-*) pre=--prerelease ;; esac
             tail -n +2 docs/ReleasePreview.md > "$RUNNER_TEMP/notes.md"
-            gh release create "$tag" kernel/sunxi/out/release/* --verify-tag --title "OpenDM858 ${tag#v}" \
+            gh release create "$tag" src/kernel/sunxi/out/release/* --verify-tag --title "OpenDM858 ${tag#v}" \
               --notes-file "$RUNNER_TEMP/notes.md" $pre
           fi

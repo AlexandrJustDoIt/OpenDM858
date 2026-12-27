@@ -1,12 +1,12 @@
 # The screen's design
 
-`demo/` is the meter's screen as a live page: the design the firmware's UI (`src/meter/ui`) is built from, on a
+`demo/` is the meter's screen as a live page: the design the firmware's UI (`src/app/meter/ui`) is built from, on a
 simulated meter. It is where a change to the screen is tried, looked at and agreed before it is built in Slint, and
 where the next screens are drawn first.
 
 ## Running it
 
-From the repository's root (the page takes its fonts from `src/meter/ui/fonts`):
+From the repository's root (the page takes its fonts from `src/app/meter/ui/fonts`):
 
 ```sh
 python3 -m http.server 8858 --bind 127.0.0.1
@@ -39,7 +39,7 @@ then open <http://127.0.0.1:8858/design/demo/>. Nothing is installed and nothing
 | `live.js` | the loop: fills the screen's hooks every frame, draws the charts, handles the buttons, the curtain and the gestures |
 | `qr.js` | the QR code of the curtain's Network pane |
 | `cal.js` | the settings' Calibration section: each range's values with the factory's points and the user's measurements, the popup that measures one, power's steps, the export |
-| `caldata.js` | the factory calibration it shows: the points of the files in `kernel/sunxi/caldata` (made by the snippet below) |
+| `caldata.js` | the factory calibration it shows: the points of the files in `src/kernel/sunxi/caldata` (made by the snippet below) |
 | `usens.js` | the user's sensors: their pages, the curve, a point's popup |
 | `helpdraw.js` | Help's circuits for current and power |
 | `files.js` | the USB stick's files: the list, its order, a file's menu |
@@ -60,8 +60,8 @@ then open <http://127.0.0.1:8858/design/demo/>. Nothing is installed and nothing
 
 ## The demo and the firmware
 
-The firmware's themes are these palettes: `src/meter/src/theme.rs` holds the same table, and its tests compare the two
-and hold every pair that must be read to a contrast. A colour changed here is changed there in the same commit.
+The firmware's themes are these palettes: `src/app/meter/src/theme.rs` holds the same table, and its tests compare the
+two and hold every pair that must be read to a contrast. A colour changed here is changed there in the same commit.
 
 The numbers are the firmware's own, not the demo's. The simulated meter is there to move the screen; how a reading
 is rounded, which places it has and what its specification is come from the measurement core (`docs/resolution.md`,
@@ -77,7 +77,7 @@ is rounded, which places it has and what its specification is come from the meas
 
 ## The calibration data
 
-`demo/caldata.js` holds the points of `kernel/sunxi/caldata/cali_*_*.cal` (records of 24 bytes: u32 function, u32
+`demo/caldata.js` holds the points of `src/kernel/sunxi/caldata/cali_*_*.cal` (records of 24 bytes: u32 function, u32
 range, f64 count, f64 reference, little-endian). From the repository's root
 
 ```sh
@@ -85,7 +85,7 @@ python3 - <<'EOF'
 import glob, json, os, re, struct
 out = {}
 numbers = lambda p: re.findall(r"\d+", os.path.basename(p))
-for p in sorted(glob.glob("kernel/sunxi/caldata/cali_*_*.cal"), key=lambda p: [int(x) for x in numbers(p)]):
+for p in sorted(glob.glob("src/kernel/sunxi/caldata/cali_*_*.cal"), key=lambda p: [int(x) for x in numbers(p)]):
     f, r = numbers(p)
     b = open(p, "rb").read()
     points = (struct.unpack_from("<IIdd", b, o)[2:] for o in range(0, len(b) - 23, 24))

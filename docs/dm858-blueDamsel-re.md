@@ -1,8 +1,8 @@
 # DM858: how the stock's `blueDamsel` picks the HY3131's row and the relay byte
 
 A static analysis of the stock's measurement daemon: how it chooses and patches the HY3131's configuration and the 595's
-byte for a function and a range. It is the record behind `src/hal/src/dm858/stock_config.rs`, which computes the same
-rows from the same tables. What OpenDM858 writes in the end: the bytes in [dm858-595-map.md](dm858-595-map.md), the
+byte for a function and a range. It is the record behind `src/app/hal/src/dm858/stock_config.rs`, which computes the
+same rows from the same tables. What OpenDM858 writes in the end: the bytes in [dm858-595-map.md](dm858-595-map.md), the
 functions in [dm858-hy3131.md](dm858-hy3131.md#how-each-function-is-measured); what each relay switches, followed on an
 opened board: [components/FrontEnd.md](components/FrontEnd.md). What the analysis leaves open is in
 [section 9](#9-open).

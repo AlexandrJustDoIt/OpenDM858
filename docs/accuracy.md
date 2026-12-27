@@ -5,8 +5,8 @@ to the reading on show. The figure is not measured. It is a limit, not an uncert
 states no coverage probability or distribution - so its terms add up as limits do, linearly. This page is the one
 place for the tables, the conditions they hold under, what the firmware adds to them and where it shows no figure at
 all.** The table below is checked against the
-code by a test (`the_accuracy_guide_matches_the_code` in `src/dmm/src/accuracy.rs`): a change to a figure that does not
-change this page too fails the build, and so does the reverse.
+code by a test (`the_accuracy_guide_matches_the_code` in `src/app/dmm/src/accuracy.rs`): a change to a figure that does
+not change this page too fails the build, and so does the reverse.
 
 ## The source and its conditions
 
@@ -130,7 +130,7 @@ Medium and `+ 20 counts` at Fast.
 
 The figure is shown only while the specification can hold. It gives way to a word, in the warning colour, when
 
-- the meter is still warming up (`Warmup`, `src/dmm/src/warmup.rs`: the front end's temperature is still drifting,
+- the meter is still warming up (`Warmup`, `src/app/dmm/src/warmup.rs`: the front end's temperature is still drifting,
   [below](#the-warm-up)),
 - a DC volts range from 10 V up or DC current was switched to within about 2 s, and the input filter's tail may still
   hold a few counts of the input before (`Status::SETTLING`,
@@ -190,8 +190,8 @@ of a wrong verdict matters ([ui.md](ui.md), The limit test).
 
 ## Where the code is
 
-- The tables and the arithmetic: `src/dmm/src/accuracy.rs` (`spec`, `limit`, `rate_counts`), with figures worked
+- The tables and the arithmetic: `src/app/dmm/src/accuracy.rs` (`spec`, `limit`, `rate_counts`), with figures worked
   by hand in its tests.
-- One count of a range at a rate: `ranges::resolution` in `src/dmm/src/core/ranges.rs`.
+- One count of a range at a rate: `ranges::resolution` in `src/app/dmm/src/core/ranges.rs`.
 - The model, which decides the DC voltage line and the top current and capacitance ranges:
-  `src/hal/src/dm858/model.rs`.
+  `src/app/hal/src/dm858/model.rs`.

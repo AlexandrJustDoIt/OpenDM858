@@ -12,7 +12,7 @@
 </defs>
 <rect x="0.5" y="0.5" width="999" height="731" rx="10" fill="#ffffff" stroke="#d0d7de"/>
 <text x="24.0" y="34.0" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="17" font-weight="700" fill="#1f2328" text-anchor="start">DM858 boot layout: the recovery slot, where each part goes in RAM, and where it grows</text>
-<text x="24.0" y="54.0" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" font-weight="normal" fill="#57606a" text-anchor="start">The addresses are fixed (kernel/sunxi/layout.env) and drawn to scale, 4.6 px per MiB, except the long stretch below U-Boot.</text>
+<text x="24.0" y="54.0" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" font-weight="normal" fill="#57606a" text-anchor="start">The addresses are fixed (src/kernel/sunxi/layout.env) and drawn to scale, 4.6 px per MiB, except the long stretch below U-Boot.</text>
 <text x="24.0" y="70.0" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" font-weight="normal" fill="#57606a" text-anchor="start">The sizes change with every build and are not drawn: each part starts at its address and grows up.</text>
 <text x="575.0" y="92.0" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12.5" font-weight="700" fill="#1f2328" text-anchor="middle">RAM</text>
 <rect x="500.0" y="104.0" width="150.0" height="36.8" rx="3" fill="#ffe1e1" stroke="#cf222e" stroke-width="1.2"/>

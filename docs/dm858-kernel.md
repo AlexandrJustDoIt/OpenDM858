@@ -2,9 +2,9 @@
 
 The DM858 runs an **Allwinner A40i-H**, a part of the R40 family (`sun8i`, four Cortex-A7, ARMv7), with 2 GiB of DDR3.
 Rigol's own system on it is Android 7.1.1 on Allwinner's 3.10 kernel, started by Allwinner's boot0 and U-Boot.
-OpenDM858 runs **mainline Linux 6.12** from kernel.org with a small set of patches. It is built in `kernel/sunxi/`, and
-[the README there](../kernel/sunxi/README.md) has the commands. This page describes the board as the kernel sees it, and
-where each fact comes from.
+OpenDM858 runs **mainline Linux 6.12** from kernel.org with a small set of patches. It is built in `src/kernel/sunxi/`,
+and [the README there](../src/kernel/sunxi/README.md) has the commands. This page describes the board as the kernel sees
+it, and where each fact comes from.
 
 The SoC's registers, clocks, DMA request lines and pins are in the R40 User Manual (revision 1.0):
 [docs/datasheet/Allwinner_R40_User_Manual_V1.0.pdf](datasheet/Allwinner_R40_User_Manual_V1.0.pdf). What the DM858 uses
@@ -16,7 +16,7 @@ cpufreq built but not scaling, in [components/CPUFreq.md](components/CPUFreq.md)
 Allwinner's own kernel for this chip is 3.10 with Android's patches, and nobody maintains it. Mainline supports the R40
 well: the SoC itself (`arch/arm/mach-sunxi`, `sun8i-r40.dtsi`), the eMMC, the UARTs, the EMAC, USB, the display engine,
 the thermal sensors and the watchdog. What it lacks for this board is small enough for patches on top, in
-`kernel/sunxi/patches/`:
+`src/kernel/sunxi/patches/`:
 
 | Patches | For |
 |---|---|
@@ -29,17 +29,17 @@ the thermal sensors and the watchdog. What it lacks for this board is small enou
 | `0019` | Motorcomm's YT8512 PHY negotiates again after its set-up (that driver is not in the build, see [Still open](#still-open)) |
 | `0023` | the DRAM controller's bus gate stays on, as on the stock, so its registers read true |
 
-`kernel/sunxi/modules/` holds the modules built beside the kernel: `ord_gpio_ctl` (the beeper, behind the stock's device
-and its ioctls) and `rtw88` and `rtw89` (Realtek's Wi-Fi drivers of a newer kernel).
+`src/kernel/sunxi/modules/` holds the modules built beside the kernel: `ord_gpio_ctl` (the beeper, behind the stock's
+device and its ioctls) and `rtw88` and `rtw89` (Realtek's Wi-Fi drivers of a newer kernel).
 
 U-Boot follows the same decision: mainline, with a falcon SPL that starts Linux by itself
-([kernel/sunxi/uboot/README.md](../kernel/sunxi/uboot/README.md), [dm858-boot.md](dm858-boot.md)).
+([src/kernel/sunxi/uboot/README.md](../src/kernel/sunxi/uboot/README.md), [dm858-boot.md](dm858-boot.md)).
 
 ## The board
 
-`kernel/sunxi/dts/sun8i-r40-rigol-dm858.dts` describes the board on top of the SoC's `sun8i-r40.dtsi`, and its comments
-give the reason for each value. The evidence is the stock system: its kernel log, its debugfs and registers, read on a
-running meter, and its device tree. The stock calls the board `sun8iw11p1`.
+`src/kernel/sunxi/dts/sun8i-r40-rigol-dm858.dts` describes the board on top of the SoC's `sun8i-r40.dtsi`, and its
+comments give the reason for each value. The evidence is the stock system: its kernel log, its debugfs and registers,
+read on a running meter, and its device tree. The stock calls the board `sun8iw11p1`.
 
 | Part | Where | What shows it on the stock |
 |---|---|---|
@@ -104,7 +104,7 @@ SoC's own RTC: [components/RTC.md](components/RTC.md).
 
 Cold junction: TI's TMP275 ([its datasheet](datasheet/TI_TMP275_Datasheet_SBOS363F_EN.pdf)) on I2C4 at `0x48`, the
 thermocouples' cold junction beside the input jacks. The stock daemon reads it through `/dev/i2c-4` (`CTempDrv`), and so
-does ours, finding the bus under `1c2c000.i2c` (`src/hal/src/dm858/tmp275.rs`).
+does ours, finding the bus under `1c2c000.i2c` (`src/app/hal/src/dm858/tmp275.rs`).
 
 Pin cells: the stock's pio node has `#gpio-cells = 6`, so the first cell is the port (0 = PA, 1 = PB, ... 8 = PI).
 
@@ -129,8 +129,8 @@ with the wrong gate-in-panel map. Details are in [dm858-display.md](dm858-displa
 ## Kernel configuration
 
 `sunxi_defconfig` is the base. It enables the SoC, the eMMC, the UARTs, DRM, the watchdog, thermal, GPIO, SPI, the PMIC,
-ext4, VFAT, the initramfs and devtmpfs. `kernel/sunxi/config.fragment` adds what is missing, with the reason beside each
-option:
+ext4, VFAT, the initramfs and devtmpfs. `src/kernel/sunxi/config.fragment` adds what is missing, with the reason beside
+each option:
 
 - USB storage (with the SCSI core it needs), and the drivers of USB Wi-Fi sticks and Ethernet adapters,
 - the display path as modules, the R40's PWM, and the framebuffer console that shows the boot messages on the panel,
@@ -177,4 +177,4 @@ device as under the stock. An adapter keeps its own MAC, and gets another addres
   duplex. Motorcomm's driver is not in the build (`CONFIG_MOTORCOMM_PHY`), so patch `0019`, which changes that driver,
   does nothing there.
 - **The DRAM controller's timing and PHY values** differ from the stock's
-  ([kernel/sunxi/uboot/README.md](../kernel/sunxi/uboot/README.md)).
+  ([src/kernel/sunxi/uboot/README.md](../src/kernel/sunxi/uboot/README.md)).

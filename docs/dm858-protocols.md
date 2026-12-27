@@ -1,7 +1,7 @@
 # DM858 protocols, recovered from the stock app
 
 Source: the decompiled `BlueDamsel` APK (smali), and captures on the meter where the text says so. Guesses and open
-questions are marked. OpenDM858's side of it is in `src/hal/src/dm858/` and `src/dmm/`.
+questions are marked. OpenDM858's side of it is in `src/app/hal/src/dm858/` and `src/app/dmm/`.
 
 ## 1. App ↔ hardware daemon (Android-local TCP)
 
@@ -125,7 +125,7 @@ running, the MCU's own switch-off stands.
 
 Confirmed on the unit: `RESTART` (`FA 03 03 00 6C AF`) power-cycles the whole meter at once - the power is gone
 0.3 s after the frame - and it starts again; `DOWN` (`FA 03 01 00 7A AF`) switches it off into standby (power key
-red), and one press starts it. OpenDM858's shutdown sends them (`kernel/sunxi/meter-power.sh`) last: after the app
+red), and one press starts it. OpenDM858's shutdown sends them (`src/kernel/sunxi/meter-power.sh`) last: after the app
 has stopped, the network is released (Wi-Fi leaves its access point, every link goes down) and everything is on the
 eMMC and the USB sticks, which are unmounted.
 
@@ -151,8 +151,8 @@ eMMC and the USB sticks, which are unmounted.
 | resistance | 0: 100 Ω, 1: 1 kΩ, 2: 10 kΩ, 3: 100 kΩ, 4: 1 MΩ, 5: 10 MΩ, 6: 100 MΩ |
 
 Capacitance, continuity, diode, period, frequency and sensor also have range indices in the protocol, but the app's
-tables for them were not recovered. OpenDM858's own tables (`src/hal/src/dm858/range.rs`) are the User Manual's and the
-data sheet's: resistance ends at 50 MΩ there (the same range: its calibration file goes to 100 MΩ,
+tables for them were not recovered. OpenDM858's own tables (`src/app/hal/src/dm858/range.rs`) are the User Manual's and
+the data sheet's: resistance ends at 50 MΩ there (the same range: its calibration file goes to 100 MΩ,
 [dm858-hy3131.md](dm858-hy3131.md#calibration-files-and-the-decode)), and DC volts have no 750 V.
 
 ### Rate

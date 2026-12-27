@@ -131,7 +131,7 @@ The manual has the [limits of the instrument, and how to measure safely][safety]
 The meter's program links [Slint](https://slint.dev), which an embedded device may use under the GPLv3. The `opendm858`
 binary as built is therefore distributed under the GPLv3, which GPL-2.0-or-later allows. The fonts in it are Roboto
 (Apache License 2.0), DSEG7 Classic and OpenDM858 Segments (both SIL Open Font License 1.1). Their licences are in
-[src/meter/ui/fonts](src/meter/ui/fonts/).
+[src/app/meter/ui/fonts](src/app/meter/ui/fonts/).
 
 [architecture]: https://github.com/AlexandrJustDoIt/OpenDM858/wiki/Architecture
 [boots]: https://github.com/AlexandrJustDoIt/OpenDM858/wiki/Choosing-what-boots
