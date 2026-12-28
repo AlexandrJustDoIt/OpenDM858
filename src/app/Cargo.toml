@@ -38,10 +38,11 @@ unsafe_op_in_unsafe_fn = "warn"
 undocumented_unsafe_blocks = "warn"
 
 # The release build - the app on the meter (`--target armv7-unknown-linux-musleabihf`): one codegen unit with LTO,
-# no unwinding, no debug info.
+# no unwinding, no debug info, no symbol table: a crash names its file and line without them.
 [profile.release]
 opt-level = 3
 lto = true
 codegen-units = 1
 panic = "abort"
 debug = false
+strip = true
