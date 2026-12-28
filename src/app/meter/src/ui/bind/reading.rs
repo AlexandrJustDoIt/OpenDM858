@@ -206,12 +206,8 @@ pub(super) fn push_bar(ui: &MainWindow, app: &App, scale: &VecModel<BarLabel>, x
     let g = ui.global::<UiMeter>();
     let func = app.meter.settings().function;
     // every frame the core's newest conversion (a contact between overloads kept, continuity's lowest - core/bar.rs),
-    // on the range it was taken on; before one, the newest reading
-    let reading = app.newest.as_ref().or(app.last.as_ref()).filter(|r| r.function == func);
-    let sample = match app.bar.filter(|b| b.function == func) {
-        Some(b) => Some((b.value, b.overload, b.range)),
-        None => reading.map(|r| (r.raw, r.overload, if let Range::Index(i) = r.range { i } else { 0 })),
-    };
+    // on the range it was taken on
+    let sample = app.bar.filter(|b| b.function == func).map(|b| (b.value, b.overload, b.range));
     let fs = |range: u8| match func {
         Function::Cont => 1000.0,
         Function::Diode => 2.0,
@@ -314,8 +310,9 @@ pub(super) fn push_bar(ui: &MainWindow, app: &App, scale: &VecModel<BarLabel>, x
             .into(),
         }
     };
-    let (mut l, mut h) = (mark(lo, app.meter.limits().on), mark(hi, app.meter.limits().on));
-    if app.meter.limits().on && l.beyond != 0 && l.beyond == h.beyond {
+    let on = app.limits_on_bar();
+    let (mut l, mut h) = (mark(lo, on), mark(hi, on));
+    if on && l.beyond != 0 && l.beyond == h.beyond {
         l.shown = false;
         h.text = if h.beyond > 0 {
             format!("{} \u{2013} {} \u{203a}", name(lo), name(hi))

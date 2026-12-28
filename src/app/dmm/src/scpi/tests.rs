@@ -500,6 +500,88 @@ fn statistics_of_the_acquisition() {
     assert!(all[1] >= 0.0);
 }
 
+/// A setting's query answers MIN, MAX and DEF with what the setting is after them.
+#[test]
+fn a_query_tells_what_min_max_and_def_are() {
+    let mut wrong = Vec::new();
+    for (lang, table) in
+        [(Language::Truevolt, super::truevolt::table()), (Language::Hp34401a, super::hp34401a::table())]
+    {
+        for e in table.entries().iter().filter(|e| e.set.is_some() && e.query.is_some() && e.params.contains("MIN")) {
+            // its path without the nodes that may be left out
+            let mut path = String::new();
+            let mut left_out = 0;
+            for c in e.pattern.text().chars() {
+                match c {
+                    '[' => left_out += 1,
+                    ']' => left_out -= 1,
+                    c if left_out == 0 => path.push(c),
+                    _ => {}
+                }
+            }
+            for word in ["MIN", "MAX", "DEF"].iter().filter(|w| e.params.contains(**w)) {
+                let mut r = Rig::new(lang);
+                let told = r.q(&format!("{path}? {word}"));
+                r.cmd(&format!("{path} {word}"));
+                let set = r.q(&format!("{path}?"));
+                if told != set {
+                    wrong.push(format!("{path} {word}: told {told}, set {set}"));
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// The limits and the null take any value the function reads, in the reading's unit: a frequency's, not its volts';
+/// power's watts, not its amps.
+#[test]
+fn limits_and_nulls_take_what_the_function_reads() {
+    for (conf, null, value) in [
+        ("CONF:FREQ", "FREQ:NULL:VAL", "+5.00000000E+04"),
+        ("CONF:POW", "POW:NULL:VAL", "+2.50000000E+02"),
+        ("CONF:VOLT", "VOLT:NULL:VAL", "+1.00000000E+03"),
+    ] {
+        let mut r = Rig::new(Language::Truevolt);
+        r.cmd(conf);
+        for setting in ["CALC:LIM:UPP", "CALC:LIM:LOW", null] {
+            r.cmd(&format!("{setting} {value}"));
+            assert_eq!(r.q(&format!("{setting}?")), value, "{conf}, {setting}");
+        }
+        assert_eq!(r.errors(1), [0; 0], "{conf}");
+    }
+}
+
+/// A Truevolt's current terminals are the 10 A range here: 10 takes it, 3 leaves it for AUTO and any other range alone.
+#[test]
+fn the_ten_amp_terminals_are_the_ten_amp_range() {
+    let mut r = Rig::new(Language::Truevolt);
+    r.cmd("CONF:CURR 1");
+    assert_eq!(r.q("CURR:TERM?"), "+3");
+    r.cmd("CURR:TERM 3");
+    assert_eq!((r.num("CURR:RANG?"), r.q("CURR:RANG:AUTO?")), (1.0, "0".to_string()));
+    r.cmd("CURR:TERM 10");
+    assert_eq!((r.q("CURR:TERM?"), r.num("CURR:RANG?")), ("+10".to_string(), 10.0));
+    r.cmd("CURR:TERM 3");
+    assert_eq!((r.q("CURR:TERM?"), r.q("CURR:RANG:AUTO?")), ("+3".to_string(), "1".to_string()));
+    assert_eq!(r.errors(1), [0; 0]);
+}
+
+/// Decibels have no side, so an overload's are high whatever the level, as on the screen; the secondary value is the
+/// volts they are of.
+#[test]
+fn an_overload_and_the_secondary_value_in_decibels() {
+    let mut r = Rig::with_input(Language::Truevolt, 0.2);
+    r.cmd("CONF:VOLT 0.1;:CALC:SCAL:FUNC DB;:CALC:SCAL ON");
+    assert_eq!(r.q("READ?"), "+9.90000000E+37");
+    assert_eq!(r.q("DATA:LAST?"), "+9.90000000E+37 DB");
+    r.cmd("CONF:VOLT 1;:VOLT:SEC \"CALC:DATA\";:CALC:SCAL ON");
+    let level = r.num("READ?");
+    assert!((level + 11.76).abs() < 0.05, "{level}");
+    let volts = r.num("DATA2?");
+    assert!((volts - 0.2).abs() < 1e-3, "{volts}");
+}
+
 #[test]
 fn decibels() {
     let mut r = Rig::with_input(Language::Truevolt, 1.0);
@@ -735,6 +817,14 @@ fn a_users_sensor_has_its_own_unit() {
     r.cmd("UNIT:TEMP F");
     assert!((r.num("READ?") - v).abs() < 1e-3, "no temperature: not converted");
     assert!(r.q("DATA:LAST?").ends_with(" bar"));
+    // nor its null value, on or off
+    for (state, unit, want) in [("ON", "K", v - 2.0), ("OFF", "F", v)] {
+        r.cmd("TEMP:NULL:VAL 2");
+        r.cmd(&format!("TEMP:NULL {state}"));
+        r.cmd(&format!("UNIT:TEMP {unit}"));
+        assert_eq!(r.num("TEMP:NULL:VAL?"), 2.0, "{state}");
+        assert!((r.num("READ?") - want).abs() < 1e-3, "{state}");
+    }
     r.cmd("TEMP:TRAN:USER:UNIT kg");
     assert_eq!(r.errors(1), vec![code::UNDEFINED_HEADER], "the meter's own setting: a query only");
     // a thermocouple again: its readings are temperatures, and the unit names none

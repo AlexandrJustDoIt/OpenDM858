@@ -98,9 +98,11 @@ the keys'. A button is 34 px high on the rail and 44 px in the content, and take
   the period beside a frequency, the frequency beside a period - and a tap makes it the reading. The
   limit test is a tab of the section (below); the rail has no TRIGGER
   (RUN, SINGLE and HOLD are there; the panel's TRIG key takes one reading, as SINGLE does). Across the card's foot
-  the bar graph: continuous, from zero to the newest conversion, the limits as lines on it. Its scale runs to where
+  the bar graph: continuous, from zero to the newest conversion, the limits as lines on it - none while dB or dBm is
+  on, as its scale stays in volts and they are decibels. Its scale runs to where
   the range overloads; those of DC volts to 10 V and AC volts to 1 V run on to the 140 % they show when set by hand,
-  that last part in the track's darker shade and the fill orange there. On an overload the whole track is red - and for
+  that last part in the track's darker shade and the fill orange there. On an overload the whole track is red, as
+  wherever the reading has no number (Sense HI open, an input that keeps moving) - and for
   300 ms after a conversion with peaks over its range, so the conversions between a clipped swing's peaks, which
   look sound and are not, never show. The power functions' scale is in watts, to where their amps overload at the
   volts' 40 V; DC power's from the centre. A frequency and a period
@@ -179,6 +181,10 @@ The section's Limits tab (`LimitsView` in `section.slint`, `bind::push_limits`),
 - *The test and its limits* at the right: the rows Settings > Measurement has (`settings::limit_rows`), without their
   lines of explanation, each centred on its row of digits. They are the settings' own components and their taps go
   through the same tables while the settings are shut; the keyboard opens over the screen and goes back to the tab.
+  The limits are typed and shown in the unit of the value they judge (`keyboard::limit_units`): the function's, a
+  user's sensor's own, decibels while dB or dBm is on. They go to a fifth past the function's largest reading
+  (`core::ranges::limit_to`), below zero for DC and, as REL's difference goes either way, for any function while REL is
+  on.
 
 The decision rule is simple acceptance (ILAC G8:09/2019, a guard band of zero): the verdict is PASS when the reading
 as the read-out shows it - REL's reference taken off, in dB while dB is on - lies within the limits, both included, and

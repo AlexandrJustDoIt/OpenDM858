@@ -603,8 +603,8 @@ impl Binding {
             g.set_card_band(card_band);
         }
         // the limits' row over the bar while the limit test is on: without it the bar (and its band) moves up
-        if g.get_bar_labels() != app.meter.limits().on {
-            g.set_bar_labels(app.meter.limits().on);
+        if g.get_bar_labels() != app.limits_on_bar() {
+            g.set_bar_labels(app.limits_on_bar());
         }
         let px = |v: f32| v.round() as i32;
         let band =

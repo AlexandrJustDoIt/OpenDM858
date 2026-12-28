@@ -51,8 +51,15 @@ impl App {
         }
     }
 
-    /// One frame of each active read-out.
+    /// One frame of each active read-out, the bar's conversion with it. The live loop takes the two apart, as its bar
+    /// follows the conversions and not the frames.
     pub fn measure(&mut self) {
+        self.measure_readings();
+        self.take_bar();
+    }
+
+    /// One frame of each active read-out, but for the bar.
+    pub fn measure_readings(&mut self) {
         self.frames += 1;
         self.clock.tick();
         // what a program changed, once its burst of changes is over

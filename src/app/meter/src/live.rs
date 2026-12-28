@@ -130,7 +130,7 @@ pub(super) fn live(display: bool, input: Option<&str>, function: Option<&str>, h
     }
     let mut busy_drawn = None; // the busy pattern's step last drawn
     loop {
-        app.measure();
+        app.measure_readings();
         let mut user = false;
 
         // touch input (poll frequently for responsiveness): every finger's steps since the last turn, together

@@ -349,10 +349,10 @@ pub struct Settings {
 impl Settings {
     /// The unit readings are in: the function's, a temperature's in the unit chosen.
     pub fn unit(&self) -> crate::reading::Unit {
-        if self.function == Function::Sensor {
-            self.temp_unit.unit()
-        } else {
-            self.function.unit()
+        match (self.function, self.sensor_type) {
+            (Function::Sensor, opendm858_hal::dm858::sensor::SensorType::User) => crate::reading::Unit::None,
+            (Function::Sensor, _) => self.temp_unit.unit(),
+            _ => self.function.unit(),
         }
     }
 }

@@ -939,6 +939,34 @@ mod tests {
         assert_eq!(app.limit.parts.total(), 0);
     }
 
+    /// The limits and the value they judge are drawn only where they belong: in decibels they are not on the bar, whose
+    /// scale is volts, and an overload, which nothing judges, is nowhere on the ruler.
+    #[test]
+    fn the_limits_are_drawn_on_their_own_scale_only() {
+        use crate::app::Section;
+        use opendm858_dmm::Calculation;
+        let (mut v, mut app) = (view(), App::new());
+        app.set_input(0.5);
+        app.run(Action::Range(1));
+        app.run(Action::Section(Section::Limits));
+        app.run(Action::LimitToggle);
+        // what the frame says: the limits on the bar, the row of their values over it, the needle or an arrow
+        let mut shown = |app: &mut App| {
+            (0..12).for_each(|_| app.measure());
+            v.render(app);
+            let g = v.ui.global::<Meter>();
+            let r = g.get_limit_ruler();
+            ((g.get_bar_lo().shown, g.get_bar_hi().shown, g.get_bar_labels()), (r.needle_on, r.pin))
+        };
+        assert_eq!(shown(&mut app), ((true, true, true), (true, 0)), "0.5 V between 0 V and 1 V");
+        app.run(Action::Calc(Calculation::Dbm));
+        assert_eq!(shown(&mut app), ((false, false, false), (false, -1)), "-3.8 dBm under 0 dBm to 1 dBm");
+        assert!(app.bar.is_some_and(|b| (b.value - 0.5).abs() < 0.01), "the bar in volts still: {:?}", app.bar);
+        app.run(Action::Calc(Calculation::None));
+        app.run(Action::Range(0));
+        assert_eq!(shown(&mut app), ((true, true, true), (false, 0)), "over the 100 mV range");
+    }
+
     /// The statistics, grouped: where the readings are, how far they spread, how they came. The readings' own values
     /// carry a figure space for the place more the average and the deviation have; under the highest and the lowest
     /// when they came; the readings left out only while there are any.

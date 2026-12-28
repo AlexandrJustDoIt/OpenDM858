@@ -54,7 +54,6 @@ pub fn bench(mut app: App) {
             app.set_input(0.022345 + i as f64 * 0.0011);
         }
         app.measure();
-        app.take_bar();
         for (part, c) in super::bind::Part::ALL.into_iter().zip(&mut cost) {
             let t = Instant::now();
             view.binding.push_part(&view.ui, &app, part);

@@ -54,6 +54,20 @@ pub fn reading_overload_at(f: Function, r: u8) -> f64 {
     }
 }
 
+/// The most a limit or a null of `f` takes, either way (with REL on a limit is a difference): a fifth past its largest
+/// reading. A user's sensor reads in a unit of its own: any number.
+pub fn limit_to(f: Function) -> f64 {
+    let most = match f {
+        Function::Freq => 1e6,
+        Function::Period => 1.0,
+        Function::Cont => 1000.0,
+        Function::Diode => 2.0,
+        Function::Sensor => 1e9,
+        _ => reading_full_scale(f, auto_top(f)),
+    };
+    1.2 * most
+}
+
 /// The reading above which range `r` overloads. Continuity, diode and sensor have no range table and the counters'
 /// range is the input amplitude, not the reading: none of them has an overload point on the reading, the front end
 /// flags theirs.

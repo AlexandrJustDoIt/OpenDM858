@@ -162,6 +162,16 @@ fn query_word(a: &Args) -> Result<Option<Num>> {
     }
 }
 
+/// The query of a number that a setting takes from `min` to `max`: `now`, or what MIN, MAX and DEF stand for.
+pub fn number(a: &Args, min: f64, max: f64, def: f64, now: f64) -> Result<Reply> {
+    text(format::nr3(match query_word(a)? {
+        Some(Num::Min) => min,
+        Some(Num::Max) => max,
+        Some(Num::Def) => def,
+        _ => now,
+    }))
+}
+
 /// `<function>:RANGe` and its query.
 fn range_cmds(t: &mut Table<Handler>, f: Function, path: &str) {
     t.add(

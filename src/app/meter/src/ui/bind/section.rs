@@ -249,7 +249,8 @@ pub(super) fn push_limits(ui: &MainWindow, app: &App, b: &Binding, wr: &Writer) 
     let g = ui.global::<UiMeter>();
     let text = |d: f64| format!("{} {}", wr.text(d), wr.unit);
     let (lo, hi) = (app.meter.limits().lo, app.meter.limits().hi);
-    let judged = app.newest.as_ref().map(|r| r.raw - r.rel.unwrap_or(0.0)).filter(|v| v.is_finite());
+    let value = app.newest.as_ref().filter(|r| !r.overload);
+    let judged = value.map(|r| r.raw - r.rel.unwrap_or(0.0)).filter(|v| v.is_finite());
     let (word, why) = match (app.meter.limits().on, app.limit.pass, judged) {
         (false, ..) => ("Off", "The readings are not judged".to_string()),
         (true, None, _) => ("\u{2014}", "No reading to judge".to_string()),

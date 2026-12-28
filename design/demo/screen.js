@@ -759,7 +759,7 @@ function kbSpec(key) {
   switch (key) {
     case 'cont': { const units = ['k\u03a9', '\u03a9', 'm\u03a9'];
       return { kind: 'si', name: 'Beeps below', units, min: 0, max: 1000, hint: `${siAuto(0, units)} to ${siAuto(1000, units)}`, cur: c.cont, set: q => { c.cont = q; } }; }
-    case 'limlo': case 'limhi': { const w = key === 'limlo' ? 'lo' : 'hi', neg = ['dcv', 'dci', 'temp'].includes(sim.fn), top = 1.2 * Math.max(...sim.f().ranges.map(x => x[0]));
+    case 'limlo': case 'limhi': { const w = key === 'limlo' ? 'lo' : 'hi', neg = ['dcv', 'dci', 'dcw', 'temp'].includes(sim.fn) || sim.rel, top = 1.2 * Math.max(...sim.f().ranges.map(x => x[0]));
       const units = SI_UNITS[base] || [r[1]];
       const cur = (c.lims[sim.fn] || {})[w] || { v: sim.limits()[w], u: siUnit(sim.limits()[w], units) };
       return { kind: 'si', name: `${w === 'lo' ? 'Low' : 'High'} limit, ${sim.f().long}`, units, min: neg ? -top : 0, max: top, neg, hint: `${siAuto(neg ? -top : 0, units)} to ${siAuto(top, units)}`, cur,

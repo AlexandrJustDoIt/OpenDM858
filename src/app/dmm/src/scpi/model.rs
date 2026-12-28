@@ -16,6 +16,7 @@ use std::collections::BTreeSet;
 
 use crate::core::acquire::Setup;
 use crate::core::instrument::Snapshot;
+use crate::core::math::Quantity;
 use crate::core::memory::Span;
 use crate::core::reading::Reading;
 use crate::core::trigger::{Source, TriggerModel};
@@ -512,7 +513,8 @@ pub fn rel_of(s: &Snapshot) -> f64 {
 pub fn answered(s: &Snapshot, r: &Reading) -> f64 {
     let coded = format::reading_value(r.value, r.status);
     if coded != r.value {
-        return coded;
+        // (decibels have no side: an overload's are high, whatever the level)
+        return if s.setup.quantity == Quantity::Measured { coded } else { coded.abs() };
     }
     r.value - rel_of(s)
 }
@@ -529,13 +531,14 @@ impl Model {
 
     /// The present function's settings follow the meter: what the panel or the core changed shows in a query.
     pub fn sync(&mut self, s: &Snapshot) {
-        // the temperature unit changed (UNIT:TEMP, or the panel): the Sensor function's null value, a temperature,
-        // follows it
+        // the temperature unit changed (UNIT:TEMP, or the panel): the Sensor function's null value, a temperature but
+        // for a user's sensor's, follows it
         if s.setup.temp_unit != self.temp_unit {
-            let was = self.temp_unit;
-            let e = self.fun_mut(Function::Sensor);
-            e.null_value = s.setup.temp_unit.from(was, e.null_value);
-            self.temp_unit = s.setup.temp_unit;
+            let was = std::mem::replace(&mut self.temp_unit, s.setup.temp_unit);
+            if s.setup.sensor != opendm858_hal::dm858::sensor::SensorType::User {
+                let e = self.fun_mut(Function::Sensor);
+                e.null_value = s.setup.temp_unit.from(was, e.null_value);
+            }
         }
         let e = self.fun_mut(s.setup.function);
         e.range = s.setup.range;

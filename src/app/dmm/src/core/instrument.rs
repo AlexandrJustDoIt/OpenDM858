@@ -169,6 +169,8 @@ pub struct Snapshot {
     /// the count the last reading's block decoded from, before the filter and the quantity
     /// (`Acquisition::last_count`)
     pub count: Option<f64>,
+    /// the last reading's value before the quantity: the volts its decibels are of
+    pub measured: f64,
 }
 
 /// The instrument on a converter `C`: the acquisition and everything that follows from its readings (see the module).
@@ -342,7 +344,8 @@ impl<C: Converter> Instrument<C> {
             }
             Command::TempUnit(u) if u == s.temp_unit => {}
             Command::TempUnit(u) => {
-                let measuring = s.function == Function::Sensor;
+                // (a user's sensor reads in its own unit)
+                let measuring = s.function == Function::Sensor && s.sensor != SensorType::User;
                 if measuring {
                     self.reference = self.reference.map(|r| u.from(s.temp_unit, r));
                 }
@@ -535,7 +538,7 @@ impl<C: Converter> Instrument<C> {
             }
             let held = self.peaks_held.is_some_and(|(f, r, until)| f == s.function && r == range && now < until);
             // (a power conversion's range is its amps': they are what overloads it, as the readings judge it)
-            let open = c.flags.intersects(ConvFlags::SATURATED | ConvFlags::OVERLOAD | ConvFlags::RANGE_UP)
+            let open = self.acq.no_value(&c)
                 || held
                 || !c.value.is_finite()
                 || past(s.function, range, super::acquire::judged_of(c.value, c.power));
@@ -607,6 +610,7 @@ impl<C: Converter> Instrument<C> {
             die: self.acq.die(),
             sensor_raw: self.acq.sensor_raw(),
             count: self.acq.last_count(),
+            measured: self.acq.measured(),
             beep: self.beeper.is_on(),
         }
     }
@@ -807,6 +811,34 @@ mod tests {
         s.apply(Command::Range(Range::Index(1))).unwrap();
         s.advance(5 * S).unwrap();
         assert!(s.instrument().bar().take().is_some_and(|b| b.overload), "9.6 mA on the 1 mA range");
+    }
+
+    /// The bar has no value where the readings have none: Sense HI open, and a range set by hand whose current the
+    /// front end took off its shunt, still off it just under the range's end.
+    #[test]
+    fn the_bar_has_no_value_where_the_reading_has_none() {
+        let mut s = stepper(Profile::Dm858, 4);
+        // some time on, whether a reading and the bar of a frame have a value
+        let values = |s: &mut Stepper<SimConverter>| {
+            s.advance(10 * S).unwrap();
+            let _ = s.instrument().bar().take();
+            let r = *s.advance(S).unwrap().last().expect("a reading");
+            (r.is_measurement(), !s.instrument().bar().take().expect("a conversion").overload)
+        };
+        s.apply(Command::Function(Function::DcPower)).unwrap();
+        s.apply(Command::PowerSense(true)).unwrap();
+        input(&mut s, Function::Dcv, 5.0);
+        input(&mut s, Function::Dci, 0.05);
+        assert_eq!(values(&mut s), (true, true), "50 mA at 5 V");
+        s.instrument().acquisition().front_end().remote().set_sense_open(true);
+        assert_eq!(values(&mut s), (false, false), "Sense HI open");
+        s.apply(Command::Function(Function::Dci)).unwrap();
+        s.apply(Command::Range(Range::Index(3))).unwrap();
+        assert_eq!(values(&mut s), (true, true), "50 mA on the 100 mA range");
+        input(&mut s, Function::Dci, 0.15);
+        assert_eq!(values(&mut s), (false, false), "150 mA, through the 1 A range's shunt");
+        input(&mut s, Function::Dci, 0.118);
+        assert_eq!(values(&mut s), (false, false), "118 mA, still through that");
     }
 
     #[test]
@@ -1101,6 +1133,32 @@ mod tests {
         input(&mut s, Function::Dci, 30.0);
         s.advance(5 * S).unwrap();
         assert!(s.snapshot().last.unwrap().status.contains(Status::OVERLOAD));
+    }
+
+    /// A user's sensor reads in its own unit: the temperatures' leaves its readings and REL's reference as they are.
+    #[test]
+    fn the_temperature_unit_is_not_a_users_sensors() {
+        use crate::core::curve::{Shape, UnitText, UserCurve};
+        let mut s = stepper(Profile::Ideal, 1);
+        s.apply(Command::Function(Function::Sensor)).unwrap();
+        let p = s.snapshot().setup.sensor_params;
+        let p = SensorParams { user_input: Function::Dci, user_unit: UnitText::new("bar"), ..p };
+        s.apply(Command::SensorParams(p)).unwrap();
+        s.apply(Command::Sensor(SensorType::User)).unwrap();
+        let c = UserCurve::new(Function::Dci, &[(0.004, 0.0), (0.020, 10.0)], Shape::Lines).unwrap();
+        s.apply(Command::UserCurve(Some(std::sync::Arc::new(c)))).unwrap();
+        s.apply(Command::Reference(Some(1.0))).unwrap();
+        s.apply(Command::Rel(true)).unwrap();
+        input(&mut s, Function::Dci, 0.012);
+        s.advance(3 * S).unwrap();
+        let was = s.snapshot();
+        assert!((was.shown - 4.0).abs() < 1e-3, "5 bar, 1 bar above it: {}", was.shown);
+        s.apply(Command::TempUnit(TempUnit::F)).unwrap();
+        let now = s.snapshot();
+        assert_eq!((now.reference, now.stats.n()), (Some(1.0), was.stats.n()), "the readings go on");
+        s.advance(S).unwrap();
+        let now = s.snapshot();
+        assert!((now.shown - 4.0).abs() < 1e-3, "{}", now.shown);
     }
 
     /// The Sensor function measures a thermistor in 2-wire ohms and a diode in the diode function, as the stock does:

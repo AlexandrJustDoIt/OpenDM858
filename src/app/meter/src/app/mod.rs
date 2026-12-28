@@ -366,6 +366,12 @@ impl App {
         use opendm858_dmm::Function;
         self.bar_on || matches!(self.meter.settings().function, Function::Freq | Function::Period)
     }
+
+    /// The bar graph shows the limits: while the test is on, but in decibels - its scale is the volts'.
+    pub fn limits_on_bar(&self) -> bool {
+        use opendm858_dmm::Calculation;
+        self.meter.limits().on && !matches!(self.meter.calculation(), Calculation::Db | Calculation::Dbm)
+    }
 }
 
 /// What a control a program's REMOTE locks says when it is touched.
@@ -415,13 +421,14 @@ impl App {
 impl App {
     /// The unit temperatures are read and shown in (the settings' Unit, SCPI's UNIT:TEMP). The core reads in it from
     /// now on and starts the readings again; the limits, temperatures while the Sensor function is on, keep their
-    /// meaning in it.
+    /// meaning in it. A user's sensor reads in its own unit: nothing of it changes.
     pub fn set_temp_unit(&mut self, u: opendm858_dmm::settings::TempUnit) {
-        let was = self.meter.settings().temp_unit;
+        let s = self.meter.settings();
+        let was = s.temp_unit;
         if u == was {
             return;
         }
-        if self.meter.settings().function == opendm858_dmm::settings::Function::Sensor {
+        if s.function == Function::Sensor && s.sensor_type != SensorType::User {
             let l = self.meter.limits();
             self.meter.set_limits(opendm858_dmm::core::limits::Limits {
                 lo: u.from(was, l.lo),
@@ -741,7 +748,7 @@ impl App {
         }
         self.curtain_touched = self.clock.now();
         self.poll_net();
-        self.measure();
+        self.measure_readings();
     }
 
     /// Wi-Fi's signal, in dBm, when it is known (a script's, or the system's).

@@ -772,6 +772,7 @@ fn ac_volts_wait_for_an_unsteady_input() {
     let r = go(&mut rig, 4 * S);
     assert!(!r.is_empty() && r.iter().all(|r| r.status.contains(Status::UNSTEADY | Status::OVERLOAD)), "{r:?}");
     assert!(r[0].t_ns >= asked + 3 * S);
+    assert!(rig.acq.last_block().iter().all(|c| rig.acq.no_value(c)), "nor has the bar graph a value");
     rig.acq.front_end_mut().unsteady = false;
     go(&mut rig, S / 4);
     assert!(go(&mut rig, S).iter().all(|r| r.is_measurement() && (r.value - 5.0).abs() < 1e-9));
