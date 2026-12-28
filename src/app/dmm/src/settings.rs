@@ -97,24 +97,6 @@ impl Function {
         }
     }
 
-    /// Front-panel key that selects the function directly (the `2ND`/`SHIFT` variants are handled by the UI).
-    pub const fn panel_key(self) -> u8 {
-        use opendm858_hal::dm858::panel::key;
-        match self {
-            Self::Dcv => key::DCV,
-            Self::Acv => key::ACV,
-            Self::Dci => key::DCI,
-            Self::Aci => key::ACI,
-            Self::Ohm2 => key::TWO_WIRE,
-            Self::Cap => key::CAP,
-            Self::Freq => key::FREQ,
-            Self::Cont => key::CONT,
-            // Four-wire, diode, period and sensor are shifted keys; the caller has to send SHIFT first. The stock has
-            // no power: no key of its own either.
-            Self::Ohm4 | Self::Diode | Self::Period | Self::Sensor | Self::DcPower | Self::AcPower => key::SECOND,
-        }
-    }
-
     /// Unit of the reading (the Sensor function's in Celsius: [`Settings::unit`] has the unit it reads in).
     pub const fn unit(self) -> crate::reading::Unit {
         use crate::reading::Unit;

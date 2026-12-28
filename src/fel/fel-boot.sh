@@ -92,8 +92,8 @@ fi
 # (src/docker.sh), so a new base or a new line rebuilds it.
 . "$src/docker.sh"
 fel_dir="$here/out/sunxi-fel"
-fel_image=$(opendm858_fel_image) || exit 1
 if [ ! -x "$fel_dir/sunxi-fel" ]; then
+	fel_image=$(opendm858_fel_image) || exit 1
 	echo "building sunxi-fel ..." >&2
 	mkdir -p "$fel_dir"
 	docker run --rm -e OUT_OWNER="$(id -u):$(id -g)" -v "$fel_dir:/out" "$fel_image" sh -c '

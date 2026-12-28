@@ -189,7 +189,6 @@ pub enum KbValue {
     Text(String),
 }
 
-/// The keys of the pads: a function key's width of the screen's grid, and a pad's key height.
 /// A number pad's keys, 100 x 72 px, and its parts: the title row 24 px, the box that shows what is typed 64 px, CANCEL
 /// and OK 52 px. It stands on the screen's centre, wherever it opens from.
 const KEY_W: f32 = 100.0;

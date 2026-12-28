@@ -3,7 +3,7 @@
 
 //! The calibration the meter reads by: the one place every function's corrections come from. A meter's is an
 //! [`InForce`], which the app changes and the front end decodes by.
-//! - A range's points ([`InForce::in_use`], [`in_use_by`]): the factory's - the stock's files
+//! - A range's points ([`in_use_by`]): the factory's - the stock's files
 //!   `cali_{function}_{range}.cal`, read once and never written - with the user's edits in them: points of the user's
 //!   in the place of the factory's or beside them, and factory points the user left out. Its scale stays the
 //!   factory's: the file's largest reference is the range's full scale, so a point past it (130 mV on 100 mV) adds a
@@ -519,8 +519,9 @@ fn crystal_ppb_of(points: &[Point]) -> Option<i64> {
 /// The factory's files as the folder they come from holds them (`cali*`: the points and the stock's own records of
 /// its calibration), for the export to copy as they are; none where there is no such folder.
 pub fn factory_files() -> Vec<PathBuf> {
-    let Some(dir) = bases().find(|b| b.join("cali_0_0.cal").is_file()) else { return Vec::new() };
-    let mut files: Vec<PathBuf> = std::fs::read_dir(&dir)
+    let first = read_file(0, 0).map(|(_, path)| PathBuf::from(path));
+    let Some(dir) = first.as_deref().and_then(Path::parent) else { return Vec::new() };
+    let mut files: Vec<PathBuf> = std::fs::read_dir(dir)
         .into_iter()
         .flatten()
         .flatten()
@@ -596,11 +597,6 @@ impl InForce {
         Arc::clone(&self.0.user.read().unwrap_or_else(|e| e.into_inner()))
     }
 
-    /// The points `function`'s and `range`'s file reads by now: the factory's, with the user's edits in them.
-    pub fn in_use(&self, function: u8, range: u8) -> Option<InUse> {
-        in_use_by(function, range, &self.user())
-    }
-
     /// The crystal as the meter found it without the user (the app's timebase): timed against NTP, kept from an
     /// earlier timing, or the factory's; the user's own figure, where there is one, still goes first.
     pub fn set_crystal_auto(&self, ppb: i64, source: CrystalSource) {
@@ -644,12 +640,12 @@ pub struct InUse {
 }
 
 /// The points `function`'s and `range`'s file reads by with the user's calibration `cal`: the factory's, with the
-/// user's edits in them ([`InForce::in_use`] for the meter's).
+/// user's edits in them. `None` without the file, and where the edits leave fewer than the two points a line needs.
 pub fn in_use_by(function: u8, range: u8, cal: &UserCal) -> Option<InUse> {
     let (factory, path) = factory(function, range)?;
     let full = full_of(&factory);
     let (points, own, mine) = pick(&factory, function, range, cal);
-    Some(InUse { points, own, path, full, mine })
+    (points.len() >= 2).then_some(InUse { points, own, path, full, mine })
 }
 
 /// The file a configuration reads by: none for those without one of their own (frequency and period are counts against

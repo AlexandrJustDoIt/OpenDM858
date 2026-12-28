@@ -65,8 +65,9 @@ pub struct Ota {
     /// what the last look found: every release with an update, the newest version first; `None` before one
     list: Option<Vec<Release>>,
     pub busy: Busy,
-    /// the last look's or download's failure
+    /// the last look's failure, and the popup's download's
     pub error: Option<String>,
+    failed: Option<String>,
     /// where the releases are asked for, and where a download lands
     pub api: String,
     pub dir: PathBuf,
@@ -94,6 +95,7 @@ impl Default for Ota {
             list: None,
             busy: Busy::Idle,
             error: None,
+            failed: None,
             api: ota::api(),
             dir: PathBuf::from(ota::DIR),
             asked: false,
@@ -171,7 +173,7 @@ impl App {
         } else {
             facts.push(("Channel", o.channel.name().to_string()));
         }
-        if let Some(e) = &o.error {
+        if let Some(e) = &o.failed {
             note = format!("Download failed: {e}");
         }
         let downloading = if let Busy::Downloading(v, done, total) = o.busy {
@@ -212,7 +214,9 @@ impl App {
         while let Ok(ev) = self.ota.rx.try_recv() {
             match ev {
                 Event::Checked(got) => {
-                    self.ota.busy = Busy::Idle;
+                    if self.ota.busy == Busy::Checking {
+                        self.ota.busy = Busy::Idle;
+                    }
                     let asked = std::mem::take(&mut self.ota.asked);
                     match got {
                         Ok(list) => self.ota_found(list, asked),
@@ -236,7 +240,7 @@ impl App {
                         Err(e) => {
                             warn!("update download: {e}");
                             self.toast = format!("Update: {e}");
-                            self.ota.error = Some(e);
+                            self.ota.failed = Some(e);
                         }
                     }
                 }
@@ -256,7 +260,7 @@ impl App {
         self.close_update();
         self.ota.tab = tab;
         // (a failure from before it is no longer its news)
-        self.ota.error = None;
+        self.ota.failed = None;
         self.push_overlay(Overlay::Update(v));
     }
 
@@ -335,14 +339,14 @@ impl App {
     /// the "Install this update?" question.
     pub(super) fn update_download(&mut self) {
         let Some(r) = self.update_shown().or_else(|| self.ota.release()).cloned() else { return };
-        if self.ota.busy != Busy::Idle {
+        if matches!(self.ota.busy, Busy::Downloading(..)) {
             return;
         }
         if self.ota.api.is_empty() {
-            self.ota.error = Some(OFFLINE.into());
+            self.ota.failed = Some(OFFLINE.into());
             return;
         }
-        self.ota.error = None;
+        self.ota.failed = None;
         self.ota.busy = Busy::Downloading(r.version, 0, r.gel.size);
         let (dir, tx) = (self.ota.dir.clone(), self.ota.tx.clone());
         std::thread::spawn(move || {
@@ -638,6 +642,34 @@ mod tests {
         assert_eq!(std::fs::read(app.pending_install.as_deref().unwrap()).unwrap(), body);
         app.run(Action::BrowseCancel);
         assert_eq!(app.overlay_words(), "settings:updates/older");
+        let _ = std::fs::remove_dir_all(&app.ota.dir);
+    }
+
+    /// A look and a download are two things: a look that fails is no failed download, and one under way keeps nobody
+    /// from downloading a version of the last list, nor does its answer end that download.
+    #[test]
+    fn a_look_does_not_get_in_the_way_of_a_download() {
+        let mut app = App::new();
+        app.ota.api = "http://127.0.0.1:9".into();
+        app.ota.dir = std::env::temp_dir().join(format!("opendm858-ota-look-{}", std::process::id()));
+        // (nobody listens at its address)
+        let list = || vec![release("9.0.0", "http://127.0.0.1:9/x", 9_400_000, [0; 32])];
+        app.ota_found(list(), true);
+        app.poll_ota();
+        app.ota.busy = Busy::Checking;
+        app.ota.tx.send(Event::Checked(Err("no connection".into()))).unwrap();
+        app.poll_ota();
+        assert!(app.update_words().unwrap().note.starts_with("DOWNLOAD fetches it"), "{:?}", app.update_words());
+        app.ota.busy = Busy::Checking;
+        app.update_download();
+        assert!(app.update_words().unwrap().downloading);
+        app.ota.tx.send(Event::Checked(Ok(list()))).unwrap();
+        while app.ota.failed.is_none() {
+            assert!(matches!(app.ota.busy, Busy::Downloading(..)), "{:?}", app.ota.busy);
+            std::thread::sleep(Duration::from_millis(1));
+            app.poll_ota();
+        }
+        assert!(app.update_words().unwrap().note.starts_with("Download failed: "));
         let _ = std::fs::remove_dir_all(&app.ota.dir);
     }
 

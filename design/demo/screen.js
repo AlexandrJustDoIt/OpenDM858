@@ -825,7 +825,7 @@ function dayText(t, { time = true, weekday = false } = {}) {
 const whenText = t => dayText(t);
 const countText = n => `${n} item${n === 1 ? '' : 's'}`;
 // an update file: the meter installs it (its name tells, as the firmware's update_file_kind does)
-const isUpdate = n => /\.(gel|tar\.gz)$/i.test(n) && !/backup|stock-loader|^dm858-/i.test(n);
+const isUpdate = n => /\.gel$/i.test(n) && !/backup|stock-loader|^dm858-/i.test(n);
 // what a folder holds, all the way down (its DELETE says so)
 const deepCount = d => d.kids.reduce((n, k) => n + 1 + (k.dir ? deepCount(k) : 0), 0);
 

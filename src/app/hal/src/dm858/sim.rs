@@ -50,6 +50,8 @@ pub const SIM_POWER_ZEROS: [f64; 7] = [12.0, 25.0, 60.0, 147.0, 2_206.0, 174.0, 
 pub const SIM_POWER_VOLTS_ZERO: f64 = 240.0;
 /// The calibration id the simulator reports: its values need none.
 const SIM_CAL: u32 = 0x5157;
+/// The duty cycle of the counter input's signal, %.
+const DUTY: f64 = 50.0;
 /// How long a die probe pauses the simulated converter.
 pub const PROBE_NS: u64 = 150 * MS;
 
@@ -269,7 +271,6 @@ pub struct SimConverter {
     /// frequency's and period's signal: a sine of so many volts RMS, and what the front end makes of it
     level: f64,
     level_seen: counter::Input,
-    duty: f64,
     hum: Option<Hum>,
     noise: f64,
     /// every this many conversions one is PEAKS_OVER (0: none)
@@ -322,7 +323,6 @@ impl SimConverter {
             cold_junction: 25.0,
             level: 0.05,
             level_seen: counter::Input::new(0),
-            duty: 50.0,
             hum: None,
             noise: 0.0,
             peaks_every: 0,
@@ -439,11 +439,6 @@ impl SimConverter {
     /// gate takes it when it starts.
     pub fn set_level(&mut self, volts: f64) {
         self.level = volts;
-    }
-
-    /// The counter input's duty cycle in percent.
-    pub fn set_duty(&mut self, pct: f64) {
-        self.duty = pct;
     }
 
     /// Mains hum on the DC voltage input; set it before measuring (it applies to all time).
@@ -677,7 +672,7 @@ impl SimConverter {
                     let looks = !done && t == look_at;
                     let ticks = (n / hz * SYSCLK_HZ as f64).round().max(1.0);
                     let gate = if done {
-                        let high = (ticks * self.duty / 100.0) as u32;
+                        let high = (ticks * DUTY / 100.0) as u32;
                         counter::Gate::Done(Count { cycles: n as u32, high, ticks: ticks as u32 })
                     } else if self.level_seen.is_new() {
                         counter::Gate::Void
@@ -770,7 +765,7 @@ impl SimConverter {
                     value: g.value,
                     code: 0,
                     flags,
-                    aux: g.hz.map(|_| self.duty as f32),
+                    aux: g.hz.map(|_| DUTY as f32),
                     power: None,
                     peak: None,
                     count: self.count_of(g.value),

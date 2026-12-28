@@ -80,12 +80,11 @@ mod tests {
             let (inside, edge) = cell(col, 4);
             assert!(inside > 40 && !edge, "the SENSOR symbol {col} of row 4: {inside} px of ink, on the edge: {edge}");
         }
-        // the file list's column head arrow (up), and the calendar's arrow back
-        for col in [8, 9] {
+        // the file list's column head arrow (up), the calendar's arrow back, the limits' ruler's two
+        for col in [8, 9, 10, 11] {
             let (inside, edge) = cell(col, 4);
             assert!(inside > 8 && !edge, "icon {col} of row 4: {inside} px of ink, on the edge: {edge}");
         }
-        assert_eq!(cell(10, 4).0, 0);
         // the power menu's two, 48 x 48 in the last row (from y 160)
         let big = |col: u32| {
             let at = |x: u32, y: u32| px.as_slice()[((160 + y) * 576 + col * 48 + x) as usize].a;
@@ -149,6 +148,18 @@ mod tests {
         look(&mut app, "a limit test that passes");
         app.meter.set_limits(opendm858_dmm::core::limits::Limits { lo: 2.0, hi: 3.0, ..app.meter.limits() });
         look(&mut app, "a limit test that fails");
+        // every tab under the readings; the limits' with the reading past either end of its ruler
+        for section in crate::app::Section::ALL {
+            app.run(Action::Section(section));
+            look(&mut app, &format!("the tab {section:?}"));
+        }
+        app.run(Action::Section(crate::app::Section::Limits));
+        for (input, end) in [(-100.0, "left"), (100.0, "right")] {
+            app.set_input(input);
+            look(&mut app, &format!("the limits, the reading past the {end} end"));
+        }
+        app.set_input(0.5);
+        app.run(Action::Section(crate::app::Section::Trend));
         app.network.pin(Some("192.0.2.10"), Some(("lab-net", "192.0.2.11", Some(-62))));
         app.network.wifi_networks = crate::net::fake_networks();
         let pages = SettingsSection::ALL

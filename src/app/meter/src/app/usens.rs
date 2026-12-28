@@ -824,7 +824,7 @@ impl super::App {
             armed: p.armed,
             ok: p.can_ok(s),
             amps,
-            wiring: (s.input != Function::Dci).then(|| topic.wiring()),
+            wiring: topic.wiring(),
             fields,
             name: s.name.clone(),
         })

@@ -11,7 +11,7 @@ expect calc NONE
 key diode
 expect function DIODE
 key up
-expect toast no range table
+expect toast has no ranges
 key cont
 key rate
 expect toast rate is fixed

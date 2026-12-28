@@ -265,7 +265,7 @@ changes in the middle of a gate is shown once as the mix of both.
 
 - **Who sets the fields.** `structFuncConfig`'s `+4`, `+16` and `+20` (but for AC, 5.4) and the flag at `+92` of
   `CRIGOL_ADC` come from the callers (`FunctionManage`, `FM_UpdateConfig`), which were not traced. They matter in the
-  index shift of types 2 and 3 (`range == cfg[+4]`: the next row) and in the patches of R22, R29 and R33. `ui_to_stock`
+  index shift of types 2 and 3 (`range == cfg[+4]`: the next row) and in the patches of R22, R29 and R33. `stock_input`
   in `stock_config.rs` says what OpenDM858 sets for each.
 - **The bytes of types 3, 7 and 8** differ from what the stock was seen to write ([section
   4](#4-595-byte-selection-tbh1-cfg_type--cfg24-range--r4--cfg12)): either TBH1 is misread there, or something else

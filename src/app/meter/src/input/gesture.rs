@@ -356,7 +356,6 @@ mod tests {
         out.iter().filter_map(|o| if let Out::Chart(c) = o { Some(*c) } else { None }).collect()
     }
 
-    /// The span steps a gesture's outputs add up to.
     /// The last zoom of the span: the distances it was taken from and to, and the midpoint's column.
     fn last_zoom(out: &[Out]) -> Option<(f32, f32, i32)> {
         chart(out).iter().rev().find_map(|c| {

@@ -53,8 +53,7 @@ pub enum ListKind {
 }
 
 impl ListKind {
-    /// It may be opened from the settings or the curtain (and then stays over them), rather than from the rail
-    /// alone. The sensor types are both: the rail's range button in the Sensor function, and Measurement.
+    /// It is opened from the settings or the curtain (and stays over them), not from the rail.
     pub fn in_menu(self) -> bool {
         matches!(
             self,

@@ -62,26 +62,6 @@ impl WireFunction {
     pub const fn is_power(self) -> bool {
         matches!(self, Self::DcPower | Self::AcPower)
     }
-
-    pub const fn from_u8(v: u8) -> Option<Self> {
-        Some(match v {
-            0 => Self::Dcv,
-            1 => Self::Acv,
-            2 => Self::Dci,
-            3 => Self::Aci,
-            4 => Self::Ohm2,
-            5 => Self::Ohm4,
-            6 => Self::Cap,
-            7 => Self::Cont,
-            8 => Self::Diode,
-            9 => Self::Period,
-            10 => Self::Freq,
-            11 => Self::Sensor,
-            12 => Self::DcPower,
-            13 => Self::AcPower,
-            _ => return None,
-        })
-    }
 }
 
 /// Sample rate as the stock protocol numbers it (`RATE_S/M/F`).
@@ -435,8 +415,6 @@ impl ConvFlags {
     pub const EXTRAPOLATED: ConvFlags = ConvFlags(1 << 3);
     /// The front end's own overload, for the functions without a range table (continuity, diode, sensor).
     pub const OVERLOAD: ConvFlags = ConvFlags(1 << 4);
-    /// The same code as the conversion before: a steady input, or a new conversion a phase tracker could not tell.
-    pub const SAME_CODE: ConvFlags = ConvFlags(1 << 5);
     /// DC volts on 100 mV: since the conversion before, the input's peaks reached where the range's x10 amplifier
     /// clips - the HY3131's comparator on its output saw them (stock_hw::peaks_seen) - so the value may be wrong. AC
     /// volts, AC current and power's amps: AD2's samples reached its rail.
@@ -898,14 +876,6 @@ pub mod spidev {
         /// HY3131 `RIGOL_ADC_AcqData`: read acquisition data (cmd 0x00).
         pub fn acq_data(&self, out: &mut [u8]) -> Result<(), FrontEndError> {
             self.read_data(0x00, out)
-        }
-
-        /// HY3131 `RIGOL_ADC_WriteAcc` (cmd 0x30).
-        pub fn write_acc(&self, value: u8) -> Result<(), FrontEndError> {
-            let mut acc = [0u8; 1];
-            self.read_data(0x30, &mut acc)?;
-            let merged = (acc[0] & 0x80) | (value & 0x7f);
-            self.write(&[0x60, merged])
         }
 
         /// HY3131 `RIGOL_ADC_ADCInitial`: write register/value pairs (`[reg, value]` each).

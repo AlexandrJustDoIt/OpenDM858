@@ -136,7 +136,7 @@ mod tests {
         assert!(is_ramp(6) && is_ramp(7) && !is_ramp(5));
         // the ramp rows' AD1 converts every 25 ms: the span is the stock's 200 ms and 300 ms
         for r in [6usize, 7] {
-            let r22 = super::super::conversion::row_r22(&super::super::stock_config::T52744_EXT[r]).unwrap();
+            let r22 = super::super::conversion::row_r22(&super::super::stock_config::T52744[r]).unwrap();
             assert_eq!(super::super::conversion::conversion_period_ns(r22), RAMP_AD1_MS * 1_000_000, "row {r}");
         }
     }

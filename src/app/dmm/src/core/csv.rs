@@ -27,6 +27,7 @@ use crate::reading::{scpi_number, Unit};
 /// The first line.
 pub const HEADER: &str = "seq,time_s,timestamp,value,unit,function,range,status\n";
 
+/// The flags a reading's row names. A pass of the limit test is none of them: an empty status means that all was well.
 const FLAGS: [(Status, &str); 18] = [
     (Status::OVERLOAD, "OVERLOAD"),
     (Status::SATURATED, "SATURATED"),

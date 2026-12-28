@@ -767,13 +767,21 @@ impl Calibration {
     /// A value made to read by `choice` - a measurement of the user's, the factory's point, or nothing (inactive).
     /// Refused where the range would keep fewer than two points.
     pub fn choose(&mut self, v: ValueRef, choice: hal::Choice) -> Result<(), &'static str> {
-        let (Some((f, r)), Some(hv), Some((factory, _))) = (v.at.file(), self.hal_value(v), v.at.factory()) else {
+        let (Some((f, r)), Some(hv), Some(_)) = (v.at.file(), self.hal_value(v), v.at.factory()) else {
             return Err("No calibration file for this range");
         };
         let mut next = self.user.clone();
         next.set_choice(f, r, hv, Some(choice));
-        if hal::pick(&factory, f, r, &next).0.len() < 2 {
-            return Err("A range needs two points at least");
+        self.take(next, v.at)
+    }
+
+    /// `next` as the user's calibration from now on, unless it takes one of the two points from `at` a line needs.
+    fn take(&mut self, next: UserCal, at: CalRange) -> Result<(), &'static str> {
+        if let (Some((f, r)), Some((factory, _))) = (at.file(), at.factory()) {
+            let points = |cal: &UserCal| hal::pick(&factory, f, r, cal).0.len();
+            if points(&next) < points(&self.user).min(2) {
+                return Err("A range needs two points at least");
+            }
         }
         self.user = next;
         self.store();
@@ -845,13 +853,13 @@ impl Calibration {
     }
 
     /// A measurement deleted: a value that read by it goes back to its default (its newest left, else the factory's).
-    pub fn delete(&mut self, m: MeasRef) {
-        let Some(k) = self.user.points.iter().position(|p| p.id == m.id) else { return };
-        let p = self.user.points.remove(k);
-        self.user
-            .uses
-            .retain(|u| !(u.function == p.function && u.range == p.range && u.choice == hal::Choice::Mine(m.id)));
-        self.store();
+    /// Refused where the range would keep fewer than two points.
+    pub fn delete(&mut self, m: MeasRef) -> Result<(), &'static str> {
+        let mut next = self.user.clone();
+        let Some(k) = next.points.iter().position(|p| p.id == m.id) else { return Ok(()) };
+        let p = next.points.remove(k);
+        next.uses.retain(|u| !(u.function == p.function && u.range == p.range && u.choice == hal::Choice::Mine(m.id)));
+        self.take(next, m.at)
     }
 
     /// A range back to the factory's: each value with a factory point reads by it, the others by nothing; the user's
@@ -1697,11 +1705,45 @@ pub(crate) mod tests {
         c.choose(hundred, Choice::Inactive).unwrap();
         assert_eq!(c.inactive(at), 1);
         c.choose(hundred, Choice::Mine(old)).unwrap();
-        c.delete(MeasRef { at, id: old });
+        c.delete(MeasRef { at, id: old }).unwrap();
         assert_eq!(c.values(at)[1].choice, Choice::Mine(new), "its one gone: back to the newest");
         c.reset(at);
         assert_eq!((c.yours(at), c.inactive(at)), (0, 1), "the factory's everywhere, the own value inactive");
         assert_eq!(c.user.points.len(), 2, "the measurements stay");
+    }
+
+    /// A line needs two points: neither leaving a value out nor deleting a measurement takes a range's last two.
+    #[test]
+    fn a_range_keeps_two_points() {
+        use hal::Choice;
+        with_files();
+        let at = CalRange::new(Function::Dcv, 0);
+        let mut c = Calibration::default();
+        let mut own = |nominal: f64, count: f64| {
+            let v = ValueRef { at, value: c.key_at(at, nominal) };
+            c.add(v, nominal, count, 1.0, How::Measured, None, 5).unwrap()
+        };
+        let (low, high) = (own(0.02, 1_173_333.0), own(0.09, 5_280_000.0));
+        for v in c.values(at).into_iter().filter(|v| v.factory.is_some()) {
+            c.choose(ValueRef { at, value: v.key }, Choice::Inactive).unwrap();
+        }
+        let reads = |c: &Calibration| hal::value_at(Function::Dcv.wire(), 0, 2_933_333.0, &c.user);
+        assert!((reads(&c).unwrap() - 0.05).abs() < 1e-6, "the user's two");
+        for id in [low, high] {
+            assert!(c.delete(MeasRef { at, id }).is_err(), "one point is no line");
+        }
+        assert_eq!(c.yours(at), 2, "both still there");
+        let hundred = ValueRef { at, value: c.key_at(at, 0.1) };
+        c.choose(hundred, Choice::Factory).unwrap();
+        c.delete(MeasRef { at, id: low }).unwrap();
+        assert!(reads(&c).is_some(), "the other and the factory's");
+        // (a file made by hand may leave one: the range has no calibration then, and its readings say so - until it has
+        // two again)
+        let own = ValueRef { at, value: c.key_at(at, 0.09) };
+        c.user.set_choice(0, 0, hal::Value::Own(at.to_file(0.09)), Some(Choice::Inactive));
+        assert_eq!((c.yours(at), hal::in_use_by(0, 0, &c.user)), (0, None));
+        c.choose(own, Choice::Mine(high)).unwrap();
+        assert!(reads(&c).is_some());
     }
 
     /// The popup on a value: the meter on the range at Slow; MEASURE needs nothing typed and takes 32 readings of the

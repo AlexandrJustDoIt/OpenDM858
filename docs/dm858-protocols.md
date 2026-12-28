@@ -104,9 +104,9 @@ Stock enum names: `DCV=0, DCI=1, 2WR=2, CONT=3, 2ND=4, ACV=5, ACI=6, CAP=7, FREQ
 `PRESET` LED not observed.
 
 **OpenDM858 behavior:** press dispatch on `event=0x0a` only; release `0x0b` ignored. SHIFT is a toggle (1st press on,
-2nd press or function change off). Combos: `Shift+2WR=4WR`, `Shift+CAP=Sensor`, `Shift+CONT=Diode`, `Shift+Freq=Period`,
-`Shift+2ND=Preset` (action unsupported, no LED). RUN/HOLD LED inverted: on when running, off when hold. SINGLE LED
-latched while single-armed/held until RUN/HOLD resume or function change.
+2nd press or function change off). Combos: `Shift+2WR=4WR`, `Shift+CAP=Sensor`, `Shift+CONT=Diode`, `Shift+Freq=Period`.
+UP and DOWN step the range, HELP opens the Help in the settings; OK, SAVE, RIGHT and `Shift+2ND` (PRESET) have no
+function and say so. RUN/HOLD LED inverted: on when running, off when hold. SINGLE LED on from a SINGLE until RUN.
 
 ### System commands (`SystemManageEnum`)
 

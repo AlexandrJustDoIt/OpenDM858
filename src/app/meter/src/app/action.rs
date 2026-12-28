@@ -348,17 +348,17 @@ pub enum Action {
     SettingsBack,
     Screen(Screen),
     Back,
-    /// A key of the stock's panel with nothing behind it here; it says so instead of doing nothing.
-    Unsupported(&'static str),
+    /// A key of the front panel with nothing behind it here; it says so instead of doing nothing.
+    NoFunction(&'static str),
 }
 
 /// How long a button of the Power pane stays armed after its first tap.
 pub const ARMED: std::time::Duration = std::time::Duration::from_secs(3);
 /// How long the curtain stays open when nothing on it is touched.
 pub const CURTAIN_IDLE: std::time::Duration = std::time::Duration::from_secs(60);
-/// How long the handle is held to unlock the touch screen.
 /// What a locked touch screen says to a finger, and when it locks.
 pub const LOCKED: &str = "Touch is locked: hold the handle for 2 s to unlock";
+/// How long the handle is held to unlock the touch screen.
 pub const UNLOCK_HOLD: std::time::Duration = std::time::Duration::from_secs(2);
 
 impl Action {
@@ -393,7 +393,7 @@ impl Action {
                 | Action::PowerMenuCancel
                 | Action::Nop
                 | Action::Dismiss
-                | Action::Unsupported(_)
+                | Action::NoFunction(_)
                 | Action::Theme(_)
                 | Action::ThemeDropdown
                 | Action::BrightnessSet(_)
@@ -595,10 +595,7 @@ impl App {
                 self.save_state();
                 self.toast = format!("Rate: {}", rate.word());
             }
-            Action::SensorTypeDropdown => {
-                self.toggle_list(ListKind::Sensor);
-                self.screen = Screen::Main;
-            }
+            Action::SensorTypeDropdown => self.toggle_list(ListKind::Sensor),
             Action::SensorTypeSet(ty) => {
                 // (a type of the meter's: the user's sensor in use is let go - the one last used is kept)
                 if ty != opendm858_hal::dm858::sensor::SensorType::User && self.usens.in_use.take().is_some() {
@@ -743,10 +740,7 @@ impl App {
                 let done = boot::switch(&BootDisk::meter(), want, &usb_roots);
                 self.boot_default = boot::boots_opendm858(&BootDisk::meter());
                 match done {
-                    Ok(what) => {
-                        self.toast = format!("Boot default: {what} - from the next start");
-                        self.save_state();
-                    }
+                    Ok(what) => self.toast = format!("Boot default: {what} - from the next start"),
                     Err(e) => self.toast = format!("Boot default: {e}"),
                 }
             }
@@ -909,8 +903,8 @@ impl App {
             Action::CalDelete(m) => {
                 if self.arm(Armed::CalDelete(m)) {
                     self.close_list(ListKind::CalMeas(m));
-                    self.cal.delete(m);
-                    self.say("The measurement is deleted");
+                    let done = self.cal.delete(m);
+                    self.say(done.err().unwrap_or("The measurement is deleted"));
                 }
             }
             Action::PopTab(t) => {
@@ -1259,7 +1253,7 @@ impl App {
                     self.screen = Screen::Main;
                 }
             }
-            Action::Unsupported(what) => return Err(format!("{what} is not in the debug UI yet")),
+            Action::NoFunction(key) => return Err(format!("{key} has no function here")),
         }
         Ok(())
     }
@@ -1419,7 +1413,7 @@ impl App {
         let f = self.meter.settings().function;
         let count = range::range_count(f.wire()) as i32;
         if count == 0 {
-            return Err(format!("{} has no range table yet", f.name()));
+            return Err(format!("{} has no ranges", f.name()));
         }
         let cur = match self.meter.settings().range {
             Range::Index(i) => i as i32,

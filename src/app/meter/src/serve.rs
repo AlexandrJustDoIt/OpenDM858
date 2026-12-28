@@ -940,7 +940,7 @@ fn unix_ns() -> i128 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_nanos() as i128)
 }
 
-/// Writes one answer and closes the connection (the page's polls open a new one each time).
+/// Writes one answer and closes the connection.
 fn respond(s: &mut TcpStream, status: &str, ctype: &str, body: &[u8]) -> std::io::Result<()> {
     write!(
         s,
@@ -950,7 +950,6 @@ fn respond(s: &mut TcpStream, status: &str, ctype: &str, body: &[u8]) -> std::io
     s.write_all(body)
 }
 
-/// The request's `Content-Length`, 0 when absent or not a number.
 /// A header's value (names are case-insensitive), the first of that name.
 fn header<'a>(head: &'a str, name: &str) -> Option<&'a str> {
     head.lines().find_map(|l| {
@@ -968,6 +967,7 @@ fn same_origin(head: &str) -> bool {
     origin.split_once("://").is_some_and(|(_, at)| !host.is_empty() && at.eq_ignore_ascii_case(host))
 }
 
+/// The request's `Content-Length`, 0 when absent or not a number.
 fn content_length(head: &str) -> usize {
     head.lines()
         .find_map(|l| {
@@ -1060,7 +1060,7 @@ Network) to use the mouse as its touch screen.</p>
   <span id="resp"></span>
 </div>
 <div class="row">
-  <input id="up" type="file" accept=".gel,.gz,.GEL,.GZ" hidden>
+  <input id="up" type="file" accept=".gel,.GEL" hidden>
   <button id="uppick">Choose file</button>
   <span id="upname">No file chosen</span>
   <button id="upgo">Upload &amp; install</button>
@@ -1231,9 +1231,6 @@ function run(cmd) {
 document.getElementById('send').addEventListener('click', () => run(document.getElementById('cmd').value));
 document.getElementById('cmd').addEventListener('keydown', e => { if (e.key === 'Enter') run(e.target.value); });
 for (const b of document.querySelectorAll('button[data-cmd]')) b.addEventListener('click', () => run(b.dataset.cmd));
-// An update over the network: the file lands on the meter and the meter asks "Install this update?" on its
-// screen - the same question as for a file picked on a USB stick. The native picker's own words follow the
-// browser's language, so it is hidden behind a button and a name of our own.
 // The USB stick's files, a folder at a time, while the meter takes control from the browser: a folder opens, a
 // file downloads. `dir` is its path from the stick's root; null: control is off.
 const box = document.getElementById('files');
@@ -1272,6 +1269,9 @@ box.addEventListener('click', e => {
   const a = e.target.closest('a[data-dir]');
   if (a) { e.preventDefault(); files(a.dataset.dir); }
 });
+// An update over the network: the file lands on the meter and the meter asks "Install this update?" on its
+// screen - the same question as for a file picked on a USB stick. The native picker's own words follow the
+// browser's language, so it is hidden behind a button and a name of our own.
 document.getElementById('uppick').addEventListener('click', () => document.getElementById('up').click());
 document.getElementById('up').addEventListener('change', e => {
   const f = e.target.files[0];

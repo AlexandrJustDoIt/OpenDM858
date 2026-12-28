@@ -338,9 +338,9 @@ impl CoreMeter {
         self.snap.trigger == trigger::State::Idle
     }
 
-    /// A Single is armed and has not taken its reading yet.
-    pub fn is_single_armed(&self) -> bool {
-        self.snap.model.count == Some(1) && !self.is_holding()
+    /// One trigger's readings and no more: from a SINGLE, also while its reading is held, until RUN.
+    pub fn is_single(&self) -> bool {
+        self.snap.model.count == Some(1)
     }
 
     /// The statistics since the last clear.
@@ -493,7 +493,7 @@ impl CoreMeter {
 
     pub fn set_calculation(&mut self, c: Calculation) -> Result<(), &'static str> {
         if c == Calculation::Pf {
-            return Err("PF is the limit test: LIMITS on the rail");
+            return Err("PF is the limit test: the Limits tab");
         }
         self.call(Command::Calc(c)).map_err(|_| "the calculation was refused")
     }
@@ -713,9 +713,9 @@ mod tests {
         m.hold();
         assert!(m.is_holding());
         m.single();
-        assert!(m.is_single_armed());
+        assert!(m.is_single() && !m.is_holding());
         m.advance(FRAME * 3);
         m.refresh();
-        assert!(m.is_holding() && !m.is_single_armed(), "the single reading taken, it holds");
+        assert!(m.is_single() && m.is_holding(), "the single reading taken, it holds");
     }
 }
