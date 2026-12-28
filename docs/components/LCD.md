@@ -9,7 +9,7 @@ which the panel reloads from its OTP at every sleep-out, over whatever the drive
 (within 3 % from grey 16 up) and in the colour of the panel's white, at its full 311 cd/m2. Tables for D65 (white 174
 cd/m2) and 7500 K (188 cd/m2) are measured too and kept beside it, one switch away.** Every figure below was measured on
 2026-12-11 on one DM858 booted from RAM over FEL (mainline Linux 6.12, the test image of
-[`src/kernel/sunxi/test-image.sh`](../../src/kernel/sunxi/test-image.sh)), with the instrument and the method described
+[`src/fel/test-image.sh`](../../src/fel/test-image.sh)), with the instrument and the method described
 first.
 
 ## The panel
@@ -22,7 +22,7 @@ first.
   `R38h` = `05h`, RGB_JDT = zig-zag).
 - **Backlight:** the SoC's PWM0, `/sys/class/backlight/backlight`, level 9 of 10 (90 % duty) in normal use;
   `bl_power` = 4 switches it off.
-- **Setup:** the stock loader's register sequence (`src/kernel/sunxi/patches/0009-panel-rigol-jd9365.patch`) plus one
+- **Setup:** the stock loader's register sequence (`src/kernel/patches/0009-panel-rigol-jd9365.patch`) plus one
   entry of ours, colour enhancement off.
 
 ## The instrument and its calibration
@@ -201,11 +201,11 @@ programs the OTP - permanently. Nothing here writes RECh or any other OTP regist
    before sleep-out.
 2. **The display controller's gamma table, at boot** - TCON-LCD0's table, 256 words at `0x01C71400` (`R << 16 | G << 8
    | B`, the output for each input level), enabled by bit 30 of `GCTL` (`0x01C71000`).
-   `src/kernel/sunxi/patches/0008-tcon-gamma-table.patch` loads it at probe from the TCON node's
+   `src/kernel/patches/0008-tcon-gamma-table.patch` loads it at probe from the TCON node's
    `allwinner,gamma-table` property in the board DTS, while the gamma is still off, and turns it on; the rest of the
-   driver only touches the other bits of `GCTL`, so it stays on through blanking. `src/kernel/sunxi/panel/gamma.py`
-   computes the tables from the measurements in `src/kernel/sunxi/panel/measurements.json` and writes them into the DTS
-   (`gamma.py --write src/kernel/sunxi/dts/sun8i-r40-rigol-dm858.dts`): the one in use as the property, the D65 and 7500
+   driver only touches the other bits of `GCTL`, so it stays on through blanking. `src/kernel/panel/gamma.py`
+   computes the tables from the measurements in `src/kernel/panel/measurements.json` and writes them into the DTS
+   (`gamma.py --write src/kernel/dts/sun8i-r40-rigol-dm858.dts`): the one in use as the property, the D65 and 7500
    K ones in comments beside it. `gamma.py WHITE` prints one table and what it predicts.
 
 ### Gamma 2.2
@@ -356,8 +356,8 @@ itself neutral. Repeat readings of the D65 white agree within 0.0002 in x and y 
 at 56 % and 60 % of it. Booted from the device tree, the table in use measured grey 64 at 15.47 cd/m2 (x 0.2639,
 y 0.2956), grey 128 at 70.31 (0.2643, 0.2957) and white at 311.5 (0.2641, 0.2957).
 
-**Switching** to another table: set `IN_USE` in `src/kernel/sunxi/panel/gamma.py` (`native`, `7500k` or `d65`), run
-`gamma.py --write src/kernel/sunxi/dts/sun8i-r40-rigol-dm858.dts` and rebuild the DTB - or move the comment markers in
+**Switching** to another table: set `IN_USE` in `src/kernel/panel/gamma.py` (`native`, `7500k` or `d65`), run
+`gamma.py --write src/kernel/dts/sun8i-r40-rigol-dm858.dts` and rebuild the DTB - or move the comment markers in
 the DTS by hand: all three tables are there.
 
 ## Open

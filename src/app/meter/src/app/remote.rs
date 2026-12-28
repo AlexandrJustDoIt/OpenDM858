@@ -363,7 +363,7 @@ impl Instrument for Remote<'_> {
     }
 }
 
-/// The meter's own name on the network, as the boot makes it (initramfs.sh): its model and serial number,
+/// The meter's own name on the network, as the boot makes it (rcS): its model and serial number,
 /// `DM858-<serial>`, in the letters, digits and hyphens a host name takes.
 pub fn auto_host_name() -> String {
     let serial: String =

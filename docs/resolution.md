@@ -174,7 +174,7 @@ in `Rate::resolution_halves`), the meter has to show, for every range it affects
    400 ms, where the chip's own specification is 2 counts of 50,000.
 2. **The same digit everywhere on the range:** linearity across the range within a count of the new resolution,
    against a reference (the Fluke, `docs/dm858-reference-measurements.md`), and the calibration tables
-   (`src/kernel/sunxi/caldata`, interpolated) fine enough not to step.
+   (`src/app/hal/caldata`, interpolated) fine enough not to step.
 3. **Stability over the reading:** drift within the window and from reading to reading below a count - warm-up
    (`src/app/dmm/src/warmup.rs`), the chopper (DCV's row runs AD1 unchopped, the ohm and DCI rows chopped), the
    reference's 70 ppm per degree.

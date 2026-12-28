@@ -440,8 +440,8 @@ impl Action {
 
 impl App {
     /// Restarts the meter through `/sbin/reboot`: the shutdown stops this app, puts everything on the eMMC and asks the
-    /// front-panel MCU to power-cycle the whole meter (src/kernel/sunxi/meter-power.sh), so whatever starts next - the
-    /// stock included - finds the panel as at power-on. Never on a PC.
+    /// front-panel MCU to power-cycle the whole meter (src/initramfs/files/sbin/meter-power), so whatever starts next -
+    /// the stock included - finds the panel as at power-on. Never on a PC.
     fn restart_meter(&mut self) {
         self.leave("Reboot", "/sbin/reboot");
     }

@@ -1,18 +1,9 @@
 # Rust build output
 target/
 
-# src/kernel/sunxi build artifacts
-src/kernel/sunxi/src/*
-!src/kernel/sunxi/src/busybox-armv7l
-src/kernel/sunxi/out/
-src/kernel/sunxi/initramfs.cpio.zst
-src/kernel/sunxi/kdgraphics
-src/kernel/sunxi/reboot-efex
-src/kernel/sunxi/.fel-tool/
-src/kernel/sunxi/.sunxi-tools-src/
-src/kernel/sunxi/__pycache__/
-src/kernel/sunxi/uboot/src/
-src/kernel/sunxi/uboot/out/
+# the parts' downloads and what their builds make
+src/*/downloads/
+src/*/out/
 
 # editor / OS
 __pycache__/

@@ -23,7 +23,7 @@ numbers as source and as destination:
 
 Lines 19 and 20 are not the EMAC's: a transfer on them waits for the audio codec or the IR receiver.
 
-As nothing uses it, its driver is not among the kernel's settings (`src/kernel/sunxi/dm858_defconfig`).
+As nothing uses it, its driver is not among the kernel's settings (`src/kernel/dm858_defconfig`).
 
 ## Ethernet (EMAC)
 
@@ -131,6 +131,6 @@ The 74HC595 that switches the relays is bit-banged over GPIO (PE8-PE10), and the
   across the receive threshold (`rxlen >= mtu`).
 - **A/B on one boot:** test-only module parameters that switch the paths at runtime.
 - **Safety:** a kernel or DTS change to the network goes into a test image with the FEL guard (`GUARD_NET=1
-  src/kernel/sunxi/test-image.sh`): its init reboots into FEL when the host stops answering (`/sbin/reboot-efex`), which
+  src/fel/test-image.sh`): its init reboots into FEL when the host stops answering (`/sbin/reboot-efex`), which
   takes the stock loader in the eMMC. Without the guard, a meter that comes up without network can be reached only over
   the UART or by switching it off and on.

@@ -218,7 +218,7 @@ fn make_app(hw: HwOpts, state: Option<std::path::PathBuf>, clock: Clock) -> App 
     // a simulated meter has no calibration files of its own: a unit's, from OPEN_DM_CAL_DIR or the repository's copy
     let cal_dir = std::env::var("OPEN_DM_CAL_DIR").ok().filter(|d| !d.is_empty());
     opendm858_hal::dm858::calibration::set_dir(
-        cal_dir.unwrap_or_else(|| concat!(env!("CARGO_MANIFEST_DIR"), "/../../kernel/sunxi/caldata").to_string()),
+        cal_dir.unwrap_or_else(|| concat!(env!("CARGO_MANIFEST_DIR"), "/../hal/caldata").to_string()),
     );
     let profile = opendm858_hal::dm858::sim::Profile::Ideal;
     if matches!(clock, Clock::Sim { .. }) {

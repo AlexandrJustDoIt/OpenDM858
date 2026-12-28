@@ -125,8 +125,8 @@ running, the MCU's own switch-off stands.
 
 Confirmed on the unit: `RESTART` (`FA 03 03 00 6C AF`) power-cycles the whole meter at once - the power is gone
 0.3 s after the frame - and it starts again; `DOWN` (`FA 03 01 00 7A AF`) switches it off into standby (power key
-red), and one press starts it. OpenDM858's shutdown sends them (`src/kernel/sunxi/meter-power.sh`) last: after the app
-has stopped, the network is released (Wi-Fi leaves its access point, every link goes down) and everything is on the
+red), and one press starts it. OpenDM858's shutdown sends them (`src/initramfs/files/sbin/meter-power`) last: after the
+app has stopped, the network is released (Wi-Fi leaves its access point, every link goes down) and everything is on the
 eMMC and the USB sticks, which are unmounted.
 
 ## 3. Measurement model

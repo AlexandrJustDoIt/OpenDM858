@@ -1,0 +1,6 @@
+#!/bin/sh
+# Copyright (C) 2026 Julian Decker
+# SPDX-License-Identifier: GPL-2.0-or-later
+# poweroff: the MCU switches the meter off at the end of the shutdown (meter-power).
+/sbin/meter-power intent off
+exec /bin/busybox poweroff "$@"

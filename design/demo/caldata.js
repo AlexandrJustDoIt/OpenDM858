@@ -1,7 +1,7 @@
 // Copyright (C) 2026 OpenDM858
 // SPDX-License-Identifier: GPL-2.0-or-later
 //
-// The factory calibration the demo shows: the points of the unit whose files are in src/kernel/sunxi/caldata, file by
+// The factory calibration the demo shows: the points of the unit whose files are in src/app/hal/caldata, file by
 // file ('function_range' as in cali_{function}_{range}.cal), each point [count, reference] as the file holds it - the
 // converter's count, and the reference in the range's own unit (mV on 100 mV, kOhm on 1 kOhm). Made from the files
 // with the snippet in design/README.md.

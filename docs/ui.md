@@ -401,7 +401,7 @@ The wired settings (*Network → Wired*) belong to the wire, and the wire is whe
 or a USB Ethernet adapter's. On the meter a thread looks once a second (`net::watch_wire`); when the cable has moved
 and stayed for two looks (`net::WireFollow`, `net::pick_wire`: the meter's own socket first), the interface it
 left gives up its DHCP client and its address and the other takes the settings, and the curtain's list gets a line.
-At the start the boot script makes the same choice (`initramfs.sh`), and the thread waits until it has.
+At the start the boot script makes the same choice (`rcS`), and the thread waits until it has.
 
 ## The settings
 

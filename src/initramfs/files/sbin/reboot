@@ -1,0 +1,13 @@
+#!/bin/sh
+# Copyright (C) 2026 Julian Decker
+# SPDX-License-Identifier: GPL-2.0-or-later
+# reboot: the MCU power-cycles the whole meter at the end of the shutdown (meter-power); `reboot efex` resets the SoC
+# alone, into FEL.
+case "$1" in
+  efex|fel)
+    shift
+    exec /sbin/reboot-efex "${1:-efex}"
+    ;;
+esac
+/sbin/meter-power intent restart
+exec /bin/busybox reboot "$@"

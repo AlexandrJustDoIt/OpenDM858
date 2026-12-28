@@ -9,21 +9,21 @@ build with the host toolchain plus the `armv7-unknown-linux-musleabihf` target, 
 Everything is installed by one idempotent script:
 
 ```sh
-sudo src/kernel/sunxi/setup-host.sh
+sudo src/setup-host.sh
 ```
 
 It installs the host toolchain, ARM cross compiler, `dtc`/`mkimage`, `adb`,
-Docker, `libusb`/`libfdt`, builds `sunxi-fel` into `src/kernel/sunxi/.fel-tool/`,
+Docker, `libusb`/`libfdt`, builds `sunxi-fel` into `src/fel/out/sunxi-fel/`,
 adds the user to `dialout`/`docker` and installs Rust with the
 `armv7-unknown-linux-musleabihf` target. Re-login once afterwards.
 
 - The kernel and U-Boot builds use `opendm858-kbuild:sunxi-armhf-<hash>` /
   `opendm858-uboot:r40-armhf-<hash>`, built on first use: an image is tagged by the
-  hash of its Dockerfile (`src/kernel/sunxi/docker.sh`), so an edited Dockerfile is
-  built again, and the base image is pinned by its digest.
-- The first build downloads the kernel's and U-Boot's source tarballs into `src/kernel/sunxi/src/` and
-  `src/kernel/sunxi/uboot/src/` (gitignored); later ones use them. Every tarball is checked against
-  `src/kernel/sunxi/base.sha256` and `src/kernel/sunxi/uboot/uboot.sha256`.
+  hash of its Dockerfile (`src/docker.sh`), so an edited Dockerfile is built again, and the base image is pinned by its
+  digest.
+- The first build downloads the kernel's and U-Boot's source tarballs into `src/kernel/downloads/` and
+  `src/uboot/downloads/` (gitignored); later ones use them. Every tarball is checked against
+  `src/kernel/linux.sha256` and `src/uboot/uboot.sha256`.
 
 ## 2. The meter app (`opendm858`)
 
@@ -40,37 +40,37 @@ display. As init it defaults to `--live --display`.
 ## 3. The mainline kernel
 
 ```sh
-src/kernel/sunxi/build.sh        # Linux 6.12 for the R40: zImage + sun8i-r40-rigol-dm858.dtb
+src/kernel/build.sh        # Linux 6.12 for the R40: zImage + sun8i-r40-rigol-dm858.dtb
 ```
 
-The build extracts the kernel.org source, applies `src/kernel/sunxi/patches/*.patch` (the R40 display path on mainline
+The build extracts the kernel.org source, applies `src/kernel/patches/*.patch` (the R40 display path on mainline
 DRM, the JD9365 panel driver, the R40 PWM driver and the rest; see [dm858-kernel.md](dm858-kernel.md)), copies the board
-DTS, and takes its settings from `src/kernel/sunxi/dm858_defconfig`. Results are in `src/kernel/sunxi/out/base/`,
+DTS, and takes its settings from `src/kernel/dm858_defconfig`. Results are in `src/kernel/out/`,
 including the installed module tree (`modules.tar.gz`) for the initramfs.
 
 For the fast edit/test loop after a first full build:
 
 ```sh
-src/kernel/sunxi/build.sh fast   # re-applies the patches and rebuilds what changed
+src/kernel/build.sh fast   # re-applies the patches and rebuilds what changed
 ```
 
 ## 4. U-Boot
 
 ```sh
-src/kernel/sunxi/uboot/build.sh  # mainline U-Boot 2026.10: u-boot-sunxi-with-spl.bin
+src/uboot/build.sh  # mainline U-Boot 2026.10: u-boot-sunxi-with-spl.bin
 ```
 
 Based on `Bananapi_M2_Ultra_defconfig` with `CONFIG_DRAM_CLK=480` (the DM858's DDR3 runs at 480 MHz, read from the stock
 device tree). Its `bootcmd` boots the image in the recovery slot (p10), at the addresses its header names; for the FEL
 flow `fel-boot.sh` loads a uEnv whose `bootcmd` is `bootz 0x42000000 0x43400000:<size> 0x43000000` instead, with
 `initrd_high` and `fdt_high` off so nothing is copied. The addresses are U-Boot's standard sunxi layout, in
-`src/kernel/sunxi/layout.env` (docs/dm858-boot.md, The install image). The falcon SPL's address check is
-`uboot/dm858-falcon.h`; `uboot/test-falcon.c` runs it on the PC.
+`src/install/layout.env` (docs/dm858-boot.md, The install image). The falcon SPL's address check is
+`src/uboot/dm858-falcon.h`; `src/uboot/test-falcon.c` runs it on the PC.
 
 ## 5. The initramfs
 
 ```sh
-src/kernel/sunxi/initramfs.sh    # -> src/kernel/sunxi/initramfs.cpio.zst (the install image, the FEL boot)
+src/initramfs/build.sh    # -> src/initramfs/out/initramfs.cpio.zst (the install image, the FEL boot)
 ```
 
 The script packs:
@@ -80,10 +80,10 @@ The script packs:
   from another commit, since About would name that build and a meter would be offered the update it already has.
   `OPEN_DM_ANY_APP=1` packs it anyway;
 - the helpers `kdgraphics`, `reboot-efex` and `meter-power`;
-- dropbear, `wpa_supplicant` with `iw` (`src/kernel/sunxi/build-wpa-supplicant.sh`), and chrony (`chronyd` and
-  `chronyc`, `src/kernel/sunxi/build-chrony.sh`);
+- dropbear, `wpa_supplicant` with `iw` (`src/initramfs/build-wpa-supplicant.sh`), and chrony (`chronyd` and
+  `chronyc`, `src/initramfs/build-chrony.sh`);
 - the kernel's modules (the display, the Wi-Fi sticks and the USB Ethernet adapters), from
-  `src/kernel/sunxi/out/base/modules.tar.gz`, and the sticks' firmware (`src/kernel/sunxi/firmware/`).
+  `src/kernel/out/modules.tar.gz`, and the sticks' firmware (`src/initramfs/files/lib/firmware/`).
 
 `rcS` mounts the meter's partitions, loads the display modules and starts `opendm858 --live`; once the network is
 configured it starts `chronyd`, which sets the clock from NTP and keeps the RTC with it
@@ -92,26 +92,26 @@ configured it starts `chronyd`, which sets the clock from NTP and keeps the RTC 
 ## 5b. The boot image and the update
 
 ```sh
-python3 src/kernel/sunxi/mkbootimg.py   # out/base/zImage + initramfs.cpio.zst + the DTB -> out/opendm858-boot.img
-python3 src/kernel/sunxi/build-gel.py   # the image + uboot/out/u-boot-sunxi-with-spl.bin -> out/OpenDM858Update.GEL
+python3 src/install/mkbootimg.py   # the zImage, the initramfs, the DTB -> src/install/out/opendm858-boot.img
+python3 src/install/build-gel.py   # that image and the loader -> src/install/out/OpenDM858Update.GEL
 ```
 
 `mkbootimg.py` appends the DTB to the zImage after writing the initramfs's exact range into it, and checks that
-every part fits (`src/kernel/sunxi/test_mkbootimg.py`); `build-gel.py` packs the loader with it.
+every part fits (`src/install/test_mkbootimg.py`); `build-gel.py` packs the loader with it.
 
 ## 6. Boot over FEL (nothing is installed)
 
 ```sh
 # enter FEL mode (USB connected, then over the network):
-adb shell reboot efex                         # the USB shows 1f3a:efe8
+adb shell reboot efex      # the USB shows 1f3a:efe8
 
-src/kernel/sunxi/fel-boot.sh                      # SPL (DRAM init) -> kernel + DTB + initramfs -> U-Boot
+src/fel/fel-boot.sh        # SPL (DRAM init) -> kernel + DTB + initramfs -> U-Boot
 ```
 
 Busybox init starts `opendm858`, which draws the meter on the panel; the boot console goes to UART0 and (once the DRM
 driver is up) to the panel (`console=tty0`). The boot slots and the loader stay as they are: a power cycle boots what
-the eMMC holds. The running system keeps its settings in the data partition; an image made by
-`src/kernel/sunxi/test-image.sh` writes nothing at all.
+the eMMC holds. The running system keeps its settings in the data partition; an image made by `src/fel/test-image.sh`
+writes nothing at all.
 
 Full step-by-step guide (stock Android via ADB, FEL, UART capture, troubleshooting, safety):
 [dm858-fel-from-stock.md](dm858-fel-from-stock.md). The board, as the kernel sees it:
@@ -119,10 +119,9 @@ Full step-by-step guide (stock Android via ADB, FEL, UART capture, troubleshooti
 
 ## Reproducibility
 
-The kernel build is reproducible (fixed `SOURCE_DATE_EPOCH` and `KBUILD_BUILD_TIMESTAMP`, see
-`src/kernel/sunxi/build.sh`), and both the kernel and U-Boot build entirely inside the pinned Docker images. The
-kernel's settings are `src/kernel/sunxi/dm858_defconfig`, complete; the build stops when they and what the kernel makes
-of them differ.
+The kernel build is reproducible (fixed `SOURCE_DATE_EPOCH` and `KBUILD_BUILD_TIMESTAMP`, see `src/kernel/build.sh`),
+and both the kernel and U-Boot build entirely inside the pinned Docker images. The kernel's settings are
+`src/kernel/dm858_defconfig`, complete; the build stops when they and what the kernel makes of them differ.
 
 ## Version and releases
 
@@ -140,13 +139,13 @@ A release is that version as a GitHub release, a stable version and an early one
 4. tag that commit of `main` `v<version>` - `v0.0.3` for version 0.0.3 - and push the tag.
 
 For the tag the *Release* workflow (`.github/workflows/release.yml`) builds every file of the release from the tagged
-commit with `src/kernel/sunxi/release.sh` - the boot image, the update (GEL), the loader, the eMMC install and the stock
+commit with `src/install/release.sh` - the boot image, the update (GEL), the loader, the eMMC install and the stock
 restore - and publishes it: the app, the kernel and the loader side by side, then a job that packs them. It refuses
 a tag that is no version or is not on `main`, one that is not the version in `src/app/meter/Cargo.toml`, notes whose
 title is not that version, and an image whose app is not the tagged commit's, so the release, About and *What's new*
 cannot drift apart. A release made by hand for the tag keeps its text and gets the workflow's files. Run by hand on a
 branch (*Actions > Release > Run workflow*), it builds the same files as a download of the run and publishes nothing;
-`src/kernel/sunxi/release.sh` builds them here, from a clean checkout, into `src/kernel/sunxi/out/release/`.
+`src/install/release.sh` builds them here, from a clean checkout, into `src/install/out/release/`.
 
 The version on a device is what About says it is: a binary built from any other commit still names its own commit
 as its build.

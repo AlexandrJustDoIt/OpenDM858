@@ -403,7 +403,7 @@ const BASES: [&str; 5] = ["/data/opendm858/cal", "/rigol/data", "/mnt/stock/rigo
 static DIR: OnceLock<PathBuf> = OnceLock::new();
 
 /// A folder searched first for the factory's files: the scripts' and the tests' copy (the repository's
-/// `src/kernel/sunxi/caldata`). Once: the files are read once.
+/// `src/app/hal/caldata`). Once: the files are read once.
 pub fn set_dir(dir: impl Into<PathBuf>) {
     let _ = DIR.set(dir.into());
 }

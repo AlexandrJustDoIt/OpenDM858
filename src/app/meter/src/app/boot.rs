@@ -73,7 +73,7 @@ fn egon_ok(b: &[u8]) -> bool {
     (0..len).step_by(4).fold(0u32, |t, i| t.wrapping_add(if i == 0xc { 0x5F0A_6C39 } else { word(i) })) == sum
 }
 
-/// What our falcon loader accepts in an image header (src/kernel/sunxi/uboot/dm858-falcon.h, which check-layout.sh
+/// What our falcon loader accepts in an image header (src/uboot/dm858-falcon.h, which check-layout.sh
 /// holds these to): each part 4 KiB aligned, inside the RAM the boot may use and apart from the others, the zImage
 /// below 0x48000000. An image outside them needs the loader of its own release.
 const RAM_LO: u32 = 0x4000_0000;

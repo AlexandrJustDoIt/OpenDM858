@@ -13,13 +13,13 @@ without writing anything.
 
 ## The pieces
 
-- **Drivers**, built as modules (`src/kernel/sunxi/dm858_defconfig`): `sun4i-drm`, `sun8i-mixer`, `sun8i_tcon_top`,
+- **Drivers**, built as modules (`src/kernel/dm858_defconfig`): `sun4i-drm`, `sun8i-mixer`, `sun8i_tcon_top`,
   `sun4i-tcon`, `sun6i_mipi_dsi`, `phy-sun6i-mipi-dphy` and `panel-rigol-jd9365`.
-- **Device tree** (`src/kernel/sunxi/dts/sun8i-r40-rigol-dm858.dts`): the `tcon_lcd0`, `dsi` and `dphy` nodes the R40
+- **Device tree** (`src/kernel/dts/sun8i-r40-rigol-dm858.dts`): the `tcon_lcd0`, `dsi` and `dphy` nodes the R40
   dtsi lacks, the panel on the DSI host with the backlight linked to it (it lights once the panel shows the video and
   goes dark when the display is blanked), the stock panel lines PA16/PA17/PI5 held high, and the clock parents the
   stock uses: tcon-lcd0 from pll-mipi, the DE from pll-de.
-- **Init** (`src/kernel/sunxi/initramfs.sh`, rcS): loads the modules with `modprobe`. The DRM device binds once the DSI
+- **Init** (`src/initramfs/files/etc/init.d/rcS`): loads the modules with `modprobe`. The DRM device binds once the DSI
   host with its panel, the TCONs and the mixer are all there. The stock loader leaves the whole path running for its
   logo, the FEL boot and our own SPL leave it off: the TCON's driver resets its block before it sets it up, and the
   DSI's switches the block's interrupts off before it takes them.
@@ -59,7 +59,7 @@ measurements: [components/LCD.md](components/LCD.md).
 U-Boot) sets the panel up before the kernel starts, and a FEL boot or our own SPL never runs it. The loader keeps the
 sequence as a table of entries `{ u32 command, u32 count, u8 parameters[64] }`: the JD9365 password (`E0 00`,
 `E1 93`, `E2 65`, `E3 F8`), the registers of pages 0 to 3, then sleep-out, 200 ms, display-on, 5 ms and an end
-marker. The panel driver (`src/kernel/sunxi/patches/0009-panel-rigol-jd9365.patch`) sends the same register writes in
+marker. The panel driver (`src/kernel/patches/0009-panel-rigol-jd9365.patch`) sends the same register writes in
 the same order plus one of ours - colour enhancement off, page 3 `R01h` = `00h`
 ([components/LCD.md](components/LCD.md)) - then sleep-out and, 200 ms later, display-on; the DSI host starts the video
 after that. The page 1 power, VCOM and gamma values of the sequence never reach the panel: it reloads its factory OTP
@@ -75,7 +75,7 @@ now set as the stock sets them:
 
 - **The TCON's line gap** (in `0006`): `TRI0` block space 952, where mainline writes 951. A black screen still came with
   this one alone.
-- **The memory bus** the display reads its frames over (`src/kernel/sunxi/uboot/patches/0002`): every master unlimited,
+- **The memory bus** the display reads its frames over (`src/uboot/patches/0002`): every master unlimited,
   the bus at 400 MHz. Mainline U-Boot limits every master's bandwidth in 1 µs windows, puts the CPU first and runs the
   bus at 300 MHz, from a table whose port names it calls probably wrong. The kernel keeps the DRAM controller's bus gate
   on, as the stock does (`0003`), so its registers read true and can be compared.
@@ -100,7 +100,7 @@ do not reach the panel either.
 ## What the R40 needs on top of mainline
 
 The R40 shares this display IP with the A64, but mainline only has its TV TCONs. The patches in
-`src/kernel/sunxi/patches/`:
+`src/kernel/patches/`:
 
 | Patch | What | Why |
 |---|---|---|
@@ -131,12 +131,12 @@ Two of the stock's settings are left out on purpose:
 | `devmem 0x01c71060` (TCON CPU_IF) | `0x10000005` |
 | `devmem 0x01ca007c` (DSI TCON_DRQ) | `0x10000069` |
 
-`src/kernel/sunxi/kmsflip.c` checks the KMS side with no library: it finds the connector and its mode, then page-flips
+`src/kernel/panel/kmsflip.c` checks the KMS side with no library: it finds the connector and its mode, then page-flips
 between two buffers on every frame (a white bar sweeps across colour bars) and reports how far the vblank counter
 stepped between the flip events. Every flip should land one vblank after the last, at 79.75 Hz:
 
 ```sh
-arm-linux-gnueabihf-gcc -O2 -static -o /tmp/kmsflip src/kernel/sunxi/kmsflip.c
+arm-linux-gnueabihf-gcc -O2 -static -o /tmp/kmsflip src/kernel/panel/kmsflip.c
 ssh root@<meter> 'cat > /tmp/kmsflip && chmod +x /tmp/kmsflip' < /tmp/kmsflip
 ssh root@<meter> /tmp/kmsflip 400
 ```
