@@ -27,7 +27,7 @@ use super::limits::{Limits, Verdict};
 use super::math::{self, Calculation, Quantity, DBM_REFERENCE_OHM, DB_REFERENCE_DBM};
 use super::memory::{Memory, Span};
 use super::ranges;
-use super::reading::{Reading, Status};
+use super::reading::Reading;
 use super::sensor::SensorParams;
 use super::stats::Stats;
 use super::trigger::{self, Source, TriggerModel};
@@ -402,16 +402,20 @@ impl<C: Converter> Instrument<C> {
                 self.new_segment();
             }
             Command::InputZ(z) => {
+                let measuring = s.measured_as() == Function::Dcv;
                 s.input_z = z;
                 self.acq.set(s, now)?;
-                self.new_segment();
+                if measuring {
+                    self.new_segment();
+                }
             }
             Command::PowerSense(on) => {
                 s.power_sense = on;
                 self.acq.set(s, now)?;
-                self.new_segment();
+                if s.function == Function::DcPower {
+                    self.new_segment();
+                }
             }
-
             Command::Filter(f) => {
                 s.filter = f;
                 self.acq.set(s, now)?;
@@ -570,22 +574,17 @@ impl<C: Converter> Instrument<C> {
     }
 
     pub fn snapshot(&self) -> Snapshot {
-        let last = self.acq.last().copied();
-        let verdict = last.and_then(|r| {
-            if r.status.contains(Status::LIMIT_LO) {
-                Some(Verdict::Low)
-            } else if r.status.contains(Status::LIMIT_HI) {
-                Some(Verdict::High)
-            } else {
-                (self.acq.setup().limits.on && r.is_measurement()).then_some(Verdict::Pass)
-            }
-        });
+        let (last, setup) = (self.acq.last().copied(), self.acq.setup());
+        let config = last.and_then(|r| self.acq.configs().get(r.cfg).copied());
+        // by the limits and REL as they are now, not as they were for the reading: in Hold it stays on show
+        let fits = config.zip(self.acq.config()).is_some_and(|(c, now)| c.same_quantity(now));
+        let verdict = last.filter(|_| fits).and_then(|r| setup.limits.judge(&r, r.value - setup.rel.unwrap_or(0.0)));
         Snapshot {
             last,
-            config: last.and_then(|r| self.acq.configs().get(r.cfg).copied()),
+            config,
             shown: last.map_or(f64::NAN, |r| math::shown(self.calc, self.rel_reference(), r.value, &self.stats)),
             verdict,
-            setup: *self.acq.setup(),
+            setup: *setup,
             calc: self.calc,
             rel: self.rel,
             reference: self.reference,
@@ -669,6 +668,7 @@ mod tests {
 
     use super::*;
     use crate::core::beeper;
+    use crate::core::reading::Status;
 
     const S: u64 = 1_000_000_000;
 
@@ -1398,5 +1398,64 @@ mod tests {
         b.run(S);
         assert!(b.words.is_empty(), "{:?}", b.words);
         assert!(!b.readings.is_empty() && b.readings.iter().all(|r| r.status.contains(Status::LIMIT_HI)));
+    }
+
+    /// In Hold no other reading comes: the one on show is judged by the limits as they are now, while it is of the
+    /// quantity they are for.
+    #[test]
+    fn a_held_reading_is_judged_by_the_limits_set_since() {
+        let mut b = Bench::new(Function::Dcv, 5.0, 8);
+        let limits = |lo, hi| Command::Limits(Limits { on: true, lo, hi });
+        b.apply(Command::Hold);
+        let verdict = |b: &Bench| b.inst.snapshot().verdict;
+        assert_eq!(verdict(&b), None, "the test is off");
+        for (lo, hi, v) in [(0.0, 1.0, Verdict::High), (4.0, 6.0, Verdict::Pass), (6.0, 7.0, Verdict::Low)] {
+            b.apply(limits(lo, hi));
+            assert_eq!(verdict(&b), Some(v), "{lo} to {hi}");
+        }
+        // REL set since: the value shown is judged, 5 V less 5 V
+        b.apply(limits(-1.0, 1.0));
+        b.apply(Command::Rel(true));
+        assert_eq!(verdict(&b), Some(Verdict::Pass));
+        b.apply(Command::Rel(false));
+        assert_eq!(verdict(&b), Some(Verdict::High));
+        // the volts held are no decibels, and no ohms
+        b.apply(Command::Calc(Calculation::Dbm));
+        assert_eq!(verdict(&b), None);
+        b.apply(Command::Calc(Calculation::None));
+        assert_eq!(verdict(&b), Some(Verdict::High));
+        b.apply(Command::Function(Function::Ohm2));
+        assert_eq!(verdict(&b), None);
+    }
+
+    /// A setting of another function leaves the measurement running: its statistics, its trend and its converter.
+    #[test]
+    fn a_setting_of_another_function_does_not_disturb_the_measurement() {
+        let others = |f: Function| {
+            let mut c = vec![
+                Command::Sensor(SensorType::Rtd),
+                Command::SensorParams(SensorParams { four_wire: true, ..SensorParams::default() }),
+                Command::TempUnit(crate::settings::TempUnit::F),
+                Command::UserCurve(None),
+            ];
+            if f != Function::Dcv {
+                c.push(Command::InputZ(crate::settings::InputZ::High));
+            }
+            if f != Function::DcPower {
+                c.push(Command::PowerSense(true));
+            }
+            c
+        };
+        for (f, v) in [(Function::Dcv, 0.05), (Function::Dci, 0.05), (Function::Ohm2, 50.0), (Function::Freq, 1000.0)] {
+            let mut b = Bench::new(f, v, 8);
+            b.run(2 * S);
+            let before = b.inst.snapshot();
+            assert!(before.stats.n() > 2 && before.phase == Phase::Measure, "{f:?}");
+            for cmd in others(f) {
+                b.apply(cmd.clone());
+                let s = b.inst.snapshot();
+                assert_eq!((s.stats, s.phase), (before.stats, before.phase), "{f:?}: {cmd:?}");
+            }
+        }
     }
 }

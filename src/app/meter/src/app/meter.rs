@@ -364,20 +364,26 @@ impl CoreMeter {
         r
     }
 
-    /// The next reading the core makes: what came before it was taken in another setting.
-    fn fresh(&mut self) {
-        self.fresh_from = self.core.memory().span().total;
+    /// A change of what is measured or of how a sensor is read. Where the running measurement is that one the core
+    /// starts its readings over, and those from before the change leave the screen.
+    fn change(&mut self, c: Command) -> Result<(), CommandError> {
+        let before = self.core.memory().generation();
+        let r = self.call(c);
+        let memory = self.core.memory();
+        if memory.generation() != before {
+            self.fresh_from = memory.span().total;
+        }
+        r
     }
 
-    /// A reading of the function and sensor type on show (not of one left since).
+    /// A reading of the function, the sensor and its settings on show (not of one left since).
     pub fn is_fresh(&self, r: &opendm858_dmm::core::reading::Reading) -> bool {
         r.seq >= self.fresh_from
     }
 
     pub fn set_function(&mut self, f: Function) {
         if f != self.settings.function {
-            let _ = self.call(Command::Function(f));
-            self.fresh();
+            let _ = self.change(Command::Function(f));
         }
     }
 
@@ -410,34 +416,31 @@ impl CoreMeter {
 
     pub fn set_sensor_type(&mut self, ty: SensorType) {
         if ty != self.settings.sensor_type {
-            let _ = self.call(Command::Sensor(ty));
-            self.fresh();
+            let _ = self.change(Command::Sensor(ty));
+        }
+    }
+
+    /// The unit temperatures are read in; the readings start again in it.
+    pub fn set_temp_unit(&mut self, u: opendm858_dmm::settings::TempUnit) {
+        if u != self.settings.temp_unit {
+            let _ = self.change(Command::TempUnit(u));
         }
     }
 
     /// The sensors' constants as the core has them: the thermistor's R25 and B, the RTD's R0, the diode's line.
-    /// The unit temperatures are read in; the readings start again in it.
-    pub fn set_temp_unit(&mut self, u: opendm858_dmm::settings::TempUnit) {
-        if u != self.settings.temp_unit {
-            let _ = self.call(Command::TempUnit(u));
-            self.fresh();
-        }
-    }
-
     pub fn sensor_params(&self) -> SensorParams {
         self.snap.setup.sensor_params
     }
 
     pub fn set_sensor_params(&mut self, p: SensorParams) {
         if p != self.sensor_params() {
-            let _ = self.call(Command::SensorParams(p));
+            let _ = self.change(Command::SensorParams(p));
         }
     }
 
     /// A user's sensor's curve, which the Sensor function reads through with the user's type.
     pub fn set_user_curve(&mut self, c: Option<std::sync::Arc<opendm858_dmm::core::curve::UserCurve>>) {
-        let _ = self.call(Command::UserCurve(c));
-        self.fresh();
+        let _ = self.change(Command::UserCurve(c));
     }
 
     /// What the sensor itself read for the last temperature: a thermistor's or an RTD's ohms, a diode's forward
@@ -448,7 +451,7 @@ impl CoreMeter {
 
     /// The 1N4148 is at `t` degrees C now: its line goes through the forward voltage it reads.
     pub fn calibrate_diode(&mut self, t: f64) -> Result<(), &'static str> {
-        self.call(Command::DiodeCalibrate(t)).map_err(|e| match e {
+        self.change(Command::DiodeCalibrate(t)).map_err(|e| match e {
             CommandError::NoReading => "no forward voltage read yet",
             CommandError::NotApplicable => "the calibration is the 1N4148's, in the Sensor function",
             _ => "the calibration was refused",

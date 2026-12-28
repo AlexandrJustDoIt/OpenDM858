@@ -213,6 +213,42 @@ fn single_takes_one_reading_and_holds() {
     assert!(!app.meter.is_holding());
 }
 
+/// In Hold no other reading comes: a setting of another function leaves the one on show, one of its own takes it away.
+#[test]
+fn a_held_reading_goes_with_a_setting_of_its_own_alone() {
+    use opendm858_dmm::{core::sensor::SensorParams, settings::TempUnit};
+    use opendm858_hal::dm858::sensor::SensorType;
+    let mut app = App::new();
+    press(&mut app, Action::RunHold);
+    let held = app.main_text();
+    let r0 = |r| SensorParams { rtd_r0: r, ..SensorParams::default() };
+    press(&mut app, Action::SensorTypeSet(SensorType::Rtd));
+    press(&mut app, Action::TempUnitSet(TempUnit::F));
+    app.meter.set_sensor_params(r0(500.0));
+    app.meter.set_user_curve(None);
+    app.measure();
+    assert_eq!((app.main_text(), app.last.is_some()), (held, true), "DC volts have no part in them");
+    type Change = (&'static str, fn(&mut App));
+    let changes: [Change; 3] = [
+        ("its unit", |a| a.run(Action::TempUnitSet(TempUnit::K))),
+        ("its type", |a| a.run(Action::SensorTypeSet(SensorType::Thermistor))),
+        ("its R0", |a| a.meter.set_sensor_params(SensorParams { rtd_r0: 1000.0, ..a.meter.sensor_params() })),
+    ];
+    for (what, change) in changes {
+        let mut app = App::new();
+        app.meter.set_sensor_params(r0(100.0));
+        press(&mut app, Action::SensorTypeSet(SensorType::Rtd));
+        press(&mut app, Action::Function(Function::Sensor));
+        press(&mut app, Action::RunHold);
+        assert!(app.last.is_some(), "{what}");
+        change(&mut app);
+        app.measure();
+        assert!(app.last.is_none(), "{what}: {}", app.main_text());
+        press(&mut app, Action::RunHold);
+        assert!(app.last.is_some(), "{what}: running again");
+    }
+}
+
 #[test]
 fn second_measures_the_same_input_in_its_own_function() {
     let mut app = App::new();

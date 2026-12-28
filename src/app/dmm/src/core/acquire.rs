@@ -92,7 +92,7 @@ impl Default for Setup {
 
 impl Setup {
     /// The function the front end measures in: a sensor's own.
-    fn measured_as(&self) -> Function {
+    pub fn measured_as(&self) -> Function {
         sensor::measured_as(self.function, self.sensor, &self.sensor_params)
     }
 
@@ -787,6 +787,11 @@ impl<C: Converter> Acquisition<C> {
         Ok(())
     }
 
+    /// The configuration a reading is taken in now.
+    pub fn config(&self) -> Option<&MeasConfig> {
+        self.configs.get(self.key)
+    }
+
     fn rekey(&mut self) {
         let s = self.setup;
         self.key = self.configs.key(MeasConfig {
@@ -856,9 +861,9 @@ impl<C: Converter> Acquisition<C> {
         self.configure(range, now)
     }
 
-    /// A new setup from `now`. A new function, sensor, rate, chopper or DC volt input configures the front end, and so
-    /// do a resistive sensor's wires and a range other than the running one; a new filter or quantity starts the
-    /// filter over.
+    /// A new setup from `now`. A new function, rate or chopper configures the front end, and so do a range other than
+    /// the running one and what the function measures with: a sensor and its wires, DC volts' input, DC power's volts at
+    /// the load. A new filter or quantity starts the filter over.
     pub fn set(&mut self, setup: Setup, now: u64) -> Result<(), FrontEndError> {
         let old = self.setup;
         self.setup = setup;
@@ -874,14 +879,14 @@ impl<C: Converter> Acquisition<C> {
             // another function's ranges are not these
             self.by_hand = None;
         }
+        let measured = setup.measured_as();
         let same = old.function == setup.function
-            && old.sensor == setup.sensor
+            && old.measured_as() == measured
+            && (setup.function != Function::Sensor || old.sensor == setup.sensor)
             && old.rate_in_force() == setup.rate_in_force()
             && old.chop == setup.chop
-            && old.input_z == setup.input_z
-            && old.power_sense == setup.power_sense
-            && old.sensor_params.four_wire == setup.sensor_params.four_wire
-            && old.sensor_params.user_input == setup.sensor_params.user_input;
+            && (measured != Function::Dcv || old.input_z == setup.input_z)
+            && (measured != Function::DcPower || old.power_sense == setup.power_sense);
         let range = self.start_range(Some(old.measured_as()));
         if !same || range != self.range {
             return self.configure(range, now);
