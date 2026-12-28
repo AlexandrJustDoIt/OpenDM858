@@ -16,13 +16,14 @@
 # OpenDM858 falcon loader into the boot area of the eMMC (sector 16, where the stock boot0
 # lives), and - unless told otherwise - makes it the default boot. The writing is
 # emmc-install.sh's, which comes in the update file beside the image: a power cut leaves the
-# stock or OpenDM858 to start, wherever it comes. What these two replace is backed up first: p10
-# to the stick; the stock loader (the first 4 MiB of the user area) to the stick and into the
-# meter (/data/opendm858, where System > Starts with in the settings finds it). Our loader goes
-# in only if that copy in the meter was kept: it boots nothing but the recovery slot, so the stock
-# comes back only with the stock loader.
+# stock or OpenDM858 to start, wherever it comes. What these two replace is backed up first, with
+# the meter's factory data, next to the update file: every copy is read back, and without a whole
+# one the install stops before it changes anything. The stock loader (the first 4 MiB of the user
+# area) also goes into the meter (/data/opendm858, where System > Starts with in the settings finds
+# it). Our loader goes in only if that copy was kept: it boots nothing but the recovery slot, so
+# the stock comes back only with the stock loader.
 #
-# Files next to the GEL on the USB stick that change what happens:
+# Files next to the update file that change what happens:
 #   opendm858-stock-default.txt  keep the stock as the default boot: its loader stays (ours would
 #                                boot OpenDM858 all the same)
 #   opendm858-no-loader.txt      keep the stock loader, which starts OpenDM858 by the boot-recovery
@@ -37,20 +38,20 @@ if [ -n "${DM858_TEST:-}" ]; then
 else
 	SRC=/mnt/tmp; MEDIA=/mnt/media_rw; DISK=/dev/block/mmcblk0; RIGOL=/rigol/data
 fi
-STICK=
-for d in "$MEDIA"/*; do
-	for f in "$d"/*Update.GEL "$d"/*.GEL; do
-		[ -f "$f" ] && STICK=$d && break
-	done
-	[ -n "$STICK" ] && break
-done
-LOG="${STICK:-$SRC}/opendm858-install.log"
-exec >> "$LOG" 2>&1 || exit 4
-echo "---- OpenDM858 install, $(date)"
 
-# progress for the updater's screen: a pure number, like the stock install reports
+# progress for the updater's screen: a pure number, like the stock install reports, or the reason
+# why it stops - without one that screen stays locked. A property holds 91 characters
 pct() { setprop sys.rigol.upstate "$1" 2>/dev/null || true; echo "-- $1%"; }
 err() { setprop sys.rigol.upstate "err:$1" 2>/dev/null || true; echo "err: $1"; exit "$2"; }
+no_backup() { err "No backup, so nothing installed: free 40 MB on the USB stick, or take another one" 5; }
+
+# the folder of the update file, for the log and the backups: the updater has the file's path in this
+# property; started by hand it may have none, then the first one on a stick counts
+GEL=$(getprop sys.rigol.gel_path 2>/dev/null)
+[ -f "$GEL" ] || for GEL in "$MEDIA"/*/*.GEL; do [ ! -f "$GEL" ] || break; done
+HERE=${GEL%/*}
+exec >> "$HERE/opendm858-install.log" 2>&1 || no_backup
+echo "---- OpenDM858 install, $(date)"
 
 IMG=$SRC/tools/opendm858-boot.img
 emmc() { "${BASH:-sh}" "$SRC/tools/emmc-install.sh" "$@"; }
@@ -58,24 +59,50 @@ emmc() { "${BASH:-sh}" "$SRC/tools/emmc-install.sh" "$@"; }
 pct 5
 [ -f "$IMG" ] || err "no image" 2
 
-# backup: the things that cannot be restored by value + the stock /rigol/data folder
+# The backups: a folder's files, or a partition, the whole or its first MiBs
+copy() { # FROM TO [MIB]
+	# (cp's word does not count: a stick keeps no owners)
+	if [ -d "$1" ]; then cp -a "$1" "$2"; true; else dd if="$1" of="$2" bs=1048576 ${3:+count=$3}; fi 2>/dev/null
+}
+sum() { # PATH [MIB]
+	if [ -d "$1" ]; then
+		(cd "$1" && find . -type f | sort | while IFS= read -r f; do md5sum "$f"; done)
+	else
+		dd if="$1" bs=1048576 ${2:+count=$2} 2>/dev/null
+	fi | md5sum
+}
+# what is read next comes from the stick, not from the page cache
+uncached() { sync; { echo 3 > /proc/sys/vm/drop_caches; } 2>/dev/null || true; }
+
+# A copy of PATH next to the update file, which gets its name once it is read back whole. One that is
+# there already will do; another meter's stays, and this one goes next to it with the date in its name
+NEW=$HERE/opendm858-backup.new
+save() { # PATH NAME [END] [MIB]
+	want=$(sum "$1" $4)
+	for f in "$HERE/$2"*"$3"; do
+		[ ! -e "$f" ] || [ "$(sum "$f" $4)" != "$want" ] || { echo "backup: $f is there"; return; }
+	done
+	f=$HERE/$2$3
+	while [ -e "$f" ]; do f=$HERE/$2-$(date +%Y%m%d-%H%M%S)$3; done
+	copy "$1" "$NEW" $4 && uncached && [ "$(sum "$NEW" $4)" = "$want" ] && mv "$NEW" "$f" && sync && [ -e "$f" ] \
+		|| { rm -rf "$NEW"; echo "backup: $f did not take"; no_backup; }
+	echo "backup: $f"
+}
+
 pct 20
-if [ -n "$STICK" ] && [ ! -f "$STICK/opendm858-p10-stock-recovery.img" ]; then
-	dd if=${DISK}p10 of="$STICK/opendm858-p10-stock-recovery.img" bs=1048576 2>/dev/null
+rm -rf "$NEW"
+# the recovery slot, while it holds the stock's image: OpenDM858's loads its kernel at another address
+kernel_at() { dd if="$1" bs=4 skip=3 count=1 2>/dev/null | md5sum; }
+if dd if=${DISK}p10 bs=8 count=1 2>/dev/null | grep -q ANDROID! \
+	&& [ "$(kernel_at ${DISK}p10)" != "$(kernel_at "$IMG")" ]; then
+	save ${DISK}p10 opendm858-p10-stock-recovery .img
 fi
-if [ -n "$STICK" ] && [ -d "$RIGOL" ] && [ ! -d "$STICK/opendm858-rigol-data-backup" ]; then
-	mkdir -p "$STICK/opendm858-rigol-data-backup" 2>/dev/null && cp -a "$RIGOL"/. "$STICK/opendm858-rigol-data-backup/" 2>/dev/null || true
-fi
+[ ! -d "$RIGOL" ] || save "$RIGOL" opendm858-rigol-data-backup
 pct 35
 # the stock runs, so its loader belongs at sector 16: a power cut in an update can have left it in
-# the spare place alone. This meter's own then goes on the stick; one that holds a copy already -
-# another meter's, or an earlier one - keeps it, and this one goes next to it.
+# the spare place alone
 emmc loader restore --yes || err "loader write failed" 3
-if [ -n "$STICK" ]; then
-	S="$STICK/opendm858-stock-loader.img"
-	[ -f "$S" ] && S="$STICK/opendm858-stock-loader-$(date +%Y%m%d-%H%M%S).img"
-	dd if=$DISK of="$S" bs=1048576 count=4 2>/dev/null
-fi
+save $DISK opendm858-stock-loader .img 4
 
 pct 55
 # (it checks the image, the loader beside it and the slot before it writes)
@@ -84,9 +111,9 @@ emmc install "$IMG" --yes || err "install failed" 3
 pct 75
 # our loader; where it is not wanted, or could not go in, the stock loader starts OpenDM858 by the
 # command in misc
-if [ -f "$STICK/opendm858-stock-default.txt" ]; then
+if [ -f "$HERE/opendm858-stock-default.txt" ]; then
 	echo "the stock stays the default"
-elif [ -f "$STICK/opendm858-no-loader.txt" ]; then
+elif [ -f "$HERE/opendm858-no-loader.txt" ]; then
 	emmc switch recovery --yes || err "misc write failed" 3
 else
 	emmc default us --yes || emmc switch recovery --yes || err "loader write failed" 3
@@ -94,8 +121,7 @@ fi
 
 pct 90
 echo "done: $IMG"
-# the stock's own install ends the same way: flag file, 100%, reboot
-touch "$SRC/upgrade.txt" 2>/dev/null
+# the stock's own install ends the same way: 100%, reboot
 pct 100
 sync
 sleep 1
