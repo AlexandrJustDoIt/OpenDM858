@@ -9,7 +9,7 @@
 #
 # The stock loader's U-Boot shell (uart-react.sh presses the key for its prompt) can boot the stock
 # (`run setargs_mmc boot_normal`), the recovery slot (`run boot_recovery`) or enter FEL (`efex`)
-# whatever the flags say. OpenDM858's U-Boot has none of the three.
+# whatever misc says. OpenDM858's U-Boot has none of the three.
 set -eu
 dev=${UART:-/dev/ttyUSB0}
 raw=""

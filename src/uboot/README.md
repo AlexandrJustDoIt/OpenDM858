@@ -30,8 +30,8 @@ FEL boot takes all of it) and `u-boot.bin` (U-Boot only).
   [docs/dm858-display.md](../../docs/dm858-display.md), Black screens.
 - **Console.** U-Boot logs to UART0, 115200 8N1 (`ttyS0` in the stock kernel). Its pins are not exposed on the outside
   of the case, so a UART adapter on the debug header is needed to see the boot.
-- **The stock system: this U-Boot cannot start it.** Its `bootcmd` tries when the flags ask for the stock
-  (`boot_stock`), but the stock's kernel in p6 is a plain ARM `Image`, which `bootm` refuses ("Wrong Image Type"), and
-  the device tree that kernel needs is inside the stock U-Boot. Only the stock loader starts the stock.
+- **The stock system: this U-Boot cannot start it.** The stock's kernel in p6 is a plain ARM `Image`, which `bootm`
+  refuses ("Wrong Image Type"), and the device tree that kernel needs is inside the stock U-Boot. Only the stock loader
+  starts the stock; the `bootcmd` here always takes the recovery slot.
 
 To try a build without installing it, start it from RAM: [src/fel](../fel/README.md).

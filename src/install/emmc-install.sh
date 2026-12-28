@@ -17,7 +17,7 @@
 # - the boot ROM starts the loader at user-area sector 16, or the spare copy at sector 256 when that
 #   one fails its check. Only sector 16 ever gets ours, its first sector last, and only with the
 #   stock loader whole in the spare place;
-# - while the slot is written the stock stands in: its loader in both places, the flags at its system.
+# - while the slot is written the stock stands in: its loader in both places, no command in misc.
 #
 # Runs on the device: under our system via scp + ssh, under the stock via `adb push ... /sdcard &&
 # adb shell`; do_extract.sh runs it from the update file. Everything is a dry run until --yes.
@@ -30,15 +30,12 @@
 #                                            loader is there: that one stays. An image without a
 #                                            loader keeps ours, if that boots it
 #   emmc-install.sh restore BACKUP [--yes]   put an earlier p10 back
-#   emmc-install.sh switch recovery|normal [--yes]   the flags alone, which say what the stock
-#                                            loader starts: p10 (recovery) or the stock (normal).
-#                                            They are the boot-recovery command in misc, which sends
-#                                            it to p10, and the magic of the stock boot image in p6
-#                                            ("ANDROID!" -> "OPEN858!"), which keeps it from the
-#                                            stock system
+#   emmc-install.sh switch recovery|normal [--yes]   what the stock loader starts: p10 (recovery:
+#                                            by the boot-recovery command in misc) or the stock
+#                                            (normal: without it)
 #   emmc-install.sh default us|stock [--yes] the persistent choice: every power-on boots OpenDM858
-#                                            (us: our loader, if a copy of it is kept, and the
-#                                            flags) or the stock (stock: its loader and the flags)
+#                                            (us: our loader, or without a kept copy of it that
+#                                            command) or the stock (stock: its loader, no command)
 #   emmc-install.sh loader show              what sits at user-area sector 16: the stock loader or
 #                                            ours
 #   emmc-install.sh loader backup [DIR]      the first 4 MiB of the user area (the loader) -> DIR
@@ -255,9 +252,10 @@ put_whole() { # DEVICE AT FILE FROM LEN
 }
 
 # The loader that FILE has from FROM on to sector 16; before that everything behind its place as
-# BACKUP, the stock's, has it: with the stock loader whole in the spare place the boot ROM finds one
-# whole loader at every moment. What is there already is not written
+# BACKUP, the stock's, has it, and p6 with its magic: the boot ROM finds one whole loader at every
+# moment, and the stock one its system. What is there already is not written
 put_loader() { # FILE FROM BACKUP
+	mend_p6 || return 1
 	pl=$((FIRST + PLACE))
 	holds $DEV $pl "$3" $pl $((HEAD - pl)) || put $DEV $pl "$3" $pl $((HEAD - pl)) || return 1
 	holds $DEV $FIRST "$1" "$2" $PLACE || put_whole $DEV $FIRST "$1" "$2" $PLACE
@@ -269,52 +267,58 @@ put_ours() { # LOADER BACKUP
 	return 1
 }
 
-# Whether the flags send the stock loader to the recovery slot: the command in misc, or the p6 magic
-flags_on() {
-	dd if=$P9 bs=1 count=13 2>/dev/null | grep -q boot-recovery \
-		|| dd if=$P6 bs=1 count=8 2>/dev/null | grep -q OPEN858!
-}
+# Whether misc holds at byte AT the command that sends the stock loader to the recovery slot. It reads
+# the one at 0
+command_at() { dd if=$P9 bs=1 skip="$1" count=13 2>/dev/null | grep -q boot-recovery; }
 
 # TEXT, LEN bytes as printf makes them, at the start of PARTITION, read back
-flag() { # PARTITION LEN TEXT
+put_text() { # PARTITION LEN TEXT
 	printf "$3" | write of="$1" bs=512 && uncached \
 		&& [ "$(bytes_at "$1" 0 "$2" | md5sum)" = "$(printf "$3" | md5sum)" ]
 }
-# The flags to the recovery slot (on) or to the stock (off). The p6 magic breaks last and comes back
-# first: broken without the command in misc it leaves the stock loader nothing to start. The zero
-# belongs to the command: the loader compares it whole, and what it clears itself it fills with 0xff
-flags_set() { # on|off
-	# a second command at 16 KiB, where the stock loader does not look, goes
-	if dd if=$P9 bs=1 skip=16384 count=13 2>/dev/null | grep -q boot-recovery; then
+# p6 gets the magic of the stock boot image back where it reads "OPEN858!": without it the stock loader
+# starts nothing when no command in misc sends it to the recovery slot
+mend_p6() {
+	dd if=$P6 bs=1 count=8 2>/dev/null | grep -q OPEN858! || return 0
+	put_text $P6 8 ANDROID!
+}
+# That command written (on) or cleared (off). Its zero belongs to it: the loader compares it whole, and
+# what it clears itself it fills with 0xff. A second command at 16 KiB goes
+command_set() { # on|off
+	mend_p6 || return 1
+	if command_at 16384; then
 		put $P9 16384 /dev/zero 0 512 || return 1
 	fi
 	if [ "$1" = on ]; then
-		flag $P9 14 'boot-recovery\000' && flag $P6 8 OPEN858!
-	else
-		flag $P6 8 ANDROID! && put $P9 0 /dev/zero 0 512
+		put_text $P9 14 'boot-recovery\000'
+	elif command_at 0; then
+		put $P9 0 /dev/zero 0 512
 	fi
 }
-# They are written in place: p6 must hold the stock boot image
-flags_can_change() {
+# The stock is about to be what the meter starts: p6 must hold its boot image, whole or as mend_p6 finds it
+stock_boots() {
 	case "$(dd if=$P6 bs=1 count=8 2>/dev/null)" in
 	ANDROID!|OPEN858!) ;;
 	*) die "$P6 holds no stock boot image: nothing written" ;;
 	esac
 }
-# The recovery slot is about to be the only thing the meter starts: it must hold an image our loader boots
+# The recovery slot is about to be what the meter starts: it must hold an image our loader boots
 slot_boots() { falcon_takes $P10 || die "p10 holds no image to start: install one first"; }
 
 # IMAGE into p10. With our loader at sector 16, or one the boot ROM would refuse, LOADER goes there (the
 # kept one without it); a stock loader stays: that was the owner's choice. Our loader has nothing to
 # start while the slot is written, so the stock stands in: a power cut leaves the version before until
-# the stock loader goes in, then the stock, and the new version once our loader is whole again.
+# the stock loader goes in, then the stock, and the new version once our loader is whole again. A stock
+# loader that starts p10 by the command in misc gets that one back after the image.
 put_slot() { # IMAGE LOADER (or "")
 	isz=$(($(wc -c < "$1")))
 	psz=$(part_size $P10)
 	[ "$isz" -le "$psz" ] || die "image $isz bytes does not fit p10 ($psz)"
+	stock_boots
 	now=$(loader_kind $DEV $FIRST)
 	ub=$2
 	bak=""
+	sent=""
 	if [ "$now" != stock ]; then
 		if [ -z "$ub" ]; then
 			ub=$OURS
@@ -322,14 +326,11 @@ put_slot() { # IMAGE LOADER (or "")
 				|| die "the loader in the meter does not boot $1: put the u-boot-sunxi-with-spl.bin of its release next to it"
 		fi
 		bak=$(find_stock_backup) || exit 1
-	fi
-	flags=""
-	if [ -n "$bak" ] || flags_on; then
-		flags_can_change
-		flags=1
+	elif command_at 0; then
+		sent=1
 	fi
 	if [ -z "$YES" ]; then
-		say "DRY RUN: would write $1 ($isz bytes) to p10$([ -n "$flags" ] && echo ", the flags at the stock meanwhile")"
+		say "DRY RUN: would write $1 ($isz bytes) to p10$([ -n "$sent" ] && echo ", misc without its command meanwhile")"
 		if [ -n "$bak" ]; then
 			say "DRY RUN: and $ub to sector 16 (now: $now), the stock loader from $bak meanwhile"
 		else
@@ -343,15 +344,15 @@ put_slot() { # IMAGE LOADER (or "")
 		{ [ -z "$bak" ] && rm -f "$OURS"; } 2>/dev/null || die "cannot keep $2 in $KEEP: nothing written"
 		say "warn: cannot keep $2 in $KEEP: the boot choice has no loader of ours"
 	fi
-	say "writing $1 to p10$([ -n "$flags" ] && echo ", the flags at the stock meanwhile")"
-	[ -z "$flags" ] || flags_set off || die "the flags did not take: nothing installed"
+	say "writing $1 to p10"
+	command_set off || die "misc did not take: nothing installed"
 	[ -z "$bak" ] || put_loader "$bak" $FIRST "$bak" || die "the stock loader did not take: nothing installed"
 	put_whole $P10 0 "$1" 0 $isz || die "$1 did not take: the meter starts the stock until an install does"
 	if [ -n "$bak" ]; then
 		put_ours "$ub" "$bak" || die "$ub did not take: the meter starts the stock until an install does"
 		say "loader: $ub at sector 16"
 	fi
-	[ -z "$flags" ] || flags_set on || die "the flags did not take: run this again"
+	[ -z "$sent" ] || command_set on || die "misc did not take: run this again"
 	# (copies that nothing reads)
 	rm -f "$KEEP/opendm858-p10-backup.img" "$KEEP/opendm858-loader-before-update.bin" 2>/dev/null || true
 	say "p10 holds $1 (read back)"
@@ -404,7 +405,7 @@ cmd_restore() {
 	img="${1:-}"
 	[ -f "$img" ] || die "no such backup: $img"
 	# one that OpenDM858's loader does not boot, as the stock's own, is for a meter that starts the stock
-	falcon_takes "$img" || { [ "$(loader_kind $DEV $FIRST)" = stock ] && ! flags_on; } \
+	falcon_takes "$img" || { [ "$(loader_kind $DEV $FIRST)" = stock ] && ! command_at 0; } \
 		|| die "$img holds no OpenDM858, and the meter starts p10: default stock first"
 	put_slot "$img" ""
 }
@@ -412,33 +413,32 @@ cmd_restore() {
 cmd_switch() {
 	need_root
 	case "${1:-}" in
-	recovery) slot_boots ;;
-	normal) ;;
+	recovery) slot_boots; set -- on "p10" ;;
+	normal)   stock_boots; set -- off "the stock" ;;
 	*)	die "switch wants recovery or normal" ;;
 	esac
-	flags_can_change
-	[ -n "$YES" ] || { say "DRY RUN: would point the flags at $1; --yes"; return; }
-	flags_set "$([ "$1" = recovery ] && echo on || echo off)" || die "the flags did not take: run this again"
-	say "the flags say $1 (misc, and the p6 magic: $(dd if=$P6 bs=1 count=8 2>/dev/null))"
+	[ -n "$YES" ] || { say "DRY RUN: would make the stock loader start $2; --yes"; return; }
+	command_set $1 || die "misc did not take: run this again"
+	say "the stock loader starts $2"
 }
 
-# The persistent choice, by the loader and the flags
+# The persistent choice: our loader or the stock's, and what that one starts
 cmd_default() {
 	need_root
 	what="${1:-}"
-	flags_can_change
 	now=$(loader_kind $DEV $FIRST)
 	case "$what" in
 	us)
 		slot_boots
-		# our falcon loader, if a copy is kept: it boots the recovery slot whatever the flags say
+		# our falcon loader, if a copy is kept: it boots the recovery slot, and nothing else
 		ub=""
 		if [ -f "$OURS" ]; then
 			[ "$(loader_kind "$OURS" 0)" = ours ] || die "$OURS is not the OpenDM858 loader"
 			holds $DEV $FIRST "$OURS" 0 $PLACE || ub=$OURS
 		fi
 		if [ -z "$YES" ]; then
-			say "DRY RUN: would point the flags at p10$([ -n "$ub" ] && echo ", and put $ub at sector 16 (now: $now)"); --yes"
+			say "DRY RUN: would start OpenDM858 by $([ -n "$ub" ] && echo "$ub, put at sector 16" \
+				|| echo "the loader there") (now: $now); --yes"
 			return
 		fi
 		if [ -n "$ub" ]; then
@@ -446,20 +446,23 @@ cmd_default() {
 			bak=$(find_stock_backup) || exit 1
 			put_ours "$ub" "$bak" || die "$ub did not take at sector 16: run this again"
 			say "loader: ours at sector 16"
+			now=ours
 		fi
-		flags_set on || die "the flags did not take: run this again"
+		# the stock's starts it by the command in misc; ours reads none
+		command_set "$([ "$now" = ours ] && echo off || echo on)" || die "misc did not take: run this again"
 		say "default boot: OpenDM858"
 		;;
 	stock)
-		# our loader boots the recovery slot whatever the flags say: with it at sector 16 - or a
-		# loader the boot ROM refuses - the stock loader has to come back; refused without a backup
+		stock_boots
+		# with our loader at sector 16 - or one the boot ROM refuses - the stock's has to come back;
+		# refused without a backup
 		bak=""
 		if [ "$now" != stock ]; then bak=$(find_stock_backup) || exit 1; fi
 		if [ -z "$YES" ]; then
-			say "DRY RUN: would point the flags at the stock$([ -n "$bak" ] && echo ", and restore its loader from $bak"); --yes"
+			say "DRY RUN: would start the stock$([ -n "$bak" ] && echo ", its loader restored from $bak"); --yes"
 			return
 		fi
-		flags_set off || die "the flags did not take: run this again"
+		command_set off || die "misc did not take: run this again"
 		if [ -n "$bak" ]; then
 			put_loader "$bak" $FIRST "$bak" || die "the stock loader did not take at sector 16: run this again"
 			say "loader: stock loader restored from $bak (sector 16 on)"
@@ -470,7 +473,7 @@ cmd_default() {
 	esac
 }
 
-# The loader at user-area sector 16 alone: what it starts is up to the flags, or p10 when it is ours
+# The loader at user-area sector 16 alone: ours starts p10, the stock's what misc says
 cmd_loader() {
 	need_root
 	what="${1:-}"
@@ -519,7 +522,7 @@ cmd_loader() {
 			return
 		fi
 		put_loader "$bak" $FIRST "$bak" || die "the stock loader did not take at sector 16: run this again"
-		say "stock loader restored from $bak; the flags decide now (default stock for the stock)"
+		say "stock loader restored from $bak; it starts what misc says (default stock: the stock)"
 		;;
 	*)	die "loader wants show, backup, install or restore" ;;
 	esac

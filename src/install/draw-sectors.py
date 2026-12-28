@@ -50,7 +50,7 @@ FIRST, SPARE, PLACE = (int(re.search(rf"^{k}=(\d+)$", read("src/install/emmc-ins
                        for k in ("FIRST", "SPARE", "PLACE"))
 RAM = {k: re.search(rf"^{k}=(0x\w+)", read("src/install/layout.env"), re.M)[1]
        for k in ("KERNEL_ADDR", "INITRD_ADDR", "DTB_ADDR")}
-MISC, BOOT, SLOT = (PARTS[p][1] for p in ("p9", "p6", "p10"))
+MISC, SLOT = (PARTS[p][1] for p in ("p9", "p10"))
 
 
 def n(x):
@@ -128,10 +128,10 @@ CONTENTS = {
     "": ("rigol", "The partition table and the loaders", "the next picture shows each sector", "its loader, 32 KiB"),
     "p2": ("rigol", "Rigol's start picture and fonts", "", ""),
     "p5": ("rigol", "The settings of Rigol's U-Boot", "", ""),
-    "p6": ("rigol", "Rigol's kernel", "the first 8 bytes are one of the flags", "8 bytes: a flag"),
+    "p6": ("rigol", "Rigol's kernel", "", ""),
     "p7": ("rigol", "Rigol's Android system", "", ""),
     "p8": ("meter", "Settings, of Rigol's software and of ours", "ours are in /data/opendm858", "settings, copies"),
-    "p9": ("rigol", "Messages to Rigol's loader", "the first 14 bytes are the other flag", "14 bytes: a flag"),
+    "p9": ("rigol", "Messages to Rigol's loader", "", "a message, if asked"),
     "p10": ("ours", "OpenDM858: kernel, system, device tree", "as delivered: Rigol's recovery system", "its image"),
     "p11": ("rigol", "Android's cache", "", ""),
     "p12": ("free", "empty", "", ""),
@@ -251,17 +251,16 @@ def changes():
     free(41088, PARTS["p2"][1] - 1, "empty up to p2")
     y += 14
     head("In the partitions")
-    row(BOOT, BOOT, "p6, its first 8 bytes: a flag", ("rigol", "“ANDROID!”", "the mark of a kernel that can start"),
-        ("ours", "“OPEN858!”", "Rigol's U-Boot cannot start this one"))
     row(*PARTS["p8"][1:], "p8, one folder in it", ("free", "nothing"),
         ("ours", "/data/opendm858", "settings, a copy of the calibration, both loaders"))
-    row(MISC, MISC, "p9, its first 14 bytes: a flag", ("rigol", "no message", "Rigol's U-Boot starts p6"),
-        ("ours", "“boot-recovery”", "Rigol's U-Boot starts p10"))
+    row(MISC, MISC, "p9, its first 14 bytes", ("rigol", "No message",
+                                               "one, “boot-recovery”, only on a meter that keeps Rigol's loader and"
+                                               " starts OpenDM858 with it"))
     row(*PARTS["p10"][1:], "p10, the recovery slot", ("rigol", "Rigol's recovery system"),
         ("ours", "OpenDM858's image", "below, part by part"))
     row(*PARTS["p15"][1:], "p15", ("meter", "This meter's calibration, licence and serial number",
                                    "OpenDM858 reads them and never writes here"))
-    p.text(24, y + 14, "p1, p2, p5, p7, p11 to p14, p16 and p17: OpenDM858 changes nothing in them."
+    p.text(24, y + 14, "p1, p2, p5 to p7, p11 to p14, p16 and p17: OpenDM858 changes nothing in them."
            " A backup of p10 that you ask for goes to p1.", fill=GREY)
     y += 46
     p.text(24, y, "Inside p10, and where the loader puts each part in the RAM", 13, weight=700)
@@ -325,10 +324,11 @@ def start():
             "A DM858 as Rigol delivers it, and one set to start with the stock, has Rigol's loader in both places.",
             "OpenDM858's loader can start nothing but p10. Rigol's U-Boot starts what p9 names, and nothing at all when"
             " that one is broken.",
+            "p9 names p10 only on a meter that keeps Rigol's loader in the first place and starts OpenDM858 with it.",
             "So the image in p10 is only replaced while Rigol's loader is in the first place and p9 does not name p10."
             )):
         p.text(24, y + 16 * i, line, fill=GREY)
-    return p.svg(y + 50)
+    return p.svg(y + 66)
 
 
 # --- what is written in which order -----------------------------------------------------------------------------
@@ -337,13 +337,11 @@ BROKEN = ("free", "")
 STOCK_L, OLD_L, NEW_L, OUR_L = (("rigol", "Rigol's loader"), ("ours", "ours, as before"), ("ours", "ours, new"),
                                 ("ours", "ours"))
 OLD, NEW, OURS = ("ours", "OpenDM858, as before"), ("ours", "OpenDM858, new"), ("ours", "OpenDM858")
-ON, OFF = ("ours", "OpenDM858"), ("rigol", "Rigol's software")
-RECOVERY = ("rigol", "Rigol's recovery system")
+RIGOLS, RECOVERY = ("rigol", "Rigol's software"), ("rigol", "Rigol's recovery system")
 PLACES = {
     "first": ("First place", f"sectors {span(FIRST, FIRST + PLACE - 1)}"),
     "spare": ("Spare place", f"sectors {span(SPARE, SPARE + PLACE - 1)}"),
     "slot": ("p10", f"from sector {n(SLOT)}"),
-    "flags": ("Flags", "p9 (14 bytes), p6 (8 bytes)"),
     "files": ("Kept in the meter", "p8, /data/opendm858"),
 }
 
@@ -351,20 +349,17 @@ PLACES = {
 def starts(state):
     """What the meter starts: the boot ROM's rule, then the loader's."""
     loader = state["first"] if state["first"] != BROKEN else state["spare"]
-    if loader[0] == "ours" or state["flags"] == ON:
+    if loader[0] == "ours":
         return state["slot"] if state["slot"][0] == "ours" else None
-    return OFF
+    return RIGOLS
 
 
 def writes(state, steps):
     """The single writes of `steps`, [(what, place, new content)]: [(step, place, state before, state after)]. A loader
-    and an image go in with their first sector blanked first and written last. The flags are two writes, and Rigol's
-    loader goes by the one in p9: the first to OpenDM858, the second to Rigol's software, after p6's."""
+    and an image go in with their first sector blanked first and written last."""
     out = []
     for step, (_, place, new) in enumerate(steps):
-        each = [new] if place == "files" else [BROKEN, BROKEN, new] if place != "flags" else \
-            [state[place] if new == OFF else new, new]
-        for content in each:
+        for content in [new] if place == "files" else [BROKEN, BROKEN, new]:
             after = dict(state, **{place: content})
             out.append((step, place, state, after))
             state = after
@@ -424,15 +419,17 @@ def timeline(p, y, x, cw, state, steps, labels=True):
             strong = OWNERS[owner][0]
             x0, x1 = left(a / 2) + 1.5, left(k / 2) - 1.5
             p.out.append(f'<rect x="{x0:.1f}" y="{ry}" width="{x1 - x0:.1f}" height="34" rx="3" fill="{strong}"/>')
-            p.text((x0 + x1) / 2, ry + 21.5, what, 12.5, "middle", 700, "#ffffff")
+            lines = [what] if 7.8 * len(what) < x1 - x0 else what.split(", ")
+            for i, line in enumerate(lines):
+                p.text((x0 + x1) / 2, ry + 21.5 + 14 * (i - (len(lines) - 1) / 2), line, 12.5, "middle", 700, "#ffffff")
             a = k
     return ry + 34
 
 
 def foot(p, y):
     for i, line in enumerate((
-            "Each loader, image and flag is read back before the next write. A loader and an image get their first"
-            " sector blanked first and written last,", "so half of one never passes for a whole one.")):
+            "Everything is read back before the next write. A loader and an image get their first sector blanked first"
+            " and written last,", "so half of one never passes for a whole one.")):
         p.text(24, y + 26 + 16 * i, line, fill=GREY)
     return p.svg(y + 60)
 
@@ -441,13 +438,11 @@ def update():
     p = Picture("What an update writes, and what the meter starts if the power goes",
                 "From left to right, a column for each write. Rigol's software stands in while the image is replaced.",
                 ("ours", "rigol"), writing=True)
-    y = timeline(p, 106, 216, 47.5, dict(first=OLD_L, spare=STOCK_L, slot=OLD, flags=ON, files=("ours", "")), [
-        ("the new|loader|kept", "files", ("ours", "Rigol's loader, and ours, new")),
-        ("the flags|to Rigol's", "flags", OFF),
+    y = timeline(p, 106, 216, 63.3, dict(first=OLD_L, spare=STOCK_L, slot=OLD, files=("ours", "")), [
+        ("the new|loader kept", "files", ("ours", "Rigol's loader, and ours, new")),
         ("Rigol's loader in", "first", STOCK_L),
         ("the new version in", "slot", NEW),
-        ("our new loader in", "first", NEW_L),
-        ("the flags|to OpenDM858", "flags", ON)])
+        ("our new loader in", "first", NEW_L)])
     return foot(p, y)
 
 
@@ -455,12 +450,11 @@ def install():
     p = Picture("What the first installation writes, and what the meter starts if the power goes",
                 "The update file on a USB stick, started in Rigol's software. The copies for the stick come before"
                 " these writes.", ("ours", "rigol", "free"), writing=True)
-    y = timeline(p, 106, 216, 63.3, dict(first=STOCK_L, spare=STOCK_L, slot=RECOVERY, flags=OFF, files=("free", "")), [
+    y = timeline(p, 106, 216, 76, dict(first=STOCK_L, spare=STOCK_L, slot=RECOVERY, files=("free", "")), [
         ("our loader|kept", "files", ("ours", "our loader")),
         ("OpenDM858 in", "slot", OURS),
         ("Rigol's|kept", "files", ("ours", "our loader, and Rigol's")),
-        ("our loader in", "first", OUR_L),
-        ("the flags|to OpenDM858", "flags", ON)])
+        ("our loader in", "first", OUR_L)])
     return foot(p, y)
 
 
@@ -469,14 +463,12 @@ def switch():
                 "Settings > System > Starts with. Neither way touches the image in p10.", ("ours", "rigol"),
                 writing=True)
     kept = ("ours", "both loaders")
-    us = dict(first=OUR_L, spare=STOCK_L, slot=OURS, flags=ON, files=kept)
+    us = dict(first=OUR_L, spare=STOCK_L, slot=OURS, files=kept)
     p.text(216, 124, "To Rigol's software", 13.5, weight=700)
     p.text(612, 124, "To OpenDM858", 13.5, weight=700)
-    y = timeline(p, 130, 216, 51, us, [
-        ("the flags|to Rigol's software", "flags", OFF), ("Rigol's loader in", "first", STOCK_L)])
-    timeline(p, 130, 612, 45.5, dict(us, first=STOCK_L, flags=OFF), [
-        ("Rigol's|kept", "files", kept), ("our loader in", "first", OUR_L), ("the flags|to OpenDM858", "flags", ON)],
-        labels=False)
+    y = timeline(p, 130, 216, 70, us, [("Rigol's loader in", "first", STOCK_L)])
+    timeline(p, 130, 612, 60, dict(us, first=STOCK_L), [
+        ("Rigol's|kept", "files", kept), ("our loader in", "first", OUR_L)], labels=False)
     return foot(p, y)
 
 

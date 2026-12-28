@@ -139,11 +139,11 @@ A release is that version as a GitHub release, a stable version and an early one
 4. tag that commit of `main` `v<version>` - `v0.0.3` for version 0.0.3 - and push the tag.
 
 For the tag the *Release* workflow (`.github/workflows/release.yml`) builds every file of the release from the tagged
-commit with `src/install/release.sh` - the boot image, the update (GEL), the loader, the eMMC install and the stock
-restore - and publishes it: the app, the kernel and the loader side by side, then a job that packs them. It refuses
-a tag that is no version or is not on `main`, one that is not the version in `src/app/meter/Cargo.toml`, notes whose
-title is not that version, and an image whose app is not the tagged commit's, so the release, About and *What's new*
-cannot drift apart. A release made by hand for the tag keeps its text and gets the workflow's files. Run by hand on a
+commit with `src/install/release.sh` - the boot image, the update (GEL), the loader, the eMMC install and the stock's
+loader - and publishes it: the app, the kernel and the loader side by side, then a job that packs them. It refuses a tag
+that is no version or is not on `main`, one that is not the version in `src/app/meter/Cargo.toml`, notes whose title is
+not that version, and an image whose app is not the tagged commit's, so the release, About and *What's new* cannot drift
+apart. A release made by hand for the tag keeps its text and gets the workflow's files. Run by hand on a
 branch (*Actions > Release > Run workflow*), it builds the same files as a download of the run and publishes nothing;
 `src/install/release.sh` builds them here, from a clean checkout, into `src/install/out/release/`.
 

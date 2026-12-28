@@ -42,7 +42,7 @@ done
 
 cfg=$src/uboot/rigol_dm858_defconfig
 for v in kernel_addr_r ramdisk_addr_r fdt_addr_r; do
-	grep -q "setexpr $v \*\${hdr}" "$cfg" || fail "$cfg: boot_ours does not take $v from the image header"
+	grep -q "setexpr $v \*\${hdr}" "$cfg" || fail "$cfg: the bootcmd does not take $v from the image header"
 done
 
 grep -q 'layout.env' "$src/fel/fel-boot.sh" || fail "fel-boot.sh does not read layout.env"

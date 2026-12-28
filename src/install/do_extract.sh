@@ -19,15 +19,14 @@
 # stock or OpenDM858 to start, wherever it comes. What these two replace is backed up first: p10
 # to the stick; the stock loader (the first 4 MiB of the user area) to the stick and into the
 # meter (/data/opendm858, where System > Starts with in the settings finds it). Our loader goes
-# in only if that copy in the meter was kept: it boots the recovery slot whatever the flags say,
-# so the stock comes back only with the stock loader. The p6 magic (ANDROID!) and the p9 flag,
-# which make it the default, are well known and come back with Starts with: Stock.
+# in only if that copy in the meter was kept: it boots nothing but the recovery slot, so the stock
+# comes back only with the stock loader.
 #
 # Files next to the GEL on the USB stick that change what happens:
-#   opendm858-stock-default.txt  keep the stock as the default boot: no flag, and the stock
-#                                loader stays (ours would boot OpenDM858 all the same)
-#   opendm858-no-flag.txt        install only: touch neither misc nor the p6 magic
-#   opendm858-no-loader.txt      keep the stock loader (do not write sector 16)
+#   opendm858-stock-default.txt  keep the stock as the default boot: its loader stays (ours would
+#                                boot OpenDM858 all the same)
+#   opendm858-no-loader.txt      keep the stock loader, which starts OpenDM858 by the boot-recovery
+#                                command in misc
 product_name=DM2058
 
 # test-boot-choice.sh runs this against files: DM858_TEST is the folder that stands in for the
@@ -58,8 +57,6 @@ emmc() { "${BASH:-sh}" "$SRC/tools/emmc-install.sh" "$@"; }
 
 pct 5
 [ -f "$IMG" ] || err "no image" 2
-# without --yes it checks the image, the loader beside it and the slot, and writes nothing
-emmc install "$IMG" || err "not a fitting image" 2
 
 # backup: the things that cannot be restored by value + the stock /rigol/data folder
 pct 20
@@ -81,18 +78,16 @@ if [ -n "$STICK" ]; then
 fi
 
 pct 55
-emmc install "$IMG" --yes || err "write failed" 3
+# (it checks the image, the loader beside it and the slot before it writes)
+emmc install "$IMG" --yes || err "install failed" 3
 
 pct 75
-# our loader and the flags; the flags alone where the loader is not wanted, or could not go in: the
-# stock loader starts OpenDM858 by them
+# our loader; where it is not wanted, or could not go in, the stock loader starts OpenDM858 by the
+# command in misc
 if [ -f "$STICK/opendm858-stock-default.txt" ]; then
 	echo "the stock stays the default"
-elif [ -f "$STICK/opendm858-no-flag.txt" ]; then
-	[ -f "$STICK/opendm858-no-loader.txt" ] || emmc loader install "$SRC/tools/u-boot-sunxi-with-spl.bin" --yes \
-		|| err "loader write failed" 3
 elif [ -f "$STICK/opendm858-no-loader.txt" ]; then
-	emmc switch recovery --yes || err "flags write failed" 3
+	emmc switch recovery --yes || err "misc write failed" 3
 else
 	emmc default us --yes || emmc switch recovery --yes || err "loader write failed" 3
 fi

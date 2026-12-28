@@ -4,7 +4,7 @@
 # release.sh: every file of a GitHub release, built from this checkout.
 #
 #   src/install/release.sh          -> src/install/out/release/: the boot image, the update (GEL), the loader, the
-#                                   eMMC install and the stock restore - the files a release carries
+#                                   eMMC install and the stock's loader - the files a release carries
 #   src/install/release.sh PART..   parts of it: app, kernel and loader, of which none needs another, and files, which
 #                                   packs those three
 #
@@ -44,9 +44,8 @@ files() {
 
 	rm -rf "$out"
 	mkdir -p "$out"
-	kit=$root/utilities/restore-stock
 	cp "$here/out/opendm858-boot.img" "$here/out/OpenDM858Update.GEL" "$src/uboot/out/u-boot-sunxi-with-spl.bin" \
-		"$here/emmc-install.sh" "$kit/dm858-stock-loader.img" "$kit/restore-stock.sh" "$kit/restore-stock.bat" "$out/"
+		"$here/emmc-install.sh" "$root/utilities/restore-stock/dm858-stock-loader.img" "$out/"
 	echo "release.sh: $out ($about)"
 	(cd "$out" && sha256sum -- *)
 }

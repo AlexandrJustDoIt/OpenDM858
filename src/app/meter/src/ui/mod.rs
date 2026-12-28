@@ -788,14 +788,14 @@ mod tests {
     #[test]
     fn an_update_on_the_stick_asks_before_it_installs() {
         let mut v = view();
-        let mut app = stick_with("install", &[("opendm858-update.img".into(), 5)]);
-        v.press(&mut app, "opendm858-update.img").unwrap();
-        assert_eq!(app.files_view.target.as_deref(), Some("opendm858-update.img"), "its menu");
+        let mut app = stick_with("install", &[("OpenDM858Update.GEL".into(), 5)]);
+        v.press(&mut app, "OpenDM858Update.GEL").unwrap();
+        assert_eq!(app.files_view.target.as_deref(), Some("OpenDM858Update.GEL"), "its menu");
         v.press(&mut app, "Install").unwrap();
-        assert_eq!(app.install_confirm(), Some("opendm858-update.img"));
+        assert_eq!(app.install_confirm(), Some("OpenDM858Update.GEL"));
         // only Install and Cancel act while it asks, over the settings; a tap beside them is taken without a word
         v.tap(&mut app, 700, 160);
-        assert_eq!(app.install_confirm(), Some("opendm858-update.img"));
+        assert_eq!(app.install_confirm(), Some("OpenDM858Update.GEL"));
         assert!(app.toast.is_empty(), "{}", app.toast);
         v.press(&mut app, "Cancel").unwrap();
         assert_eq!(app.install_confirm(), None);
@@ -1038,7 +1038,7 @@ mod tests {
     fn long_folder(n: usize) -> App {
         stick_with(
             &format!("long{n}"),
-            &(0..n).map(|i| (format!("update-{i:02}.img"), 60 + i as u64)).collect::<Vec<_>>(),
+            &(0..n).map(|i| (format!("update-{i:02}.gel"), 60 + i as u64)).collect::<Vec<_>>(),
         )
     }
 
@@ -1051,29 +1051,29 @@ mod tests {
         use crate::app::settings::Sub;
         let (mut v, mut app) = (view(), long_folder(30));
         // a file a row: the last ones are below the room
-        assert!(v.visible(&app, "update-00.img"));
-        assert!(!v.visible(&app, "update-29.img"));
+        assert!(v.visible(&app, "update-00.gel"));
+        assert!(!v.visible(&app, "update-29.gel"));
         // a finger dragged up through the entries scrolls them, and opens nothing
         finger_drag(&mut v, &mut app, (700, 400), 150);
         assert_eq!(on_page(&app), Some(Sub::Files));
-        assert!(!v.visible(&app, "update-00.img"), "the first rows went up out of the room");
+        assert!(!v.visible(&app, "update-00.gel"), "the first rows went up out of the room");
         // a tap on an entry in a list that scrolls still opens it (the press held back, then let go with the lift)
-        v.press(&mut app, "update-29.img").unwrap();
-        assert_eq!((on_page(&app), app.files_view.target.as_deref()), (Some(Sub::Files), Some("update-29.img")));
+        v.press(&mut app, "update-29.gel").unwrap();
+        assert_eq!((on_page(&app), app.files_view.target.as_deref()), (Some(Sub::Files), Some("update-29.gel")));
         // (its menu again: shut)
-        v.press(&mut app, "update-29.img: menu").unwrap();
+        v.press(&mut app, "update-29.gel: menu").unwrap();
         assert!(!app.list_open(crate::app::ListKind::FileMenu));
         // press scrolls to what it presses
-        v.press(&mut app, "update-00.img").unwrap();
-        assert_eq!(app.files_view.target.as_deref(), Some("update-00.img"));
+        v.press(&mut app, "update-00.gel").unwrap();
+        assert_eq!(app.files_view.target.as_deref(), Some("update-00.gel"));
         // (a touch outside an open menu only shuts it: shut, then CLOSE)
-        v.press(&mut app, "update-00.img: menu").unwrap();
+        v.press(&mut app, "update-00.gel: menu").unwrap();
         v.press(&mut app, "Close").unwrap();
         assert!(app.settings_page().is_none());
         // opened again, it starts at the top
         app.run(crate::app::Action::FilesOpen);
-        assert!(v.visible(&app, "update-00.img"));
-        assert!(!v.visible(&app, "update-29.img"));
+        assert!(v.visible(&app, "update-00.gel"));
+        assert!(!v.visible(&app, "update-29.gel"));
     }
 
     #[test]
@@ -1090,8 +1090,8 @@ mod tests {
         v.render(&app);
         assert_eq!(on_page(&app), Some(Sub::Files), "the held-back press never clicks");
         // and the next finger taps as ever
-        v.press(&mut app, "update-01.img").unwrap();
-        assert_eq!(app.files_view.target.as_deref(), Some("update-01.img"));
+        v.press(&mut app, "update-01.gel").unwrap();
+        assert_eq!(app.files_view.target.as_deref(), Some("update-01.gel"));
     }
 
     #[test]
