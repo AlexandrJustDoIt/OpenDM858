@@ -6,10 +6,10 @@
 //! meter's own storage).
 //!
 //! On the meter a thread looks every two seconds ([`Usb::watch`]): a stick that appears is mounted at [`MOUNT`]
-//! (FAT), one that was ejected stays unmounted until it is pulled and put in again,
-//! and one that cannot be mounted is tried once and said to be unreadable. Mounting and unmounting are processes
-//! that take their time, so the screen's thread only reads what the watcher found. In scripts and tests a folder
-//! stands in for the stick ([`Usb::put`]).
+//! (FAT), one that was ejected stays unmounted until it is pulled and put in again, one that was pulled without that
+//! is let go of, also when it is back before the next look, and one that cannot be mounted is tried once and said to
+//! be unreadable. Mounting and unmounting are processes that take their time, so the screen's thread only reads what
+//! the watcher found. In scripts and tests a folder stands in for the stick ([`Usb::put`]).
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -71,11 +71,27 @@ impl Stick {
     }
 }
 
+/// A device in the socket, and the kernel's number of its disk: another one each time a stick is put in.
+#[derive(Clone, PartialEq, Eq)]
+struct Device {
+    path: &'static str,
+    disk: String,
+}
+
+impl Device {
+    /// The one at `path`, if there is one.
+    fn at(path: &'static str) -> Option<Self> {
+        let name = path.trim_start_matches("/dev/").trim_end_matches('1');
+        let disk = || std::fs::read_to_string(format!("/sys/block/{name}/diskseq")).unwrap_or_default();
+        Path::new(path).exists().then(|| Self { path, disk: disk() })
+    }
+}
+
 #[derive(Default)]
 struct Found {
     stick: Option<Stick>,
     /// the device in the socket, mounted or not
-    device: Option<&'static str>,
+    device: Option<Device>,
     /// it was ejected: left unmounted until it is pulled
     ejected: bool,
     /// it could not be mounted (no FAT on it): not tried again until it is pulled
@@ -151,31 +167,33 @@ impl Usb {
 
 /// One look of the watcher: what is in the socket, mounted when it is new, measured when it is mounted.
 fn look(found: &Mutex<Found>) {
-    let device = DEVICES.into_iter().find(|d| Path::new(d).exists());
     let (was, ejected, unreadable) = {
         let f = found.lock().unwrap_or_else(|e| e.into_inner());
-        (f.device, f.ejected, f.unreadable)
+        (f.device.clone(), f.ejected, f.unreadable)
     };
+    // the one that is mounted stays the one while it is in, whatever else comes
+    let device = was
+        .clone()
+        .filter(|w| is_mounted(MOUNT) && Device::at(w.path).as_ref() == Some(w))
+        .or_else(|| DEVICES.into_iter().find_map(Device::at));
     let same = was == device && device.is_some();
+    // pulled: what it left mounted goes, from under a log that still has its file open too
+    if was.is_some() && !same && is_mounted(MOUNT) {
+        let _ = std::process::Command::new("umount").args(["-l", MOUNT]).status();
+    }
     let mut failed = unreadable && same;
-    let stick = match device {
-        // nothing in: whatever a pulled stick left mounted is let go
-        None => {
-            if was.is_some() && is_mounted(MOUNT) {
-                let _ = unmount(Path::new(MOUNT));
-            }
-            None
-        }
+    let stick = match &device {
+        None => None,
         // ejected, or tried and not readable: left alone until it is pulled
         Some(_) if same && (ejected || unreadable) => None,
         Some(dev) => {
             if !is_mounted(MOUNT) {
                 let _ = std::fs::create_dir_all(MOUNT);
-                failed = !mount(dev);
+                failed = !mount(dev.path);
             }
             is_mounted(MOUNT).then(|| {
                 let (free, total) = room(Path::new(MOUNT)).unwrap_or((0, 0));
-                Stick { root: MOUNT.into(), name: label(dev), free, total }
+                Stick { root: MOUNT.into(), name: label(dev.path), free, total }
             })
         }
     };
