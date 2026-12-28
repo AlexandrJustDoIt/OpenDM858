@@ -410,6 +410,12 @@ def do_op(ctx, m, op, fault):
         with open(emmc[1]) as f:
             script = f.read().replace("FALCON_RAM_HI=0x4a000000", "FALCON_RAM_HI=%#x" % RELEASES[release]["ram_hi"])
         put(m, "tmp/tools/emmc-install.sh", script.encode())
+        hook = os.path.join(ctx.repo, "src/install/do_extract.sh")
+        with open(hook, "rb") as f:
+            put(m, "tmp/shell/do_extract.sh", f.read())
+        parts = "shell/do_extract.sh", "tools/opendm858-boot.img", "tools/" + LOADER_NAME, "tools/emmc-install.sh"
+        sums = [f"{hashlib.md5(get(m, 'tmp/' + f)).hexdigest()}  {f}\n" for f in parts]
+        put(m, "tmp/tools/md5sums", "".join(sums).encode())
         stick = os.path.join(m, "media_rw/stick")
         for f in os.listdir(stick):
             if f.startswith("opendm858-") and f.endswith((".txt", ".log")):
@@ -417,7 +423,7 @@ def do_op(ctx, m, op, fault):
         put(m, "media_rw/stick/OpenDM858Update.GEL", b"")
         if flag:
             put(m, f"media_rw/stick/opendm858-{flag}.txt", b"")
-        ok, said, writes = run_script(ctx, m, fault, ["bash", os.path.join(ctx.repo, "src/install/do_extract.sh")],
+        ok, said, writes = run_script(ctx, m, fault, ["bash", hook],
                                       {"DM858_TEST": os.path.abspath(m), "FUZZ_STOCK": "1"})
         return ok, said + (get(m, "media_rw/stick/opendm858-install.log") or b"").decode(errors="replace"), writes
     if kind == "ssh-install":

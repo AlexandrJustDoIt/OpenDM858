@@ -43,7 +43,9 @@ fi
 # why it stops - without one that screen stays locked. A property holds 91 characters
 pct() { setprop sys.rigol.upstate "$1" 2>/dev/null || true; echo "-- $1%"; }
 err() { setprop sys.rigol.upstate "err:$1" 2>/dev/null || true; echo "err: $1"; exit "$2"; }
+damaged() { err "The update file is damaged, nothing installed: copy it to the USB stick again" 2; }
 no_backup() { err "No backup, so nothing installed: free 40 MB on the USB stick, or take another one" 5; }
+failed() { err "OpenDM858 is not installed: opendm858-install.log next to the update file says why" 3; }
 
 # the folder of the update file, for the log and the backups: the updater has the file's path in this
 # property; started by hand it may have none, then the first one on a stick counts
@@ -57,7 +59,9 @@ IMG=$SRC/tools/opendm858-boot.img
 emmc() { "${BASH:-sh}" "$SRC/tools/emmc-install.sh" "$@"; }
 
 pct 5
-[ -f "$IMG" ] || err "no image" 2
+# the updater does not notice that it unpacked a damaged file: each one here has its sum in the update file
+[ "$(cat "$SRC/tools/md5sums")" = "$(cd "$SRC" && md5sum shell/do_extract.sh tools/opendm858-boot.img \
+	tools/u-boot-sunxi-with-spl.bin tools/emmc-install.sh)" ] || damaged
 
 # The backups: a folder's files, or a partition, the whole or its first MiBs
 copy() { # FROM TO [MIB]
@@ -101,12 +105,12 @@ fi
 pct 35
 # the stock runs, so its loader belongs at sector 16: a power cut in an update can have left it in
 # the spare place alone
-emmc loader restore --yes || err "loader write failed" 3
+emmc loader restore --yes || failed
 save $DISK opendm858-stock-loader .img 4
 
 pct 55
 # (it checks the image, the loader beside it and the slot before it writes)
-emmc install "$IMG" --yes || err "install failed" 3
+emmc install "$IMG" --yes || failed
 
 pct 75
 # our loader; where it is not wanted, or could not go in, the stock loader starts OpenDM858 by the
@@ -114,9 +118,9 @@ pct 75
 if [ -f "$HERE/opendm858-stock-default.txt" ]; then
 	echo "the stock stays the default"
 elif [ -f "$HERE/opendm858-no-loader.txt" ]; then
-	emmc switch recovery --yes || err "misc write failed" 3
+	emmc switch recovery --yes || failed
 else
-	emmc default us --yes || emmc switch recovery --yes || err "loader write failed" 3
+	emmc default us --yes || emmc switch recovery --yes || failed
 fi
 
 pct 90

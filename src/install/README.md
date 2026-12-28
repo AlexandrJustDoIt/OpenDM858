@@ -11,7 +11,7 @@ install writes and the ways back are in [docs/dm858-boot.md](../../docs/dm858-bo
 | `draw-layout.py` | draws the layout picture in `docs/dm858-boot.md` from `layout.env`; `--check` (run by `check-layout.sh`) fails when the committed one is stale |
 | `draw-sectors.py` | draws the pictures of the eMMC's sectors in `docs/dm858-boot.md` and `docs/dm858-storage.md`: what lies where and whose it is, what each install writes in which order, and what the meter starts if the power goes; `--check` as above |
 | `mkbootimg.py` | the boot image, `out/opendm858-boot.img`: the zImage with the DTB appended, which names the exact range of the initramfs; `test_mkbootimg.py` |
-| `build-gel.py` | the update for the stock's own updater, `out/OpenDM858Update.GEL`: the boot image, the loader and `emmc-install.sh`, which `do_extract.sh` runs |
+| `build-gel.py` | the update for the stock's own updater, `out/OpenDM858Update.GEL`: the boot image, the loader and `emmc-install.sh`, which `do_extract.sh` runs, and the MD5 sums it checks first |
 | `emmc-install.sh` | the install, over ssh or from the update file, the backups and the choice of what boots |
 | `test-boot-choice.sh` | runs both installs on files standing in for the eMMC |
 | `fuzz-installs.py` | cuts the power, fails the write or lets it lie, at every write of every install, update and boot choice on fake meters, the app's own code included, and checks what the meter would boot (CI: `--quick`) |

@@ -250,12 +250,19 @@ ok "with no boot image in p6, nothing makes the meter start the stock"
 
 m=$T/show
 meter "$m"
+shows() { # WHAT LOADER
+	emmc "$m" show > "$m/log"
+	grep -q "the meter starts $1\$" "$m/log" && grep -q "loader at sector 16: $2\$" "$m/log" || fail "show said: $(cat "$m/log")"
+}
+shows 'the stock (p6)' stock
+emmc "$m" switch recovery --yes >/dev/null
+shows p10 stock
 installed "$m"
-emmc "$m" show > "$m/log"
+shows p10 ours
 grep -q 'p6 (stock boot) first bytes:  OPEN858!' "$m/log" && grep -q 'p9 (misc) first bytes:  boot-recovery' "$m/log" \
 	|| fail "show did not print the magics: $(cat "$m/log")"
 emmc "$m" loader show | grep -q 'the ours loader (\.\.\.\.eGON\.BT0' || fail "loader show did not print the loader's header"
-ok "show and loader show print what they read"
+ok "show says what the meter starts, and like loader show what is where"
 
 # --- emmc-install.sh install: the image, after the loader beside it
 
@@ -388,6 +395,23 @@ emmc "$m" restore "$m/stock-recovery.img" --yes >/dev/null
 p10_is "$m" "$m/stock-recovery.img" "restore with the stock as the default"
 ok "restore puts an earlier slot back; the stock's own only where the meter starts the stock"
 
+m=$T/backup
+meter "$m"
+emmc "$m" backup >/dev/null
+same "$(echo "$m"/keep/dm858-p10-recovery-*.img)" "$m/mmcblk0p10" "backup without a folder named"
+emmc "$m" loader backup "$m/udisk" >/dev/null
+head4 "$m/mmcblk0" > "$m/expect"
+same "$(echo "$m"/udisk/dm858-stock-loader-*.img)" "$m/expect" "loader backup"
+installed "$m"
+mkdir "$m/full"
+# (nowhere to write, no room for a file of 4 MiB, and no stock loader to back up)
+for c in "backup $m/nowhere" "backup $m/full" "loader backup $m/full"; do
+	if (trap '' XFSZ; ulimit -f 2048; emmc "$m" $c >"$m/log" 2>&1); then fail "$c said nothing"; fi
+	grep -q "no backup" "$m/log" || fail "$c said: $(cat "$m/log")"
+done
+[ -z "$(ls "$m/full")" ] || fail "a backup that did not take left $(ls "$m/full")"
+ok "backup and loader backup read back what they wrote, or say that there is no backup"
+
 # --- loaders the boot ROM would refuse, and images the loader at sector 16 would not boot
 
 m=$T/install-torn-loader
@@ -474,15 +498,15 @@ p10_holds_the_image() {
 }
 screen_is() { [ "$(cat "$1/screen")" = "$2" ] || fail "$3: the stock's screen says $(cat "$1/screen")"; }
 no_backup="err:No backup, so nothing installed: free 40 MB on the USB stick, or take another one"
-# a GEL install that finds no room for its copies: it says so on the stock's screen, and the meter is as it was
-gel_stops() { # DIR TEXT
+# a GEL install that stops before it writes: it says why on the stock's screen, and the meter is as it was
+gel_stops() { # DIR TEXT [SCREEN]
 	snap "$1" before
 	cp "$1/mmcblk0p10" "$1/p10.before"
 	if gel "$1"; then fail "$2: the GEL install went on"; fi
 	unchanged "$1" before "$2"
 	same "$1/mmcblk0p10" "$1/p10.before" "$2: the recovery slot"
 	[ ! -e "$1/data" ] || fail "$2: something was written to the meter's /data"
-	screen_is "$1" "$no_backup" "$2"
+	screen_is "$1" "${3:-$no_backup}" "$2"
 }
 backups() { ls "$1" | sed -n 's/^opendm858-\(.*\)/\1/p' | tr '\n' ' '; }
 
@@ -631,13 +655,34 @@ same "$g/data/opendm858/opendm858-stock-loader.img" "$g/expect" "GEL after a pow
 same "$g/media_rw/stick/opendm858-stock-loader.img" "$g/expect" "GEL after a power cut: the stock loader on the stick"
 ok "the GEL install repairs what a power cut in an update left"
 
+# the stock's updater unpacks a damaged file without a word: each part of it changed, then cut short, then missing
+gmeter "$T/gel-whole"
+g=$T/gel-damaged
+for part in shell/do_extract.sh tools/opendm858-boot.img tools/u-boot-sunxi-with-spl.bin tools/emmc-install.sh tools/md5sums; do
+	for how in changed short missing; do
+		rm -rf "$g"
+		cp -r "$T/gel-whole" "$g"
+		case $how in
+		changed) printf '#' >> "$g/tmp/$part" ;;
+		short) head -c 100 "$T/gel-whole/tmp/$part" > "$g/tmp/$part" ;;
+		missing) rm "$g/tmp/$part" ;;
+		esac
+		gel_stops "$g" "$part $how" "err:The update file is damaged, nothing installed: copy it to the USB stick again"
+		# (without the script itself nothing runs: its first case is enough)
+		[ $part != shell/do_extract.sh ] || break
+	done
+done
+ok "a damaged update file is not installed, whichever part of it is damaged"
+
 g=$T/gel-wrong-loader
 gmeter "$g"
 cp "$g/mmcblk0" "$g/tmp/tools/u-boot-sunxi-with-spl.bin"
+(cd "$g/tmp" && md5sum $(cut -c 35- tools/md5sums) > "$g/a" && cp "$g/a" tools/md5sums)
 cp "$g/mmcblk0p10" "$g/p10.before"
 snap "$g" before
 if gel "$g"; then fail "the GEL install took a loader that is not ours"; fi
 grep -q "is not the OpenDM858 loader" "$g/media_rw/stick/opendm858-install.log" || fail "a GEL with the wrong loader said nothing"
+screen_is "$g" "err:OpenDM858 is not installed: opendm858-install.log next to the update file says why" "a GEL with the wrong loader"
 unchanged "$g" before "a GEL with the wrong loader"
 same "$g/mmcblk0p10" "$g/p10.before" "the recovery slot after a refused GEL"
 ok "a GEL whose loader is not ours writes nothing"

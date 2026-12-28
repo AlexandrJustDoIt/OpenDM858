@@ -4,13 +4,9 @@
 #
 # emmc-install.sh: put OpenDM858 into the stock loader's recovery slot (p10) of the DM858.
 #
-# The stock U-Boot (env in p5) knows two boot paths:
-#   boot_normal  = sunxi_flash read 40007800 boot;     boota 40007800   (p6, stock)
-#   boot_recovery= sunxi_flash read 40007800 recovery; boota 40007800   (p10, ours)
-# so the stock system and its calibration (p15) stay untouched. Boot selection with the stock
-# loader: the recovery key at power-on (recovery_key_value 0x10..0x13 during bootdelay=2), the
-# "boot-recovery" command in misc, or `adb reboot recovery`. Our falcon loader boots the recovery
-# slot whatever misc says, and nothing else.
+# The stock system (p6, p7) and its calibration (p15) stay untouched. The stock loader starts p6, or
+# p10 with the boot-recovery command in misc (`adb reboot recovery` for one start). Our falcon loader
+# starts p10 whatever misc says, and nothing else.
 #
 # A power cut leaves one of the two systems to start, wherever it comes (docs/dm858-boot.md,
 # Updating OpenDM858; the app does the same, src/app/meter/src/app/boot.rs):
@@ -22,8 +18,9 @@
 # Runs on the device: under our system via scp + ssh, under the stock via `adb push ... /sdcard &&
 # adb shell`; do_extract.sh runs it from the update file. Everything is a dry run until --yes.
 #
-#   emmc-install.sh show                     what is in p10 and misc now (read-only)
-#   emmc-install.sh backup [DIR]             p10 -> DIR (default: the UDISK volume)
+#   emmc-install.sh show                     what the meter starts, and what is in p6, p10 and misc
+#                                            (read-only)
+#   emmc-install.sh backup [DIR]             p10 -> DIR (default: /data/opendm858)
 #   emmc-install.sh install IMAGE [LOADER] [--yes]   the image to p10, and its loader - LOADER, or
 #                                            the u-boot-sunxi-with-spl.bin next to IMAGE - into
 #                                            /data/opendm858, and to sector 16 unless the stock
@@ -68,6 +65,9 @@ P10=${DEV}p10
 KEEP=${DM858_KEEP:-/data/opendm858}
 OURS=$KEEP/u-boot-sunxi-with-spl.bin
 STOCK=$KEEP/opendm858-stock-loader.img
+# where a stock loader kept by hand may be: the stock mounts its UDISK volume (p1) on this folder, our
+# system leaves it as it is
+UDISK=${DM858_UDISK:-/data/media/sdcard}
 # the user area, in bytes: the two places the boot ROM looks for a loader, what a loader takes there
 # (the stock boot0, or our SPL with its padding), and what a backup of the stock loader holds
 FIRST=8192
@@ -79,17 +79,6 @@ YES=""
 
 say() { echo "emmc-install: $*"; }
 die() { echo "emmc-install: $*" >&2; exit 1; }
-
-# the UDISK volume (p1, vfat) is where backups go on both systems
-udisk() {
-	[ -n "${DM858_UDISK:-}" ] && { echo "$DM858_UDISK"; return; }
-	for d in /data/media/sdcard /udisk /mnt/udisk; do
-		[ -d "$d" ] && [ -w "$d" ] && { echo "$d"; return; }
-	done
-	mkdir -p /mnt/udisk 2>/dev/null || true
-	mount -t vfat ${DEV}p1 /mnt/udisk 2>/dev/null || true
-	[ -d /mnt/udisk ] && echo /mnt/udisk
-}
 
 # dd onto the eMMC; when it returns, the data is out of every cache. The stock's dd knows no conv=:
 # there sync writes the data, and the next journal entry of the file system on /data has the chip
@@ -175,9 +164,8 @@ find_stock_backup() {
 		echo "$1"
 		return
 	fi
-	ud=$(udisk)
-	for f in "$STOCK" "$KEEP/dm858-stock-loader-latest.img" "$ud/dm858-stock-loader-latest.img" \
-		"$ud/opendm858-stock-loader.img"; do
+	for f in "$STOCK" "$KEEP/dm858-stock-loader-latest.img" "$UDISK/dm858-stock-loader-latest.img" \
+		"$UDISK/opendm858-stock-loader.img"; do
 		is_stock_backup "$f" && { echo "$f"; return; }
 	done
 	[ "$(loader_kind $DEV $SPARE)" = stock ] \
@@ -358,8 +346,13 @@ put_slot() { # IMAGE LOADER (or "")
 	say "p10 holds $1 (read back)"
 }
 
+# whether the meter starts p10: by our loader, or by the stock's and the command in misc
+starts_p10() { [ "$(loader_kind $DEV $FIRST)" = ours ] || command_at 0; }
+
 cmd_show() {
 	need_root
+	say "the meter starts $(starts_p10 && echo p10 || echo "the stock (p6)")"
+	say "loader at sector 16: $(loader_kind $DEV $FIRST)"
 	say "p6 (stock boot) first bytes:  $(sector_dump $P6 0 1 | dd bs=1 count=8 2>/dev/null | printable)"
 	say "p10 (recovery) first bytes:  $(sector_dump $P10 0 1 | dd bs=1 count=8 2>/dev/null | printable)"
 	say "p10 size: $(part_size $P10) bytes"
@@ -367,16 +360,18 @@ cmd_show() {
 	md5sum $P6 $P10 2>/dev/null || true
 }
 
+# The first LEN bytes of DEVICE as DIR/NAME-<date>.img, read back; its path in $out
+save() { # DEVICE LEN DIR NAME
+	mkdir -p "$KEEP" 2>/dev/null || true
+	out=$3/$4-$(date +%Y%m%d-%H%M%S).img
+	dd if="$1" of="$out" bs=1048576 count=$(($2 / 1048576)) 2>/dev/null && sync && holds "$1" 0 "$out" 0 "$2" \
+		|| { rm -f "$out"; die "$out did not take: no backup"; }
+}
+
 cmd_backup() {
 	need_root
-	dir="${1:-$(udisk)}"
-	[ -d "$dir" ] || die "no backup directory"
-	stamp=$(date +%Y%m%d-%H%M%S 2>/dev/null || echo now)
-	out="$dir/dm858-p10-recovery-$stamp.img"
-	say "backing up p10 to $out"
-	dd if=$P10 of="$out" bs=1048576 2>/dev/null
-	md5sum $P10 "$out"
-	say "keep this file: it is the stock recovery slot"
+	save $P10 "$(part_size $P10)" "${1:-$KEEP}" dm858-p10-recovery
+	say "p10 is in $out: restore FILE puts it back"
 }
 
 cmd_install() {
@@ -397,7 +392,7 @@ cmd_install() {
 	[ -z "$ub" ] || [ "$(loader_kind "$ub" 0)" = ours ] \
 		|| die "$ub is not the OpenDM858 loader, or it is damaged (the boot ROM's checksum): nothing written"
 	put_slot "$img" "$ub"
-	[ -z "$YES" ] || say "done. Boot it with: reboot recovery   (or hold the recovery key at power-on)"
+	[ -z "$YES" ] || say "done: the meter starts $(starts_p10 && echo it || echo "the stock until default us")"
 }
 
 cmd_restore() {
@@ -483,18 +478,9 @@ cmd_loader() {
 		say "user area sector 16 (what the R40 boot ROM starts): the $now loader ($(sector_dump $DEV 16 1 | dd bs=1 count=16 2>/dev/null | printable))"
 		;;
 	backup)
-		dir="${2:-$(udisk)}"
-		[ -d "$dir" ] || die "no backup directory"
-		stamp=$(date +%Y%m%d-%H%M%S 2>/dev/null || echo now)
-		out="$dir/dm858-stock-loader-$stamp.img"
-		say "backing up the first 4 MiB of the user area (the $now loader) to $out"
-		dd if=$DEV of="$out" bs=1048576 count=4 2>/dev/null
-		md5sum "$out"
-		if [ "$now" = stock ]; then
-			say "keep this file: loader restore puts it back"
-		else
-			say "warn: sector 16 holds the $now loader - this is no stock loader backup"
-		fi
+		[ "$now" = stock ] || die "sector 16 holds no stock loader (now: $now): no backup"
+		save $DEV $HEAD "${2:-$KEEP}" dm858-stock-loader
+		say "the stock loader (the first 4 MiB of the user area) is in $out: loader restore FILE puts it back"
 		;;
 	install)
 		img="${2:-}"

@@ -121,8 +121,9 @@ back first.
 
 Safety: `emmc-install.sh` refuses an image that does not start with `ANDROID!` or does not fit, a loader that is
 damaged, and a p6 with no boot image to stand in; it keeps a copy of the stock loader before it replaces it, and
-dry-runs without `--yes`. Its `backup` copies p10 to the UDISK volume (p1). The stock's kernel (p6, but for that magic),
-its system (p7), its data and calibration (p15) and its loader's environment (p5) are never written.
+dry-runs without `--yes`. Its `show` says what the meter starts, its `backup` copies p10 to `/data/opendm858` or the
+folder named and reads the copy back. The stock's kernel (p6, but for that magic), its system (p7), its data and
+calibration (p15) and its loader's environment (p5) are never written.
 
 ## The install image, and where it goes in RAM
 
@@ -217,10 +218,12 @@ the new version from step 10 on](images/dm858-writes-update.svg)
   rest, the first sector. Stopped anywhere, there is the whole one or none, never half of one that looks whole.
 - **What was written is read back** from the eMMC before the next write, the kept files too.
 - **Everything is checked before the first write.** A loader the way the boot ROM checks it, the eGON checksum over its
-  length. An image that comes without its loader, as it may over ssh, by the falcon SPL's own rules for the addresses in
-  the header (`src/uboot/dm858-falcon.h`, which `check-layout.sh` holds the copies to); one outside them is refused,
-  with the advice to put its release's loader next to it. And the stock has to be able to stand in: with its loader, a
-  kept copy or the spare place, for the app also one on a USB stick, and with its boot image in p6.
+  length. The update file as a whole: the app stops where the file does not unpack without an error, and as the stock's
+  updater goes on there, `do_extract.sh` compares each part with its MD5 sum in the file. An image that comes without
+  its loader, as it may over ssh, by the falcon SPL's own rules for the addresses in the header
+  (`src/uboot/dm858-falcon.h`, which `check-layout.sh` holds the copies to); one outside them is refused, with the
+  advice to put its release's loader next to it. And the stock has to be able to stand in: with its loader, a kept copy
+  or the spare place, for the app also one on a USB stick, and with its boot image in p6.
 - **A write that fails while the system runs** is undone by the app: the image before and our loader are back. Where
   that fails too, the stock's loader goes back to sector 16, the meter starts the stock, and the message says so.
   `emmc-install.sh` undoes less: where our loader did not take, the stock's goes back there; it stops and says what the
@@ -237,22 +240,22 @@ changes before its backups are whole on the stick, or that an install calls done
 fails the run (CI does a shorter one, `--quick`).
 
 **From our system** - *Updates > From the USB stick* in the settings opens a file browser on the USB stick (the app
-mounts `/dev/sda1` and the like at `/mnt/usb`; `/media` and `/mnt/media_rw` count too). Only the stick is listed: the
-UDISK volume holds backups, not updates. Picking a `.GEL` or a `.tar.gz` asks *Install this update?* (files named like
-backups are refused); a download - the release on offer, or one of *Updates > Older versions* - ends in the same
-question. The file is unpacked to `/tmp`. The app takes the image and the loader from it, writes them as above
-(`src/app/meter/src/app/boot.rs`) and restarts the meter. The running system is in RAM, so rewriting the slot underneath
-it is safe. Versions of the app itself are in About.
+mounts `/dev/sda1` and the like at `/mnt/usb`; `/media` and `/mnt/media_rw` count too). Only the stick is listed.
+Picking a `.GEL` or a `.tar.gz` asks *Install this update?* (files named like backups are refused); a download - the
+release on offer, or one of *Updates > Older versions* - ends in the same question. The file is unpacked to `/tmp`. The
+app takes the image and the loader from it, writes them as above (`src/app/meter/src/app/boot.rs`) and restarts the
+meter. The running system is in RAM, so rewriting the slot underneath it is safe. Versions of the app itself are in
+About.
 
 **Over ssh** - copy `emmc-install.sh`, `u-boot-sunxi-with-spl.bin` and `opendm858-boot.img` into one folder on
 the meter and run `emmc-install.sh install opendm858-boot.img --yes`. It writes what the app writes, in the same order.
 A loader elsewhere is named after the image: `install IMAGE LOADER`. `src/install/test-boot-choice.sh` covers it on fake
 disks, failed writes included.
 
-**From the stock system** - the stock Rigol updater: `src/install/build-gel.py` packs `OpenDM858Update.GEL` - a
-gzip tar in the format of the stock's own `rigol/build_gel.sh` and `rigol/shell/do_update.sh`, which unpacks it to
-`/mnt/tmp` and runs `shell/do_extract.sh` as root after checking its `product_name=DM2058` line. Our `do_extract.sh`
-first makes its backups next to the update file, whose path the updater keeps in the property `sys.rigol.gel_path`: the
+**From the stock system** - the stock Rigol updater: `src/install/build-gel.py` packs `OpenDM858Update.GEL` - a gzip tar
+in the format of the stock's own `rigol/build_gel.sh` and `rigol/shell/do_update.sh`, which unpacks it to `/mnt/tmp` and
+runs `shell/do_extract.sh` as root after checking its `product_name=DM2058` line. Our `do_extract.sh` checks the parts,
+then makes its backups next to the update file, whose path the updater keeps in the property `sys.rigol.gel_path`: the
 recovery slot (p10) while it holds the stock's image, `/rigol/data` (calibration, licence, productconfig) and this
 meter's stock loader (the first 4 MiB of the user area). Each copy is read back from the stick. One that is not whole
 stops the install before anything in the meter changes, with the reason on the updater's screen. A copy that is there
@@ -269,8 +272,8 @@ does not go in, or does not take, the stock's loader starts OpenDM858, by the `b
 files next to the update file change what is written: with `opendm858-no-loader.txt` the stock's loader stays and starts
 OpenDM858 that way, with `opendm858-stock-default.txt` it stays and starts the stock. `src/install/test-boot-choice.sh`
 runs it and `emmc-install.sh` on files standing in for the eMMC. The user starts the update from the stock's
-*System/Utility → Update* screen. The stock also has `force_update_gel.sh`, which updates from a `<model>Update.GEL` on
-a USB stick when a flag file is present.
+*System/Utility → Update* screen. The stock also has `force_update_gel.sh`, which it runs 20 s after its start when the
+stick holds `force_update_blue_damselfish.txt`: it takes a `DHO4000Update.GEL` or a `HDO4000Update.GEL`.
 
 ## Rescue over the UART
 
@@ -302,7 +305,8 @@ Linux. U-Boot proper, the rest of the file, is for FEL boots.
 
 Where it lives: **user-area sector 16 (8 KiB)**, exactly where the stock boot0 sat, and like that one 32 KiB: the SPL
 and its padding. `emmc-install.sh loader install IMG` writes them from `u-boot-sunxi-with-spl.bin`; `loader backup`
-copies the stock loader (4 MiB of the user area) to the UDISK volume, and `loader restore` brings it back.
+copies the stock loader (4 MiB of the user area) to `/data/opendm858` or the folder named, and `loader restore FILE`
+brings it back.
 
 The boot chain: BROM -> our SPL (DRAM init) -> falcon reads the Android-v0 image header from
 p10 -> each part to the address the header names (the zImage to 0x42000000, the initramfs to
@@ -343,8 +347,8 @@ are used.
 Where the copies are: `/data/opendm858/opendm858-stock-loader.img` in the meter, refreshed each time the stock loader is
 about to be replaced; and `opendm858-stock-loader.img` on the install stick (where another meter's is there already, it
 stays, and this one's has the date in its name). *Starts with: Stock* and `emmc-install.sh default stock` look in the
-meter first (`dm858-stock-loader-latest.img`, there or on the UDISK volume, counts too), then take the stock loader from
-its spare place on the eMMC; the app also looks on the USB sticks. Without any they write nothing.
+meter first (`dm858-stock-loader-latest.img`, there or in `/data/media/sdcard`, counts too), then take the stock loader
+from its spare place on the eMMC; the app also looks on the USB sticks. Without any they write nothing.
 
 Each switch leaves a meter that starts, wherever it stops: while sector 16 is written, the spare place has the stock's
 loader. To OpenDM858 is refused while p10 holds no image that our loader boots, to the stock while p6 holds no boot
