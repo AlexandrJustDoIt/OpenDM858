@@ -22,8 +22,8 @@ first.
   `R38h` = `05h`, RGB_JDT = zig-zag).
 - **Backlight:** the SoC's PWM0, `/sys/class/backlight/backlight`, level 9 of 10 (90 % duty) in normal use;
   `bl_power` = 4 switches it off.
-- **Setup:** the stock loader's register sequence (`src/kernel/sunxi/patches/0002-panel-jd9365.patch`) plus one entry of
-  ours, colour enhancement off.
+- **Setup:** the stock loader's register sequence (`src/kernel/sunxi/patches/0009-panel-rigol-jd9365.patch`) plus one
+  entry of ours, colour enhancement off.
 
 ## The instrument and its calibration
 
@@ -58,9 +58,9 @@ first.
 2. For each grey level: fill the screen, wait 1.6-2 s, take one spotread reading. The first reading after the program
    starts can show the previous frame: it is repeated.
 3. The display controller's gamma table is off (TCON-LCD0 `GCTL` = `0x80000000`) unless a table says otherwise.
-4. Panel register changes go in through the panel driver's tuning parameters (below), then the panel is powered down
-   and up: with the app stopped, the framebuffer console's blank and unblank do that
-   (`echo 4 > /sys/class/graphics/fb0/blank; echo 0 > /sys/class/graphics/fb0/blank`).
+4. Panel register changes go into the panel driver: before sleep-out in its table, after it behind the 200 ms wait. The
+   panel takes them when it is powered down and up: with the app stopped, the framebuffer console's blank and unblank do
+   that (`echo 4 > /sys/class/graphics/fb0/blank; echo 0 > /sys/class/graphics/fb0/blank`).
 
 The gamma 2.2 column of every table is `black + (white - black) * (grey / 255)^2.2`, with the black and the white of
 the same curve.
@@ -155,12 +155,11 @@ from grey 0 to grey 4 (0.36, 0.44, 0.52) - so the dither came with the enhanceme
 
 **Reading registers back does not work.** The mainline DSI host reads its receive register as soon as the instruction
 sequence ends, before the panel's answer is in: every read returns `00h` (the panel's ID too). Read in the video's
-blanking and waiting for the receive flag (as the panel's watch does, [dm858-display.md](../dm858-display.md)), the
-panel answers every address with a one-byte response (data type `21h`), but whatever page is selected: `00h` reads
-`2Dh` and `02h` reads `11h` on pages 0 to 4 alike, a dozen addresses answer `01h`, `04h` or `88h`, and the rest -
-the ID, the power mode, the registers the table writes - `00h`. Only the sleep state shows (`11h` answers `01h` awake
-and `00h` asleep, `0Ah` the other way round, `00h` and `10h`); locking the pages or display-off change no answer. Every
-finding here rests on measured light.
+blanking and waiting for the receive flag, the panel answers every address with a one-byte response (data type `21h`),
+but whatever page is selected: `00h` reads `2Dh` and `02h` reads `11h` on pages 0 to 4 alike, a dozen addresses answer
+`01h`, `04h` or `88h`, and the rest - the ID, the power mode, the registers the table writes - `00h`. Only the sleep
+state shows (`11h` answers `01h` awake and `00h` asleep, `0Ah` the other way round, `00h` and `10h`); locking the pages
+or display-off change no answer. Every finding here rests on measured light.
 
 ## The analog gamma does not take our values
 
@@ -202,7 +201,7 @@ programs the OTP - permanently. Nothing here writes RECh or any other OTP regist
    before sleep-out.
 2. **The display controller's gamma table, at boot** - TCON-LCD0's table, 256 words at `0x01C71400` (`R << 16 | G << 8
    | B`, the output for each input level), enabled by bit 30 of `GCTL` (`0x01C71000`).
-   `src/kernel/sunxi/patches/0020-sun4i-tcon-gamma-table.patch` loads it at probe from the TCON node's
+   `src/kernel/sunxi/patches/0008-tcon-gamma-table.patch` loads it at probe from the TCON node's
    `allwinner,gamma-table` property in the board DTS, while the gamma is still off, and turns it on; the rest of the
    driver only touches the other bits of `GCTL`, so it stays on through blanking. `src/kernel/sunxi/panel/gamma.py`
    computes the tables from the measurements in `src/kernel/sunxi/panel/measurements.json` and writes them into the DTS
@@ -360,21 +359,6 @@ y 0.2956), grey 128 at 70.31 (0.2643, 0.2957) and white at 311.5 (0.2641, 0.2957
 **Switching** to another table: set `IN_USE` in `src/kernel/sunxi/panel/gamma.py` (`native`, `7500k` or `d65`), run
 `gamma.py --write src/kernel/sunxi/dts/sun8i-r40-rigol-dm858.dts` and rebuild the DTB - or move the comment markers in
 the DTS by hand: all three tables are there.
-
-## The driver's tuning parameters
-
-For measurements like these the panel driver takes two module parameters; they apply at the next power-up of the panel
-and live in the panel's registers only, until its next reset:
-
-- `skip` - table writes not sent: `echo "3:01" > /sys/module/panel_rigol_jd9365/parameters/skip` brings back the stock
-  setup (CE on); ranges work: `1:5d-82`.
-- `regs` - register values written after sleep-out, once the OTP reload is done: `echo "3:2b=01" >
-  /sys/module/panel_rigol_jd9365/parameters/regs`; a list of values sets consecutive registers (`3:30=3f,00,...`).
-  Page 3 takes them; page 1 does not (above).
-
-Both are `page:register` in hex. `regs` accepts only the VCOM (page 1 `R00h`, `R01h`, `R03h`, `R04h`), gamma reference
-(`R17h`-`R1Ch`), analog gamma (`R5Dh`-`R82h`), colour enhancement and digital gamma registers (page 3 `R00h`-`R77h`):
-the OTP programming registers (`E9h`-`EFh` on every page) and the OTP blocks cannot be reached.
 
 ## Open
 

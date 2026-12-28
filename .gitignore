@@ -5,7 +5,7 @@ target/
 src/kernel/sunxi/src/*
 !src/kernel/sunxi/src/busybox-armv7l
 src/kernel/sunxi/out/
-src/kernel/sunxi/initramfs.cpio.gz
+src/kernel/sunxi/initramfs.cpio.zst
 src/kernel/sunxi/kdgraphics
 src/kernel/sunxi/reboot-efex
 src/kernel/sunxi/.fel-tool/

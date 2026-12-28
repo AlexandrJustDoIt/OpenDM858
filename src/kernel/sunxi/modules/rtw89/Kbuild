@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-2.0-only
-# OOS: the part of rtw89's Makefile for the RTL8851BU (USB) alone, built outside the kernel tree (kernel/README.md)
+# OOS: the part of rtw89's Makefile for the RTL8851BU (USB) alone, built outside the kernel tree
 obj-m += rtw89_core.o rtw89_usb.o rtw89_8851b.o rtw89_8851bu.o
 rtw89_core-y := core.o mac80211.o mac.o mac_be.o phy.o phy_be.o fw.o cam.o efuse.o efuse_be.o regd.o sar.o coex.o \
 	ps.o chan.o ser.o acpi.o util.o

@@ -12,10 +12,12 @@
 # hung inside the kernel), a USB port reset makes it reboot back into Android;
 # we then ask Android to re-enter FEL cleanly.
 #
-# Usage: fel-cycle.sh [logfile]
+# Usage: METER=ADDRESS[:PORT] fel-cycle.sh [logfile]     the meter's address in its Android, adb's port 55555 there
 set -u
 here=$(cd "$(dirname "$0")" && pwd)
-log=${1:-/tmp/opencode/uart-live.log}
+meter=${METER:?"METER is the meter's address, for adb"}
+case $meter in *:*) ;; *) meter=$meter:55555 ;; esac
+log=${1:-/tmp/uart-live.log}
 FEL_TOOL="$here/.fel-tool"
 
 fel_works() {
@@ -66,13 +68,13 @@ wait_usb 15 || {
 if lsusb | grep -q '1ab1:210a'; then
 	ok=0
 	for i in $(seq 1 60); do
-		adb connect 192.168.50.147:55555 >/dev/null 2>&1
-		if adb devices | grep -q '192.168.50.147:55555[[:space:]]*device'; then ok=1; break; fi
+		adb connect "$meter" >/dev/null 2>&1
+		if adb devices | grep -q "^$meter[[:space:]]*device"; then ok=1; break; fi
 		sleep 2
 	done
 	[ "$ok" = 1 ] || { echo "adb did not come up" >&2; exit 1; }
 	echo "adb up, switching to FEL"
-	adb shell reboot efex >/dev/null 2>&1 || true
+	adb -s "$meter" shell reboot efex >/dev/null 2>&1 || true
 fi
 
 for i in $(seq 1 40); do
@@ -108,5 +110,5 @@ while kill -0 "$cap" 2>/dev/null; do
 	sleep 1
 done
 wait "$cap" 2>/dev/null
-echo "=== trace tail:"
-grep -a 'DBGU\|DBG \|opendm858 init\|Kernel panic\|Unable to handle\|Call trace' "$log" | tail -80 | cat -v
+echo "=== what the init said, and any crash:"
+grep -a 'opendm858 init\|Kernel panic\|Unable to handle\|Call trace' "$log" | tail -80 | cat -v

@@ -1,0 +1,161 @@
+# Copyright (C) 2026 Julian Decker
+# SPDX-License-Identifier: GPL-2.0-or-later
+# The settings of the DM858's kernel, all of them: each line differs from the kernel's own default, or the build stops
+# (build.sh compares them with `make savedefconfig`). Drivers are here for what is on the board and for the USB
+# adapters the meter takes; the board's wiring is in the device tree.
+
+# The SoC: an Allwinner A40i-H, a part of the R40 family (sun8i) with four Cortex-A7, and 2 GB of RAM.
+CONFIG_ARCH_SUNXI=y
+# CONFIG_MACH_SUN4I is not set
+# CONFIG_MACH_SUN5I is not set
+# CONFIG_MACH_SUN6I is not set
+# CONFIG_MACH_SUN7I is not set
+# CONFIG_MACH_SUN9I is not set
+CONFIG_HAVE_ARM_ARCH_TIMER=y
+CONFIG_SMP=y
+CONFIG_HIGHMEM=y
+CONFIG_VFP=y
+CONFIG_NEON=y
+CONFIG_NO_HZ_IDLE=y
+CONFIG_HIGH_RES_TIMERS=y
+
+# The boot. LZ4 unpacks fastest. The boot image of an install has the device tree at the end of the zImage
+# (mkbootimg.py), as the stock loader passes only one of its own; a FEL boot passes it in a register.
+CONFIG_KERNEL_LZ4=y
+CONFIG_ARM_APPENDED_DTB=y
+CONFIG_BLK_DEV_INITRD=y
+CONFIG_DEVTMPFS=y
+CONFIG_DEVTMPFS_MOUNT=y
+CONFIG_TMPFS=y
+CONFIG_MODULES=y
+CONFIG_MODULE_UNLOAD=y
+# /sbin/hotplug loads the module of an adapter that is plugged in later (initramfs.sh)
+CONFIG_UEVENT_HELPER=y
+CONFIG_PRINTK_TIME=y
+
+# The console: UART0, and the panel until the program takes it.
+CONFIG_SERIAL_8250=y
+CONFIG_SERIAL_8250_CONSOLE=y
+CONFIG_SERIAL_8250_DW=y
+
+# The CPU's speed and temperature, and the PMIC (AXP221s) that feeds it.
+CONFIG_CPU_FREQ=y
+CONFIG_CPUFREQ_DT=y
+CONFIG_THERMAL=y
+CONFIG_CPU_THERMAL=y
+CONFIG_SUN8I_THERMAL=y
+CONFIG_NVMEM_SUNXI_SID=y
+CONFIG_I2C_MV64XXX=y
+CONFIG_MFD_AXP20X_I2C=y
+CONFIG_REGULATOR=y
+CONFIG_REGULATOR_AXP20X=y
+
+# The restart: the watchdog does it, and `reboot efex` leaves a word for the stock's boot0 first (the device tree's
+# reboot-mode).
+CONFIG_WATCHDOG=y
+CONFIG_SUNXI_WATCHDOG=y
+CONFIG_POWER_RESET=y
+CONFIG_NVMEM_REBOOT_MODE=y
+
+# The front end, driven by the program: the HY3131 through spidev, the relays' shift register through the GPIOs'
+# sysfs (docs/dm858-595-map.md), the TMP275 through i2c-dev. GPIO_SYSFS is there only with EXPERT.
+CONFIG_SPI=y
+CONFIG_SPI_SUN6I=y
+CONFIG_SPI_SPIDEV=y
+CONFIG_EXPERT=y
+CONFIG_GPIO_SYSFS=y
+CONFIG_I2C_CHARDEV=y
+
+# The display: the DE2 mixers, TCON-TOP, the TCON-LCD, the DSI and its D-PHY, and the panel. Modules, loaded by the
+# init script. Its buffers come from the contiguous memory (CMA); the framebuffer is for the console.
+CONFIG_CMA=y
+CONFIG_DMA_CMA=y
+CONFIG_DRM=y
+CONFIG_DRM_SUN4I=m
+# CONFIG_DRM_SUN4I_HDMI is not set
+# CONFIG_DRM_SUN4I_BACKEND is not set
+# CONFIG_DRM_SUN8I_DW_HDMI is not set
+CONFIG_DRM_PANEL_RIGOL_JD9365=m
+CONFIG_FB=y
+
+# The backlight and the beeper: PWM channels 0 and 6.
+CONFIG_PWM=y
+CONFIG_PWM_SUN8I_R40=y
+CONFIG_BACKLIGHT_CLASS_DEVICE=y
+CONFIG_BACKLIGHT_PWM=y
+
+# The touch controller, a FocalTech FT5422.
+CONFIG_INPUT_EVDEV=y
+# CONFIG_INPUT_KEYBOARD is not set
+# CONFIG_INPUT_MOUSE is not set
+CONFIG_INPUT_TOUCHSCREEN=y
+CONFIG_TOUCHSCREEN_EDT_FT5X06=y
+# CONFIG_SERIO is not set
+# CONFIG_HID_SUPPORT is not set
+
+# The clock: the RX8010 is rtc0, which sets the time at the boot and is written every 11 minutes while chronyd keeps
+# the time (docs/components/RTC.md).
+CONFIG_RTC_CLASS=y
+CONFIG_RTC_DRV_RX8010=y
+
+# The eMMC, USB sticks, and their file systems.
+CONFIG_MMC=y
+CONFIG_MMC_SUNXI=y
+CONFIG_SCSI=y
+CONFIG_BLK_DEV_SD=y
+CONFIG_EXT4_FS=y
+CONFIG_VFAT_FS=y
+CONFIG_NLS_CODEPAGE_437=y
+CONFIG_NLS_ISO8859_1=y
+
+# USB: two hosts. Their PHY's driver wants the power supply and the connector classes, which nothing else here uses.
+CONFIG_USB=y
+CONFIG_USB_EHCI_HCD=y
+CONFIG_USB_EHCI_HCD_PLATFORM=y
+CONFIG_USB_OHCI_HCD=y
+CONFIG_USB_OHCI_HCD_PLATFORM=y
+CONFIG_USB_STORAGE=y
+CONFIG_PHY_SUN4I_USB=y
+CONFIG_POWER_SUPPLY=y
+CONFIG_EXTCON=y
+
+# The network: the SoC's 10/100 Mbit/s EMAC.
+CONFIG_NET=y
+CONFIG_PACKET=y
+CONFIG_UNIX=y
+CONFIG_INET=y
+# CONFIG_INET_DIAG is not set
+# CONFIG_IPV6 is not set
+CONFIG_NETDEVICES=y
+CONFIG_SUN4I_EMAC=y
+
+# USB Ethernet adapters: Realtek RTL8152/8153/8156, Davicom DM9601 and its clone SR9700, and by usbnet's own defaults
+# ASIX AX88772/AX88178/AX88179, CDC Ethernet and CDC NCM. Modules, loaded when such an adapter is there.
+CONFIG_USB_USBNET=m
+CONFIG_USB_RTL8152=m
+CONFIG_USB_NET_DM9601=m
+CONFIG_USB_NET_SR9700=m
+# CONFIG_USB_NET_NET1080 is not set
+# CONFIG_USB_NET_CDC_SUBSET is not set
+# CONFIG_USB_NET_ZAURUS is not set
+
+# USB Wi-Fi sticks: Realtek RTL8188EU/8192CU and their family, MediaTek MT7601U and MT7921AU, Atheros AR9271. The
+# drivers of the faster Realtek ones are in modules/, the firmware in firmware/. UNTESTED adds the RTL8188CUS sticks,
+# the Edimax EW-7811Un among them; WEXT adds /proc/net/wireless, where the program reads the signal.
+CONFIG_CFG80211=y
+CONFIG_CFG80211_WEXT=y
+CONFIG_MAC80211=y
+CONFIG_NEW_LEDS=y
+CONFIG_LEDS_CLASS=y
+CONFIG_RTL8XXXU=y
+CONFIG_RTL8XXXU_UNTESTED=y
+CONFIG_MT7601U=y
+CONFIG_MT7921U=m
+CONFIG_ATH9K_HTC=y
+
+# To look into a running meter: the clocks, the regulators and the pins.
+CONFIG_DEBUG_FS=y
+
+# On by the kernel's own defaults, and nothing here uses them.
+# CONFIG_FTRACE is not set
+# CONFIG_HW_RANDOM is not set

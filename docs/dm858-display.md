@@ -13,17 +13,16 @@ without writing anything.
 
 ## The pieces
 
-- **Drivers**, modules from `src/kernel/sunxi/config.fragment`: `sun4i-drm`, `sun8i-mixer`, `sun8i_tcon_top`,
-  `sun4i-tcon`, `sun6i_mipi_dsi`, `phy-sun6i-mipi-dphy` and `panel-rigol-jd9365`, with `drm_dma_helper` and
-  `sun4i-frontend` as their dependencies.
+- **Drivers**, built as modules (`src/kernel/sunxi/dm858_defconfig`): `sun4i-drm`, `sun8i-mixer`, `sun8i_tcon_top`,
+  `sun4i-tcon`, `sun6i_mipi_dsi`, `phy-sun6i-mipi-dphy` and `panel-rigol-jd9365`.
 - **Device tree** (`src/kernel/sunxi/dts/sun8i-r40-rigol-dm858.dts`): the `tcon_lcd0`, `dsi` and `dphy` nodes the R40
   dtsi lacks, the panel on the DSI host with the backlight linked to it (it lights once the panel shows the video and
   goes dark when the display is blanked), the stock panel lines PA16/PA17/PI5 held high, and the clock parents the
   stock uses: tcon-lcd0 from pll-mipi, the DE from pll-de.
-- **Init** (`src/kernel/sunxi/initramfs.sh`, rcS): resets the display blocks first, because the stock loader leaves the
-  whole path running for its logo (the FEL boot and our own SPL leave it off, and the reset gives the driver the same
-  state on every path), then loads the modules with `modprobe`. The DRM device binds once the DSI host with its panel,
-  the TCONs and the mixer are all there.
+- **Init** (`src/kernel/sunxi/initramfs.sh`, rcS): loads the modules with `modprobe`. The DRM device binds once the DSI
+  host with its panel, the TCONs and the mixer are all there. The stock loader leaves the whole path running for its
+  logo, the FEL boot and our own SPL leave it off: the TCON's driver resets its block before it sets it up, and the
+  DSI's switches the block's interrupts off before it takes them.
 - **Output** (`src/app/meter/src/kms.rs`): `opendm858 --display` is the DRM master. Slint draws into a frame of the
   display's own format (XRGB8888); the meter copies what changed into the one of its two KMS buffers that is not on
   screen (this frame's changes and the last one's, since that buffer is two frames old) and flips it in at the
@@ -59,38 +58,27 @@ measurements: [components/LCD.md](components/LCD.md).
 **Setup sequence.** The stock kernel's `lcd0` uses `default_lcd`, whose panel init is empty: the stock loader (Rigol's
 U-Boot) sets the panel up before the kernel starts, and a FEL boot or our own SPL never runs it. The loader keeps the
 sequence as a table of entries `{ u32 command, u32 count, u8 parameters[64] }`: the JD9365 password (`E0 00`,
-`E1 93`, `E2 65`, `E3 F8`), the registers of pages 0 to 4, then sleep-out, 200 ms, display-on, 5 ms and an end
-marker. The panel driver (`src/kernel/sunxi/patches/0002-panel-jd9365.patch`) sends the same register writes in the same
-order plus one of ours - colour enhancement off, page 3 `R01h` = `00h` ([components/LCD.md](components/LCD.md)) - then
-sleep-out, and display-on 200 ms later once the video runs. The page 1 power, VCOM and gamma values of the sequence
-never reach the panel: it reloads its factory OTP over them at sleep-out.
-
-**The watch.** While the panel shows the video, its driver can ask it every `watch_ms` milliseconds whether it is
-awake: over this link the JD9365 answers few reads, and none by the page selected (its ID and power mode read `00h`),
-but the read of `11h` answers `01h` awake and `00h` asleep. The first answer after display-on is the reference;
-another one, or no answer three times running, gets the setup and display-on again, a few seconds with one command a
-frame. A panel that never answers is not watched. The DSI host sends these commands in the video's vertical blanking
-(`0021`): one read is one frame about a millisecond longer, which does not show. The watch is off by default
-(`watch_ms` 0): each look stops the video stream mid-transfer, and the panel reports every such stop as a malformed
-packet (error report `1800h`: data type not recognised, virtual channel invalid). It is switched at run time -
-`echo 2000 > /sys/module/panel_rigol_jd9365/parameters/watch_ms` on, `0` off. To try it, put the panel to sleep
-with `echo 1 > /sys/module/panel_rigol_jd9365/parameters/test_sleep` while the watch is on: the screen goes dark and
-comes back, and the kernel log says so.
+`E1 93`, `E2 65`, `E3 F8`), the registers of pages 0 to 3, then sleep-out, 200 ms, display-on, 5 ms and an end
+marker. The panel driver (`src/kernel/sunxi/patches/0009-panel-rigol-jd9365.patch`) sends the same register writes in
+the same order plus one of ours - colour enhancement off, page 3 `R01h` = `00h`
+([components/LCD.md](components/LCD.md)) - then sleep-out and, 200 ms later, display-on; the DSI host starts the video
+after that. The page 1 power, VCOM and gamma values of the sequence never reach the panel: it reloads its factory OTP
+over them at sleep-out.
 
 **Black screens.** On one meter the picture went black at times while the backlight stayed on. Everything before the
 glass kept working: the app drew, the video ran (the TCON's underflow flag stayed clear, and the panel's error reports
 showed no damaged packet), and the panel was awake and answered reads. A display-on (DCS `29h`) alone brought the
 picture back; one came back by itself after a few seconds, and one the moment a browser started fetching the meter's
 screen again: a burst of memory traffic after a quiet spell. No read shows the state: the status addresses answer the
-same with the display on and off, to DCS and generic reads alike. The watch's stops are not it: a black screen came with
-the watch off. Two settings differed from the stock's, and both are now set as the stock sets them:
+same with the display on and off, to DCS and generic reads alike. Two settings differed from the stock's, and both are
+now set as the stock sets them:
 
-- **The TCON's line gap** (`0022`): `TRI0` block space 952, where mainline writes 951. A black screen still came with
+- **The TCON's line gap** (in `0006`): `TRI0` block space 952, where mainline writes 951. A black screen still came with
   this one alone.
 - **The memory bus** the display reads its frames over (`src/kernel/sunxi/uboot/patches/0002`): every master unlimited,
   the bus at 400 MHz. Mainline U-Boot limits every master's bandwidth in 1 µs windows, puts the CPU first and runs the
   bus at 300 MHz, from a table whose port names it calls probably wrong. The kernel keeps the DRAM controller's bus gate
-  on, as the stock does (`0023`), so its registers read true and can be compared.
+  on, as the stock does (`0003`), so its registers read true and can be compared.
 
 With both, none was seen in the first three days (2026-12-22 to 25, the meter running throughout). The cause is not
 proven beyond that.
@@ -116,28 +104,26 @@ The R40 shares this display IP with the A64, but mainline only has its TV TCONs.
 
 | Patch | What | Why |
 |---|---|---|
-| `0001-r40-dsi` | R40 TCON-LCD and DSI compatibles | reuses the A83T/A64 quirks |
-| `0002-panel-jd9365` | the panel driver | the stock loader's setup sequence plus colour enhancement off, the stock timings, two tuning parameters ([components/LCD.md](components/LCD.md)); the watch (off by default) that sends the setup again when the panel reads asleep |
-| `0004-r40-dsi-video` | TCON trigger interface for DSI on the R40 | the TRI FIFO flush stays set until cleared (stock CPU_IF `0x10000005`); the start delay with the 297 MHz DE clock (stock TRI2 `0x4a85000a`); the frames are counted on the DSI's video vblank interrupt, as the TCON raises none in DSI mode; the DSI is enabled after its setup; the 4-lane `vblk` padding (stock 2) |
-| `0005-tcon-top-clocks` | TCON-TOP gates registered at probe | the DSI's clock is one of them and is needed before the DRM device binds |
-| `0006-r40-dphy-clock` | D-PHY at 148.5 MHz | the stock rate (pll-video / 2) |
-| `0007-r40-tcon-dclk` | all four TCON0 DCLK gate bits | the R40 gates the DSI pixel clock with bits 31:28, not bit 31 alone |
-| `0016-r40-tcon-lcd-keep-parent` | the TCON-LCD keeps its assigned parent | otherwise a rate request moves it onto pll-video0 and retunes that shared PLL |
-| `0017-r40-dsi-bus-clock` | the DSI bus clock runs while the DSI does | mainline gates it between register accesses; without it the R40's DSI raises no vblank interrupt and never starts the TCON's frames (the TCON sends one line and stalls) |
-| `0018-sunxi-ng-nkm-64bit-rate` | 64-bit rate arithmetic in the NKM clocks | `parent * n * k` overflows 32 bits: pll-mipi was set to 1018 MHz while reported as 404.7 MHz, and the panel ran at 200 Hz |
-| `0020-sun4i-tcon-gamma-table` | the TCON-LCD's gamma table from the device tree | the panel's correction to gamma 2.2 at its own white (D65 and 7500 K tables beside it), loaded at probe and on through blanking ([components/LCD.md](components/LCD.md)) |
-| `0021-sun6i-dsi-commands-in-blanking` | commands while the video runs | the video's instruction sequence never ends, so a command sent the usual way times out, aborts it and leaves the video stopped; the vblank interrupt, just after the last active line, stops it, sends the command (a short write or a one-byte read, after a read that takes the panel's report of the cut stream) in low power and starts a new frame |
-| `0022-sun4i-tcon-dsi-block-space` | the TCON's line gap as Allwinner's driver writes it | mainline writes the block space less one, as it does the block size: 951 (`TRI0` `0x03b703ff`) where the stock writes 952 (`0x03b803ff`) |
+| `0001-clk-nkm-64bit-rate` | 64-bit rate arithmetic in the NKM clocks | `parent * n * k` overflows 32 bits: pll-mipi was set to 1018 MHz while reported as 404.7 MHz, and the panel ran at 200 Hz |
+| `0002-clk-r40-tcon-lcd-parent` | the TCON-LCD keeps its assigned parent | otherwise a rate request moves it onto pll-video0 and retunes that shared PLL |
+| `0004-dphy-148mhz` | the D-PHY at 148.5 MHz | the stock's rate, half of pll-video0 |
+| `0005-tcon-top-gates-at-probe` | TCON-TOP's gates registered at probe | the DSI's clock is one of them and is needed before the DRM device binds |
+| `0006-tcon-r40-lcd` | the R40's TCON-LCD, which feeds the DSI through its CPU (trigger) interface | the TRI FIFO flush stays set until cleared (stock CPU_IF `0x10000005`); the start delay counts the 297 MHz DE clock (stock TRI2 `0x4a85000a`); the block space is written as it is, where mainline takes one off, as from the block size (stock TRI0 `0x03b803ff`) |
+| `0007-dsi-r40` | the R40's DSI | the frames are counted on the DSI's video vblank interrupt, as the TCON raises none in DSI mode; its bus clock runs while the DSI does: gated between register accesses, as in mainline, the DSI raises no vblank interrupt and never starts the TCON's frames (the TCON sends one line and stalls); the DSI is enabled after its setup; the 4-lane `vblk` padding (stock 2) |
+| `0008-tcon-gamma-table` | the TCON-LCD's gamma table from the device tree | the panel's correction to gamma 2.2 at its own white (D65 and 7500 K tables beside it), loaded at probe and on through blanking ([components/LCD.md](components/LCD.md)) |
+| `0009-panel-rigol-jd9365` | the panel's driver | the stock loader's setup sequence plus colour enhancement off, and the stock timings |
 
-One stock setting is left out on purpose: the stock sets bit 12 of the mixer's GLB_CTL (`rtwb_port`, the write-back
-port), which the display output does not need.
+Two of the stock's settings are left out on purpose:
+- Bit 12 of the mixer's GLB_CTL (`rtwb_port`, the write-back port): the display output does not need it.
+- 15 in the gates of the TCON's pixel clock (`TCON0_DCLK` 31:28, the stock has `0xF0000004`). Linux writes 8, and by the
+  R40 manual each value from 8 to 15 turns all four clocks on.
 
 ## Checking it on the unit
 
 | Check | Expected |
 |---|---|
 | `cat /proc/fb` | `0 sun4i-drmdrmfb` |
-| `ls /dev/dri` | `card1` is the display (`card0` and `renderD128` are the Mali GPU) |
+| `ls /dev/dri` | `card0`, the display |
 | `1ca0000.dsi` in `/proc/interrupts` | grows by 80 a second: one DSI vblank a frame |
 | `devmem 0x01c71164` (TCON TRI1) | the upper half (the current line) changes between reads |
 | `devmem 0x01c20040` (pll-mipi) | `0x90C00A1F`: the stock `0x80C00A1F` with the lock bit |

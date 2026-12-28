@@ -1,0 +1,220 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: OpenDM858 <opendm858@example.invalid>
+Date: Mon, 28 Dec 2026 00:00:00 +0000
+Subject: [PATCH] drm/sun4i: dsi: add the R40's MIPI DSI
+
+The R40's DSI has a module clock like the A100's, taken from TCON-TOP.
+What it needs beyond that comes from Allwinner's BSP, and the registers
+of the DM858's stock firmware agree with it:
+
+- In DSI mode the TCON raises no interrupt of its own, so the frames
+  (the vblank count and the page flips) come from the DSI's vblank
+  interrupt.
+- The bus clock runs for as long as the DSI does. The regmap enables it
+  only around register accesses; the DSI then raises no interrupt, and
+  the TCON sends one line and stalls. The D-PHY shares the gate.
+- The block is enabled once it is set up.
+- vblk pads a frame to whole words of 4 lanes (2 bytes for the DM858's
+  panel).
+---
+ drivers/gpu/drm/sun4i/sun4i_tcon.c     |  5 +-
+ drivers/gpu/drm/sun4i/sun4i_tcon.h     |  2 +
+ drivers/gpu/drm/sun4i/sun6i_mipi_dsi.c | 75 +++++++++++++++++++++++---
+ 3 files changed, 72 insertions(+), 10 deletions(-)
+
+diff --git a/drivers/gpu/drm/sun4i/sun4i_tcon.c b/drivers/gpu/drm/sun4i/sun4i_tcon.c
+index 498631ee6a73..b74af49e8042 100644
+--- a/drivers/gpu/drm/sun4i/sun4i_tcon.c
++++ b/drivers/gpu/drm/sun4i/sun4i_tcon.c
+@@ -747,8 +747,8 @@ void sun4i_tcon_mode_set(struct sun4i_tcon *tcon,
+ }
+ EXPORT_SYMBOL(sun4i_tcon_mode_set);
+ 
+-static void sun4i_tcon_finish_page_flip(struct drm_device *dev,
+-					struct sun4i_crtc *scrtc)
++void sun4i_tcon_finish_page_flip(struct drm_device *dev,
++				 struct sun4i_crtc *scrtc)
+ {
+ 	unsigned long flags;
+ 
+@@ -760,6 +760,7 @@ static void sun4i_tcon_finish_page_flip(struct drm_device *dev,
+ 	}
+ 	spin_unlock_irqrestore(&dev->event_lock, flags);
+ }
++EXPORT_SYMBOL(sun4i_tcon_finish_page_flip);
+ 
+ static irqreturn_t sun4i_tcon_handler(int irq, void *private)
+ {
+diff --git a/drivers/gpu/drm/sun4i/sun4i_tcon.h b/drivers/gpu/drm/sun4i/sun4i_tcon.h
+index 49f4df31a2fa..91078b2f3d6e 100644
+--- a/drivers/gpu/drm/sun4i/sun4i_tcon.h
++++ b/drivers/gpu/drm/sun4i/sun4i_tcon.h
+@@ -292,6 +292,8 @@ struct drm_bridge *sun4i_tcon_find_bridge(struct device_node *node);
+ struct drm_panel *sun4i_tcon_find_panel(struct device_node *node);
+ 
+ void sun4i_tcon_enable_vblank(struct sun4i_tcon *tcon, bool enable);
++void sun4i_tcon_finish_page_flip(struct drm_device *dev,
++				 struct sun4i_crtc *scrtc);
+ void sun4i_tcon_mode_set(struct sun4i_tcon *tcon,
+ 			 const struct drm_encoder *encoder,
+ 			 const struct drm_display_mode *mode);
+diff --git a/drivers/gpu/drm/sun4i/sun6i_mipi_dsi.c b/drivers/gpu/drm/sun4i/sun6i_mipi_dsi.c
+index 4abf4f102007..5868fec896d5 100644
+--- a/drivers/gpu/drm/sun4i/sun6i_mipi_dsi.c
++++ b/drivers/gpu/drm/sun4i/sun6i_mipi_dsi.c
+@@ -25,6 +25,7 @@
+ #include <drm/drm_print.h>
+ #include <drm/drm_probe_helper.h>
+ #include <drm/drm_simple_kms_helper.h>
++#include <drm/drm_vblank.h>
+ 
+ #include "sun4i_crtc.h"
+ #include "sun4i_tcon.h"
+@@ -35,6 +36,10 @@
+ #define SUN6I_DSI_CTL_REG		0x000
+ #define SUN6I_DSI_CTL_EN			BIT(0)
+ 
++#define SUN6I_DSI_GINT0_REG		0x004
++#define SUN6I_DSI_GINT0_VIDEO_VBLK_EN		BIT(2)
++#define SUN6I_DSI_GINT0_VIDEO_VBLK_FLAG		BIT(18)
++
+ #define SUN6I_DSI_BASIC_CTL_REG		0x00c
+ #define SUN6I_DSI_BASIC_CTL_TRAIL_INV(n)		(((n) & 0xf) << 4)
+ #define SUN6I_DSI_BASIC_CTL_TRAIL_FILL		BIT(3)
+@@ -588,12 +593,16 @@ static void sun6i_dsi_setup_timings(struct sun6i_dsi *dsi,
+ 			   HBLK_PACKET_OVERHEAD);
+ 
+ 		/*
+-		 * And I'm not entirely sure what vblk is about. The driver in
+-		 * Allwinner BSP is using a rather convoluted calculation
+-		 * there only for 4 lanes. However, using 0 (the !4 lanes
+-		 * case) even with a 4 lanes screen seems to work...
++		 * vblk pads a frame to whole words of 4 lanes, as the Allwinner
++		 * BSP has it; with other lane counts it is 0.
+ 		 */
+ 		vblk = 0;
++		if (device->lanes == 4) {
++			u32 frame = mode->htotal * Bpp * mode->vtotal -
++				    (4 + hblk + 2);
++
++			vblk = 4 - frame % 4;
++		}
+ 	}
+ 
+ 	/* How many bytes do we need to send all payloads? */
+@@ -713,6 +722,30 @@ static int sun6i_dsi_start(struct sun6i_dsi *dsi,
+ 	return 0;
+ }
+ 
++/* the frames: in DSI mode the R40's TCON raises no interrupt of its own */
++static irqreturn_t sun6i_dsi_irq(int irq, void *private)
++{
++	struct sun6i_dsi *dsi = private;
++	struct drm_crtc *crtc = dsi->encoder.crtc;
++	u32 status;
++
++	regmap_read(dsi->regs, SUN6I_DSI_GINT0_REG, &status);
++	if (!(status & SUN6I_DSI_GINT0_VIDEO_VBLK_FLAG))
++		return IRQ_NONE;
++
++	regmap_write(dsi->regs, SUN6I_DSI_GINT0_REG,
++		     SUN6I_DSI_GINT0_VIDEO_VBLK_FLAG |
++		     SUN6I_DSI_GINT0_VIDEO_VBLK_EN);
++
++	if (crtc) {
++		drm_crtc_handle_vblank(crtc);
++		sun4i_tcon_finish_page_flip(crtc->dev,
++					    drm_crtc_to_sun4i_crtc(crtc));
++	}
++
++	return IRQ_HANDLED;
++}
++
+ static void sun6i_dsi_encoder_enable(struct drm_encoder *encoder)
+ {
+ 	struct drm_display_mode *mode = &encoder->crtc->state->adjusted_mode;
+@@ -730,12 +763,12 @@ static void sun6i_dsi_encoder_enable(struct drm_encoder *encoder)
+ 		dev_warn(dsi->dev, "failed to enable VCC-DSI supply: %d\n", err);
+ 
+ 	reset_control_deassert(dsi->reset);
+-	clk_prepare_enable(dsi->mod_clk);
+-
+ 	/*
+-	 * Enable the DSI block.
++	 * For as long as the DSI runs, not only around the register accesses:
++	 * without it the R40's DSI raises no interrupt and starts no frame.
+ 	 */
+-	regmap_write(dsi->regs, SUN6I_DSI_CTL_REG, SUN6I_DSI_CTL_EN);
++	clk_prepare_enable(dsi->bus_clk);
++	clk_prepare_enable(dsi->mod_clk);
+ 
+ 	regmap_write(dsi->regs, SUN6I_DSI_BASIC_CTL0_REG,
+ 		     SUN6I_DSI_BASIC_CTL0_ECC_EN | SUN6I_DSI_BASIC_CTL0_CRC_EN);
+@@ -759,6 +792,9 @@ static void sun6i_dsi_encoder_enable(struct drm_encoder *encoder)
+ 	sun6i_dsi_setup_format(dsi, mode);
+ 	sun6i_dsi_setup_timings(dsi, mode);
+ 
++	/* Enable the DSI block, now that it is set up. */
++	regmap_write(dsi->regs, SUN6I_DSI_CTL_REG, SUN6I_DSI_CTL_EN);
++
+ 	phy_init(dsi->dphy);
+ 
+ 	phy_mipi_dphy_get_default_config(mode->clock * 1000,
+@@ -791,6 +827,9 @@ static void sun6i_dsi_encoder_enable(struct drm_encoder *encoder)
+ 
+ 	udelay(1000);
+ 
++	regmap_write(dsi->regs, SUN6I_DSI_GINT0_REG,
++		     SUN6I_DSI_GINT0_VIDEO_VBLK_EN);
++
+ 	sun6i_dsi_start(dsi, DSI_START_HSD);
+ }
+ 
+@@ -800,6 +839,8 @@ static void sun6i_dsi_encoder_disable(struct drm_encoder *encoder)
+ 
+ 	DRM_DEBUG_DRIVER("Disabling DSI output\n");
+ 
++	regmap_write(dsi->regs, SUN6I_DSI_GINT0_REG, 0);
++
+ 	if (dsi->panel) {
+ 		drm_panel_disable(dsi->panel);
+ 		drm_panel_unprepare(dsi->panel);
+@@ -809,6 +850,7 @@ static void sun6i_dsi_encoder_disable(struct drm_encoder *encoder)
+ 	phy_exit(dsi->dphy);
+ 
+ 	clk_disable_unprepare(dsi->mod_clk);
++	clk_disable_unprepare(dsi->bus_clk);
+ 	reset_control_assert(dsi->reset);
+ 	regulator_disable(dsi->regulator);
+ }
+@@ -1175,6 +1217,19 @@ static int sun6i_dsi_probe(struct platform_device *pdev)
+ 		goto err_unprotect_clk;
+ 	}
+ 
++	ret = platform_get_irq(pdev, 0);
++	if (ret < 0)
++		goto err_unprotect_clk;
++
++	/* the boot loader may have left it on */
++	regmap_write(dsi->regs, SUN6I_DSI_GINT0_REG, 0);
++
++	ret = devm_request_irq(dev, ret, sun6i_dsi_irq, 0, dev_name(dev), dsi);
++	if (ret) {
++		dev_err(dev, "Couldn't request the interrupt\n");
++		goto err_unprotect_clk;
++	}
++
+ 	ret = mipi_dsi_host_register(&dsi->host);
+ 	if (ret) {
+ 		dev_err(dev, "Couldn't register MIPI-DSI host\n");
+@@ -1230,6 +1285,10 @@ static const struct of_device_id sun6i_dsi_of_table[] = {
+ 		.compatible	= "allwinner,sun6i-a31-mipi-dsi",
+ 		.data		= &sun6i_a31_mipi_dsi_variant,
+ 	},
++	{
++		.compatible	= "allwinner,sun8i-r40-mipi-dsi",
++		.data		= &sun50i_a100_mipi_dsi_variant,
++	},
+ 	{
+ 		.compatible	= "allwinner,sun50i-a64-mipi-dsi",
+ 		.data		= &sun50i_a64_mipi_dsi_variant,

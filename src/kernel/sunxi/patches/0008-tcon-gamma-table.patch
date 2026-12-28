@@ -1,0 +1,71 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: OpenDM858 <opendm858@example.invalid>
+Date: Mon, 28 Dec 2026 00:00:00 +0000
+Subject: [PATCH] drm/sun4i: tcon: load a gamma table from the device tree
+
+The TCON can correct the panel's gamma with a table of 256 levels. Take
+it from the TCON node, "allwinner,gamma-table", one cell of 0x00RRGGBB
+per input level: the values are measured on the board's panel.
+---
+ drivers/gpu/drm/sun4i/sun4i_tcon.c | 28 ++++++++++++++++++++++++++++
+ drivers/gpu/drm/sun4i/sun4i_tcon.h |  1 +
+ 2 files changed, 29 insertions(+)
+
+diff --git a/drivers/gpu/drm/sun4i/sun4i_tcon.c b/drivers/gpu/drm/sun4i/sun4i_tcon.c
+index b74af49e8042..2b1da6540d8f 100644
+--- a/drivers/gpu/drm/sun4i/sun4i_tcon.c
++++ b/drivers/gpu/drm/sun4i/sun4i_tcon.c
+@@ -848,6 +848,32 @@ static const struct regmap_config sun4i_tcon_regmap_config = {
+ 	.max_register	= 0x800,
+ };
+ 
++/*
++ * The panel's gamma from the device tree: 256 cells of 0x00RRGGBB, the output
++ * for each input level. The table is written while the gamma is off (GCTL is
++ * 0 here), and it stays on: the driver changes no other bit of GCTL than the
++ * enable and the IO map.
++ */
++static void sun4i_tcon_load_gamma(struct sun4i_tcon *tcon)
++{
++	struct device_node *np = tcon->dev->of_node;
++	u32 rgb;
++	int i;
++
++	if (of_property_count_u32_elems(np, "allwinner,gamma-table") != 256)
++		return;
++
++	for (i = 0; i < 256; i++) {
++		of_property_read_u32_index(np, "allwinner,gamma-table", i, &rgb);
++		regmap_write(tcon->regs, SUN4I_TCON1_GAMMA_TABLE_REG + i * 4,
++			     rgb);
++	}
++
++	regmap_update_bits(tcon->regs, SUN4I_TCON_GCTL_REG,
++			   SUN4I_TCON_GCTL_GAMMA_ENABLE,
++			   SUN4I_TCON_GCTL_GAMMA_ENABLE);
++}
++
+ static int sun4i_tcon_init_regmap(struct device *dev,
+ 				  struct sun4i_tcon *tcon)
+ {
+@@ -874,6 +900,8 @@ static int sun4i_tcon_init_regmap(struct device *dev,
+ 	regmap_write(tcon->regs, SUN4I_TCON0_IO_TRI_REG, ~0);
+ 	regmap_write(tcon->regs, SUN4I_TCON1_IO_TRI_REG, ~0);
+ 
++	sun4i_tcon_load_gamma(tcon);
++
+ 	return 0;
+ }
+ 
+diff --git a/drivers/gpu/drm/sun4i/sun4i_tcon.h b/drivers/gpu/drm/sun4i/sun4i_tcon.h
+index 91078b2f3d6e..adaf73de1cb5 100644
+--- a/drivers/gpu/drm/sun4i/sun4i_tcon.h
++++ b/drivers/gpu/drm/sun4i/sun4i_tcon.h
+@@ -19,6 +19,7 @@
+ 
+ #define SUN4I_TCON_GCTL_REG			0x0
+ #define SUN4I_TCON_GCTL_TCON_ENABLE			BIT(31)
++#define SUN4I_TCON_GCTL_GAMMA_ENABLE			BIT(30)
+ #define SUN4I_TCON_GCTL_IOMAP_MASK			BIT(0)
+ #define SUN4I_TCON_GCTL_IOMAP_TCON1			(1 << 0)
+ #define SUN4I_TCON_GCTL_IOMAP_TCON0			(0 << 0)

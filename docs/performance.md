@@ -221,9 +221,9 @@ app's load at Fast with the log running is 46 % of a core, where Medium without 
 was not timed). A log that runs is closed by EJECT: what the message says it holds (435 readings) is what a second
 mount of the stick finds.
 
-Touches for all of it were played into the panel's input device at the panel's own rate, a report every 10 ms
-(`/dev/input/event1`: a tap, a pull, a flick are then what a finger's are): every tile and pane, the lock and its
-hold, pulls let go either side of the middle, flicks both ways, the keys under the open sheet.
+Touches for all of it were played into the panel's input device at the panel's own rate, a report every 10 ms (a tap,
+a pull, a flick are then what a finger's are): every tile and pane, the lock and its hold, pulls let go either side of
+the middle, flicks both ways, the keys under the open sheet.
 
 ### The trend over hours
 
@@ -302,7 +302,7 @@ read every 10 s, room air, the meter closed on the bench.
 
 ## Cores
 
-Without `src/kernel/sunxi/patches/0015-r40-smp.patch` only cpu0 runs, and the boot's figures and those of 2026-12-08
+Without `src/kernel/sunxi/patches/0013-smp-r40.patch` only cpu0 runs, and the boot's figures and those of 2026-12-08
 above (drawing, temperature, memory) were taken so. The R40's device tree describes four cores without an
 `enable-method`: on this SoC mainline expects U-Boot's PSCI, which U-Boot installs only when it starts the kernel in
 non-secure mode, and ours starts in secure mode on both paths. The patch powers the cores up from the kernel instead.

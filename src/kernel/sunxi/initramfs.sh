@@ -3,25 +3,25 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 # initramfs.sh: build the DM858's initramfs, the system the meter runs from RAM.
 #
-#   src/kernel/sunxi/initramfs.sh    writes src/kernel/sunxi/initramfs.cpio.gz and .cpio.zst (for the boot image)
+#   src/kernel/sunxi/initramfs.sh    writes src/kernel/sunxi/initramfs.cpio.zst
 #
-# Contents: busybox (shell, grep, coreutils, devmem, ...), opendm858, the modules of the display (mainline DRM), of the
-# Wi-Fi sticks and of the USB Ethernet adapters, the sticks' firmware, dropbear, wpa_supplicant with iw, chrony, and
-# small helpers. /init is busybox init: rcS mounts /proc,/sys,/dev and the meter's partitions, loads the display
+# Contents: busybox (shell, grep, coreutils, devmem, ...), opendm858, the kernel's modules (the display, the Wi-Fi
+# sticks and the USB Ethernet adapters), the sticks' firmware, dropbear, wpa_supplicant with iw, chrony, and small
+# helpers. /init is busybox init: rcS mounts /proc,/sys,/dev and the meter's partitions, loads the display
 # modules (the console shows on the panel until the meter takes it), switches the console to graphics mode and starts
 # the meter UI, then the network; a shell is respawned on ttyS0 for debugging.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 meter="$here/../../app/target/armv7-unknown-linux-musleabihf/release/opendm858"
-moddir="$here/out/base/modules"
-modtar="$here/out/base/modules.tar.gz"
+modules="$here/out/base/modules.tar.gz"
 busybox="$here/src/busybox-armv7l"
 kdgraphics="$here/kdgraphics"
 reboot_efex="$here/reboot-efex"
-out="$here/initramfs.cpio.gz"
+out="$here/initramfs.cpio.zst"
 
 [ -f "$meter" ] || { echo "build the meter first: (cd src/app/meter && cargo build --release --target armv7-unknown-linux-musleabihf)" >&2; exit 1; }
 [ -f "$busybox" ] || { echo "missing $busybox (ARM busybox binary)" >&2; exit 1; }
+[ -f "$modules" ] || { echo "build the kernel first: src/kernel/sunxi/build.sh" >&2; exit 1; }
 
 # The app must be this tree's. One left from another commit would go out under this version: About names the
 # version and the build the app was made from, so a meter would show the old one and be offered the update it
@@ -45,15 +45,11 @@ fi
 if [ ! -x "$reboot_efex" ] || [ "$here/reboot-efex.c" -nt "$reboot_efex" ]; then
 	arm-linux-gnueabihf-gcc -static -O2 -o "$reboot_efex" "$here/reboot-efex.c"
 fi
-bootcfg="$here/mmc-bootcfg"
-if [ ! -x "$bootcfg" ] || [ "$here/mmc-bootcfg.c" -nt "$bootcfg" ]; then
-	arm-linux-gnueabihf-gcc -static -O2 -o "$bootcfg" "$here/mmc-bootcfg.c"
-fi
 
-python3 - "$meter" "$moddir" "$busybox" "$kdgraphics" "$reboot_efex" "$bootcfg" "$out" "$modtar" <<'PY'
-import gzip, os, stat, sys, tarfile
+python3 - "$meter" "$busybox" "$kdgraphics" "$reboot_efex" "$modules" "$out" <<'PY'
+import os, subprocess, sys, tarfile
 
-meter, moddir, busybox, kdgraphics, reboot_efex, bootcfg, out = sys.argv[1:8]
+meter, busybox, kdgraphics, reboot_efex, modules, out = sys.argv[1:]
 
 S_IFDIR = 0o040000
 S_IFLNK = 0o120000
@@ -95,17 +91,17 @@ applets = [
     "date", "hwclock", "cal", "uptime",
     "sync", "uname", "hostname", "hostid",
     "seq", "expr", "true", "false", "yes", "env", "printenv",
-    "read", "tee", "xargs", "find", "install",
+    "tee", "xargs", "find", "install",
     # text processing
-    "head", "tail", "wc", "sort", "uniq", "cut", "tr", "paste", "join", "comm",
-    "fold", "fmt", "expand", "unexpand", "nl", "tac", "rev", "column",
-    "cmp", "diff", "patch", "sdiff",
+    "head", "tail", "wc", "sort", "uniq", "cut", "tr", "paste", "comm",
+    "fold", "expand", "unexpand", "nl", "tac", "rev",
+    "cmp", "diff", "patch",
     # binary/inspect
     "hexdump", "hd", "xxd", "od", "strings", "base64", "md5sum", "sha1sum",
-    "sha256sum", "sha512sum", "cksum", "crc32",
+    "sha256sum", "sha512sum", "cksum",
     # archives/compression
     "tar", "cpio", "gzip", "gunzip", "zcat", "bzip2", "bunzip2", "bzcat",
-    "xz", "unxz", "xzcat", "lzma", "unlzma", "lzcat", "lzop", "unlzop",
+    "xz", "unxz", "xzcat", "lzma", "unlzma", "lzcat", "lzop",
     # editors/pagers/terminal
     "vi", "less", "more", "clear", "reset", "stty", "tty", "mesg", "script",
     # process/system
@@ -129,15 +125,6 @@ applets = [
     "dd", "sleep", "usleep", "taskset", "flock", "run-parts", "start-stop-daemon",
     "setarch", "linux32", "linux64",
 ]
-# de-duplicate while preserving order
-seen = set()
-unique_applets = []
-for a in applets:
-    if a not in seen:
-        seen.add(a)
-        unique_applets.append(a)
-applets = unique_applets
-
 for a in applets:
     add_link("bin/" + a, "busybox")
 # common sbin names
@@ -186,12 +173,6 @@ echo 1 4 1 7 > /proc/sys/kernel/printk 2>/dev/null || true
 # (docs/components/CPUFreq.md).
 echo performance > /sys/devices/system/cpu/cpufreq/policy0/scaling_governor 2>/dev/null || true
 
-# fallback device nodes if devtmpfs is unavailable
-[ -c /dev/console ] || mknod -m 600 /dev/console c 5 1
-[ -c /dev/null ]    || mknod -m 666 /dev/null    c 1 3
-[ -c /dev/ttyS0 ]   || mknod -m 666 /dev/ttyS0   c 4 64
-[ -c /dev/tty0 ]    || mknod -m 666 /dev/tty0    c 4 0
-
 # The meter's own partitions: the rigol one (p15) carries the calibration - unique per unit -
 # and the data one (p8) keeps everything of ours in /data/opendm858: the calibration copy, the
 # settings, the state. Nothing baked into the image is trusted for calibration: one unit's
@@ -232,38 +213,9 @@ else
     echo "opendm858 init: no eMMC partition p15 - no calibration"
 fi
 
-# The stock loader leaves the whole display path - DE2 mixer, TCON, the DSI instruction
-# engine and the DPHY - RUNNING mid-frame for its logo/console. A display driver that writes
-# its setup on top of live state machines freezes the DSI video engine mid-frame (the video
-# counter sticks at a line and no restart helps): backlight on, screen black. The FEL boot
-# path and our own SPL, which never touch the display, start from a powered-off pipeline and
-# work. Pulse the CCU bus resets (sun8i-r40: 0x2c0 bit1 = MIPI DSI; 0x2c4 bit12/26/30 =
-# DE / TCON-LCD0 / TCON-TOP; 1 = out of reset) so the display driver finds exactly that state.
-# Everything else in those registers is preserved.
-r0=$(devmem 0x01c22c00 32 2>/dev/null)
-r1=$(devmem 0x01c22c04 32 2>/dev/null)
-g0=$(devmem 0x01ca0004 32 2>/dev/null)
-if [ -n "$r0" ] && [ -n "$r1" ]; then
-    devmem 0x01c22c00 32 $((r0 & ~0x00000002)) 2>/dev/null
-    devmem 0x01c22c04 32 $((r1 & ~0x44001000)) 2>/dev/null
-    usleep 1000
-    devmem 0x01c22c00 32 $((r0 | 0x00000002)) 2>/dev/null
-    devmem 0x01c22c04 32 $((r1 | 0x44001000)) 2>/dev/null
-    # Stale IRQ state too: the loader leaves a VIDEO_VBLK flag pending (GINT0 = 0x00060004),
-    # which would count as a first vblank that never happened. Flags are W1C.
-    devmem 0x01ca0004 32 0xffff0000 2>/dev/null
-    devmem 0x01c71004 32 0x0000ffff 2>/dev/null
-    msg="display engines reset (ccu0=$r0 ccu1=$r1 gint0=$g0)"
-else
-    msg="display reset FAILED (devmem r0='$r0' r1='$r1')"
-fi
-echo "opendm858 init: $msg"
-echo "<3>opendm858: $msg" > /dev/kmsg 2>/dev/null || true
-echo "$msg gint0-after=$(devmem 0x01ca0004 32 2>/dev/null)" >> /data/opendm858/display-reset.log 2>/dev/null || true
-
-# The display on mainline DRM: modprobe pulls in what each module needs (modules.dep), and the
-# DRM device binds once the DSI host with its panel, the TCONs and the mixers are all there; its
-# fbdev emulation (/dev/fb0) shows the console until the meter takes the panel.
+# The display on mainline DRM: modprobe loads what each module needs with it, and the DRM device
+# binds once the DSI host with its panel, the TCONs and the mixers are all there; its fbdev
+# emulation (/dev/fb0) shows the console until the meter takes the panel.
 echo "opendm858 init: loading display modules"
 for m in phy-sun6i-mipi-dphy sun8i_tcon_top sun4i-tcon sun8i-mixer panel-rigol-jd9365 sun6i_mipi_dsi sun4i-drm; do
     modprobe "$m" 2>/dev/null || echo "opendm858 init: modprobe $m failed"
@@ -271,8 +223,8 @@ done
 
 # USB WLAN sticks: rtl8xxxu (RTL8188EU) is in the kernel, the rtw88/rtw89 drivers cover the
 # faster Realtek sticks (src/kernel/sunxi/modules/) and mt7921u the MediaTek MT7921AU ones (the kernel's
-# own, built as a module); modprobe pulls in what each needs (modules.dep).
-# A stick plugged in later comes up through the kernel's uevent helper (/sbin/hotplug, above).
+# own, built as a module). A stick plugged in later comes up through the kernel's uevent helper
+# (/sbin/hotplug).
 if [ -w /proc/sys/kernel/hotplug ]; then
     echo /sbin/hotplug > /proc/sys/kernel/hotplug
 fi
@@ -282,53 +234,10 @@ for m in rtw88_8821au rtw89_8851bu mt7921u; do
 done
 # USB Ethernet adapters (the kernel's r8152, asix, ax88179_178a, dm9601, sr9700, cdc_ether and cdc_ncm, as
 # modules): an adapter found before the helper above was set asked for its driver and nobody heard, so each
-# device on the bus is asked again. modprobe knows the driver by the device's own words (modules.alias).
+# device on the bus is asked again. modprobe knows the driver by the device's own words.
 for a in /sys/bus/usb/devices/*/modalias; do
     [ -e "$a" ] && modprobe -q "$(cat "$a")" 2>/dev/null
 done
-
-# Stock-compatible ord_gpio_ctl (beeper /dev/ord_gpio_ctl ioctl interface).
-if [ -f /ord_gpio_ctl.ko ]; then
-    insmod /ord_gpio_ctl.ko 2>/dev/null && echo "opendm858 init: ord_gpio_ctl loaded" || echo "opendm858 init: insmod ord_gpio_ctl failed"
-fi
-
-# Stock-like analog_power (PE5/GPIO133) = output HIGH: base condition for
-# HY3131/front-end bring-up and SPI probes on 6.12. Keep stable; no 595 changes.
-if [ -x /bin/devmem ]; then
-    devmem 0x01C20890 32 0x77177777 2>/dev/null || true
-    devmem 0x01C208A0 32 0x00000020 2>/dev/null || true
-    echo "opendm858 init: PE5 analog_power set HIGH"
-fi
-
-# HY3131 probe (passive SPI reads only) - log to serial for data capture.
-echo "opendm858 init: hy3131 probe"
-HY_SPIDEV=""
-for _d in /dev/spidev0.0 /dev/spidev3.0; do
-    [ -e "$_d" ] && HY_SPIDEV="$_d" && break
-done
-if [ -n "$HY_SPIDEV" ]; then
-    echo "opendm858 init: $HY_SPIDEV present"
-    if [ "${OPEN_DM_HY_PROBE_DEBUG:-0}" = "1" ]; then
-        echo "opendm858 init: reading HY3131"
-        /opendm858 --hy3131-probe --spidev "$HY_SPIDEV" --len 16 --count 5 >/dev/ttyS0 2>&1 || echo "opendm858 init: hy3131 probe failed"
-        /opendm858 --hy3131-probe --spidev "$HY_SPIDEV" --len 32 --count 3 >/dev/ttyS0 2>&1 || echo "opendm858 init: hy3131 probe (len32) failed"
-        if [ -x /sbin/hy3131_tool ]; then
-            echo "opendm858 init: hy3131_tool scan"
-            /sbin/hy3131_tool "$HY_SPIDEV" scan 0x00 0x3f >/dev/ttyS0 2>&1 || echo "opendm858 init: hy3131_tool scan failed"
-        fi
-        if [ -x /sbin/hy3131_rd ]; then
-            echo "opendm858 init: hy3131_rd readdata 0x00 len16"
-            /sbin/hy3131_rd "$HY_SPIDEV" readdata 0x00 16 8 >/dev/ttyS0 2>&1 || echo "opendm858 init: hy3131_rd readdata failed"
-            echo "opendm858 init: hy3131_rd acq len16"
-            /sbin/hy3131_rd "$HY_SPIDEV" acq 16 8 >/dev/ttyS0 2>&1 || echo "opendm858 init: hy3131_rd acq failed"
-        fi
-    fi
-else
-    echo "opendm858 init: no spidev node for HY3131"
-    ls -l /dev/spidev* >/dev/ttyS0 2>&1 || echo "opendm858 init: no /dev/spidev* nodes"
-    # show SPI-related kernel messages for diagnostics
-    dmesg | grep -i "spi\|spidev\|hy3131\|1c1f000\|1c69000" >/dev/ttyS0 2>&1 || true
-fi
 
 if [ ! -e /dev/fb0 ]; then
     echo "opendm858 init: waiting for the display"
@@ -339,7 +248,6 @@ if [ ! -e /dev/fb0 ]; then
         i=$((i+1))
     done
 fi
-[ -e /dev/fb0 ] || mknod -m 666 /dev/fb0 c 29 0 2>/dev/null || true
 
 # The console in graphics mode: fbcon stops drawing (the meter shows its own buffers through KMS), then
 # start the UI as soon as possible.
@@ -390,19 +298,16 @@ fi
 echo "opendm858 init: starting the meter UI on the panel"
 # Run the meter with real hardware front end when available: it writes the HY3131 and switches the relays (the 595).
 # Override/extend via OPEN_DM_EXTRA_ARGS if needed.
-HY_DEV=""
-for _d in /dev/spidev0.0 /dev/spidev3.0; do
-    [ -e "$_d" ] && HY_DEV="$_d" && break
-done
+HY_DEV=/dev/spidev0.0
 OPEN_DM_EXTRA_ARGS="${OPEN_DM_EXTRA_ARGS:-}"
 # Remote command channel: `echo "key dci" > /tmp/opendm858-cmd` drives the live UI without a restart
 # (debugging stays in live). The meter's output goes to the console and to /tmp/opendm858.log.
 mkfifo /tmp/opendm858-cmd 2>/dev/null || true
-if [ -n "$HY_DEV" ]; then
+if [ -e "$HY_DEV" ]; then
     echo "opendm858 init: hardware $HY_DEV (actuate-hy3131, actuate-595)"
     /opendm858 --live --display --device "$HY_DEV" --actuate-hy3131 --actuate-595 $OPEN_DM_EXTRA_ARGS </dev/null 2>&1 | tee /dev/ttyS0 /tmp/opendm858.log >/dev/null &
 else
-    echo "opendm858 init: no spidev, starting in simulated mode"
+    echo "opendm858 init: no $HY_DEV, starting in simulated mode"
     /opendm858 --live --display </dev/null 2>&1 | tee /dev/ttyS0 /tmp/opendm858.log >/dev/null &
 fi
 
@@ -444,8 +349,8 @@ fi
     fi
     # The meter's name is its model and serial number, from Rigol's productconfig.ini on p15 (MODEL = 8458: DM858,
     # 8459: DM858E; SN = ...): DM858-<serial>. Its wired MAC is the one the stock gives it (/system/bin/eth.sh), from
-    # Rigol's mac.conf, so the router sees the same device under both systems; without the file it stays U-Boot's
-    # (made from the SoC's ID).
+    # Rigol's mac.conf, so the router sees the same device under both systems; without the file the kernel's stays: a
+    # random one on an installed meter, U-Boot's (made from the SoC's ID) on a FEL boot.
     HOST_NAME="DM858"; HOST_MAC=""
     if [ -f /rigol/data/productconfig.ini ]; then
         _code=$(grep -i '^ *MODEL *=' /rigol/data/productconfig.ini | head -1 | cut -d= -f2- | sed 's/^[^0-9]*\([0-9]*\).*/\1/')
@@ -496,7 +401,7 @@ fi
     done
     [ -n "$NET_IF" ] || NET_IF=$(wired | head -1)
     if [ -n "$NET_IF" ]; then
-        echo "opendm858 init: network iface $NET_IF mode=$NET_MODE ssh=$SSH_ENABLED name=$HOST_NAME mac=${HOST_MAC:-U-Boot's}" >/dev/ttyS0 2>&1
+        echo "opendm858 init: network iface $NET_IF mode=$NET_MODE ssh=$SSH_ENABLED name=$HOST_NAME mac=${HOST_MAC:-the kernel's}" >/dev/ttyS0 2>&1
         if [ "$NET_MODE" = "static" ] && [ -n "$NET_IP" ]; then
             # the dotted mask as a prefix length, octet by octet - any mask (255.255.252.0 is /22; the list of the
             # common ones made it /24); 24 when it gives none
@@ -609,7 +514,6 @@ add_file_data("etc/init.d/rcS", rcs, 0o755)
 # helper and app
 add_file("sbin/kdgraphics", kdgraphics, 0o755)
 add_file("sbin/reboot-efex", reboot_efex, 0o755)
-add_file("sbin/mmc-bootcfg", bootcfg, 0o755)
 # The kernel's uevent helper: load the module a hot-plugged device asks for - the WLAN sticks
 # plugged in after boot come this way. devtmpfs makes the device nodes by itself.
 add_file_data("sbin/hotplug", """#!/bin/sh
@@ -685,65 +589,19 @@ if os.path.isdir(_fw):
             _src = os.path.join(_root, _name)
             add_file("lib/firmware/" + os.path.relpath(_src, _fw).replace(os.sep, "/"), _src, 0o644)
 
-# optional strace for on-device ioctl tracing (CONT timing, etc.)
-for _st in (os.path.join(os.path.dirname(out), "strace-arm"), "/tmp/strace-arm", "strace-arm", "strace"):
-    if os.path.exists(_st):
-        add_file("bin/strace", _st, 0o755)
-        break
-
-# optional HY3131 debug tools for manual SPI experiments on serial shell
-for _ht in ("/tmp/opencode/hy3131_tool", os.path.join(os.path.dirname(meter), "..", "..", "..", "hy3131_tool"), "hy3131_tool"):
-    if os.path.exists(_ht):
-        add_file("sbin/hy3131_tool", _ht, 0o755)
-        break
-if os.path.exists("/tmp/opencode/hy3131_rd_arm"):
-    add_file("sbin/hy3131_rd", "/tmp/opencode/hy3131_rd_arm", 0o755)
-elif os.path.exists("/tmp/opencode/hy3131_rd"):
-    add_file("sbin/hy3131_rd", "/tmp/opencode/hy3131_rd", 0o755)
-
 # Calibration is NOT baked into the image: the files are unique per meter and the init copies
 # the unit's own /rigol/data (the stock p15 partition) into /data/opendm858/cal at first boot. The
 # app looks there first (src/app/hal/src/dm858/calibration.rs).
 
-# kernel modules at /
-for m in ("ord_gpio_ctl.ko",):
-    p = os.path.join(moddir, m)
-    if os.path.exists(p):
-        add_file(m, p, 0o644)
-
-# The display modules, where modprobe finds them: lib/modules/<release>/ with the kernel's own
-# modules.dep, taken from the modules_install tree build.sh packs.
-display_modules = ("drm_dma_helper", "phy-sun6i-mipi-dphy", "sun8i_tcon_top", "sun4i-tcon", "sun4i-frontend",
-                   "sun8i-mixer", "panel-rigol-jd9365", "sun6i_mipi_dsi", "sun4i-drm")
-# The WLAN drivers of a newer kernel for the Realtek USB sticks (src/kernel/sunxi/modules/):
-# rtw88 for the RTL8821AU/8811AU, rtw89 for the RTL8851BU. rtl8xxxu (RTL8188EU) is in the kernel.
-# And the kernel's own mt7921u for the MediaTek MT7921AU, with the mt76 parts under it.
-wifi_modules = ("rtw88_core", "rtw88_usb", "rtw88_88xxa", "rtw88_8821a", "rtw88_8821au",
-                "rtw89_core", "rtw89_usb", "rtw89_8851b", "rtw89_8851bu",
-                "mt76", "mt76-usb", "mt76-connac-lib", "mt792x-lib", "mt792x-usb", "mt7921-common", "mt7921u")
-# The kernel's drivers for USB Ethernet adapters (config.fragment), each loaded when its adapter is there.
-ethernet_modules = ("usbnet", "r8152", "r8153_ecm", "asix", "ax88796b", "ax88179_178a", "cdc_ether", "cdc_ncm",
-                    "dm9601", "sr9700")
-with tarfile.open(sys.argv[8]) as t:
-    members = {m.name.lstrip("./"): m for m in t.getmembers() if m.isfile()}
-    found = set()
-    for name, m in sorted(members.items()):
-        base = os.path.basename(name)
-        keep = base in ("modules.dep", "modules.alias", "modules.softdep", "modules.builtin", "modules.order")
-        if base.endswith(".ko") and base[:-3] in display_modules + wifi_modules + ethernet_modules:
-            keep = True
-            found.add(base[:-3])
-        if not keep:
-            continue
-        parts = name.split("/")
-        for i in range(1, len(parts)):
-            d = "/".join(parts[:i])
-            if not any(e[0] == d for e in entries):
-                add_dir(d)
-        add_file_data(name, t.extractfile(m).read(), 0o644)
-    missing = set(display_modules + wifi_modules + ethernet_modules) - found
-    if missing:
-        sys.exit("initramfs.sh: modules missing from the build: " + " ".join(sorted(missing)))
+# The kernel's modules, all that its build makes, where modprobe looks for them. It is busybox's small one, which reads
+# what a module needs and which devices it is for from the modules themselves: no modules.dep, no modules.alias.
+with tarfile.open(modules) as t:
+    for m in sorted(t.getmembers(), key=lambda m: m.name):
+        name = os.path.normpath(m.name)
+        if m.isdir() and name != ".":
+            add_dir(name)
+        elif name.endswith(".ko"):
+            add_file_data(name, t.extractfile(m).read(), 0o644)
 
 def cpio_newc(entries):
     buf = bytearray()
@@ -766,14 +624,9 @@ def cpio_newc(entries):
         ino += 1
     return bytes(buf)
 
-with open(out, 'wb') as f:
-    f.write(gzip.compress(cpio_newc(entries), 9))
-
+# zstd -19: smaller than gzip -9, and the kernel unpacks it faster (CONFIG_RD_ZSTD)
+subprocess.run(["zstd", "-19", "-q", "-f", "-o", out], input=cpio_newc(entries), check=True)
 print(out, "entries:", len(entries))
 PY
 
-# the boot image carries the archive as zstd -19: it is smaller than gzip -9 and the kernel
-# unpacks it faster (CONFIG_RD_ZSTD=y). initramfs.cpio.gz stays for the tools.
-gzip -dc "$out" | zstd -19 -q -f -o "${out%.gz}.zst"
-
-ls -lh "$out" "${out%.gz}.zst"
+ls -lh "$out"

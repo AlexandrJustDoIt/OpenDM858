@@ -45,7 +45,7 @@ Our device tree has the same timings and holds PA16, PA17 and PI5 high
 does NOT send the panel init sequence. In the stock system the bootloader (boot0/U-Boot) brings up the panel
 before handing control to the kernel - that is why BOOTLOGO.BMP is visible. With chain loading via FEL
 the bootloader does not run, and the panel stays in sleep (the backlight is on, there is no image). So the
-sequence must be sent from Linux: the panel driver (`patches/0002-panel-jd9365.patch`) sends it - the same
+sequence must be sent from Linux: the panel driver (`patches/0009-panel-rigol-jd9365.patch`) sends it - the same
 register table as the stock bootloader (Rigol U-Boot), see [dm858-display.md](dm858-display.md).
 
 ## GPIO (live PIO dump)
@@ -71,7 +71,7 @@ Live CCU:
 **Critical:** if the parent of tcon-lcd0 is pll-video0 (mux 0, the mainline default), a 408 MHz request for TCON
 drives pll-video0 to 408 MHz and breaks the shared pll-video0, which DSI/tcon_top need at 297 MHz. So in the DTS
 the parent of tcon-lcd0 is switched to pll-mipi (`assigned-clock-parents`), as in the stock, and
-`patches/0016-r40-tcon-lcd-keep-parent.patch` stops the clock driver from switching it back.
+`patches/0002-clk-r40-tcon-lcd-parent.patch` stops the clock driver from switching it back.
 
 ## Live registers (reference for diff, captured 2026-11-18)
 

@@ -1,7 +1,7 @@
 # WiFi dongle and USB Ethernet adapter firmware
 
 What the USB WiFi dongles and Ethernet adapters ask for at probe, packed into the initramfs at `/lib/firmware` by
-`initramfs.sh` (the kernel config: `src/kernel/sunxi/config.fragment`, the WiFi block).
+`initramfs.sh` (the drivers: `src/kernel/sunxi/dm858_defconfig`, the network's groups).
 
 | File | Chipset / who asks | From |
 |---|---|---|

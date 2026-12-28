@@ -40,19 +40,18 @@ display. As init it defaults to `--live --display`.
 ## 3. The mainline kernel
 
 ```sh
-src/kernel/sunxi/build.sh        # Linux 6.12.121 for the R40: zImage + sun8i-r40-rigol-dm858.dtb
+src/kernel/sunxi/build.sh        # Linux 6.12 for the R40: zImage + sun8i-r40-rigol-dm858.dtb
 ```
 
 The build extracts the kernel.org source, applies `src/kernel/sunxi/patches/*.patch` (the R40 display path on mainline
-DRM, the JD9365 panel driver, the R40 PWM driver and the rest; see [dm858-display.md](dm858-display.md) for the display
-ones), copies the board DTS, and adds `config.fragment` on top of `sunxi_defconfig`. Results are in
-`src/kernel/sunxi/out/base/`, including the installed module tree (`modules.tar.gz`) and a flat `modules/` directory for
-the initramfs.
+DRM, the JD9365 panel driver, the R40 PWM driver and the rest; see [dm858-kernel.md](dm858-kernel.md)), copies the board
+DTS, and takes its settings from `src/kernel/sunxi/dm858_defconfig`. Results are in `src/kernel/sunxi/out/base/`,
+including the installed module tree (`modules.tar.gz`) for the initramfs.
 
 For the fast edit/test loop after a first full build:
 
 ```sh
-src/kernel/sunxi/build-fast.sh   # re-applies patches and rebuilds incrementally in the volume
+src/kernel/sunxi/build.sh fast   # re-applies the patches and rebuilds what changed
 ```
 
 ## 4. U-Boot
@@ -71,7 +70,7 @@ flow `fel-boot.sh` loads a uEnv whose `bootcmd` is `bootz 0x42000000 0x43400000:
 ## 5. The initramfs
 
 ```sh
-src/kernel/sunxi/initramfs.sh    # -> src/kernel/sunxi/initramfs.cpio.zst (the install image, the FEL boot) and .cpio.gz
+src/kernel/sunxi/initramfs.sh    # -> src/kernel/sunxi/initramfs.cpio.zst (the install image, the FEL boot)
 ```
 
 The script packs:
@@ -80,14 +79,14 @@ The script packs:
 - `opendm858`, the release build for `armv7-unknown-linux-musleabihf`. Build it first: the script refuses an app built
   from another commit, since About would name that build and a meter would be offered the update it already has.
   `OPEN_DM_ANY_APP=1` packs it anyway;
-- the helpers `kdgraphics`, `reboot-efex`, `mmc-bootcfg` and `meter-power`, and the beeper's module;
+- the helpers `kdgraphics`, `reboot-efex` and `meter-power`;
 - dropbear, `wpa_supplicant` with `iw` (`src/kernel/sunxi/build-wpa-supplicant.sh`), and chrony (`chronyd` and
   `chronyc`, `src/kernel/sunxi/build-chrony.sh`);
-- the modules of the display, the Wi-Fi sticks and the USB Ethernet adapters with their `modules.dep`, from
+- the kernel's modules (the display, the Wi-Fi sticks and the USB Ethernet adapters), from
   `src/kernel/sunxi/out/base/modules.tar.gz`, and the sticks' firmware (`src/kernel/sunxi/firmware/`).
 
-`rcS` mounts the meter's partitions, resets the display path, loads the display modules and starts `opendm858 --live`;
-once the network is configured it starts `chronyd`, which sets the clock from NTP and keeps the RTC with it
+`rcS` mounts the meter's partitions, loads the display modules and starts `opendm858 --live`; once the network is
+configured it starts `chronyd`, which sets the clock from NTP and keeps the RTC with it
 ([components/RTC.md](components/RTC.md)).
 
 ## 5b. The boot image and the update
@@ -122,7 +121,8 @@ Full step-by-step guide (stock Android via ADB, FEL, UART capture, troubleshooti
 
 The kernel build is reproducible (fixed `SOURCE_DATE_EPOCH` and `KBUILD_BUILD_TIMESTAMP`, see
 `src/kernel/sunxi/build.sh`), and both the kernel and U-Boot build entirely inside the pinned Docker images. The
-resolved kernel config is not checked in; `src/kernel/sunxi/config.fragment` is the authoritative delta.
+kernel's settings are `src/kernel/sunxi/dm858_defconfig`, complete; the build stops when they and what the kernel makes
+of them differ.
 
 ## Version and releases
 

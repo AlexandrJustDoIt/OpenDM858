@@ -488,17 +488,11 @@ cmd_default() {
 
 # The loader at user-area sector 16 (8 KiB): the R40 boot ROM loads it from there (it ignores the
 # eMMC boot partitions). `loader install` puts our falcon U-Boot there after keeping a copy of the
-# stock loader in /data/opendm858; `loader restore` puts the stock one back. mmc-bootcfg (in our
-# initramfs) shows the boot source the boot ROM is told to use (EXT_CSD[179]).
-#   loader show            what sits at sector 16 now, and the boot source
+# stock loader in /data/opendm858; `loader restore` puts the stock one back.
+#   loader show            what sits at sector 16 now
 #   loader backup [DIR]    the first 4 MiB of the user area to DIR (the UDISK volume by default)
 #   loader install IMG     our u-boot-sunxi-with-spl.bin to sector 16
 #   loader restore [FILE]  the stock loader back, from sector 16 on
-bootcfg() {
-	[ -x /sbin/mmc-bootcfg ] || die "no /sbin/mmc-bootcfg (boot the OpenDM858 system)"
-	/sbin/mmc-bootcfg "$@"
-}
-
 cmd_loader() {
 	need_root
 	what="${1:-}"
@@ -506,7 +500,6 @@ cmd_loader() {
 	case "$what" in
 	show)
 		say "user area sector 16 (what the R40 boot ROM starts): the $now loader ($(sector_dump $DEV 16 1 | dd bs=1 count=16 2>/dev/null | printable))"
-		[ -x /sbin/mmc-bootcfg ] && bootcfg show $DEV || true
 		;;
 	backup)
 		dir="${2:-$(udisk)}"

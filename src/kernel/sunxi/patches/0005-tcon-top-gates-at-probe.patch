@@ -1,17 +1,28 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: OpenDM858 <opendm858@example.invalid>
+Date: Mon, 28 Dec 2026 00:00:00 +0000
 Subject: [PATCH] drm/sun4i: tcon-top: register the gates at probe
 
-The DSI's clock is a TCON-TOP gate. With the gates registered in bind(), the
-DSI host, itself a component of the same DRM device, cannot get its clock
-before the DRM device binds, and the bind waits for the DSI host. Take the
-reset, the bus clock and the gates at probe and add the component after them.
+The R40's DSI takes its clock from a TCON-TOP gate. With the gates
+registered in bind(), the DSI host, itself a component of the same DRM
+device, cannot get its clock before that device binds, and the bind
+waits for the DSI host.
 
+Take the reset, the bus clock and the gates at probe, and add the
+component after them.
 ---
+ drivers/gpu/drm/sun4i/sun8i_tcon_top.c | 38 ++++++++++++++------------
+ 1 file changed, 20 insertions(+), 18 deletions(-)
+
 diff --git a/drivers/gpu/drm/sun4i/sun8i_tcon_top.c b/drivers/gpu/drm/sun4i/sun8i_tcon_top.c
-index a1ca391..780125c 100644
+index a1ca3916f42b..19be8c54c1e0 100644
 --- a/drivers/gpu/drm/sun4i/sun8i_tcon_top.c
 +++ b/drivers/gpu/drm/sun4i/sun8i_tcon_top.c
-@@ -124,7 +124,22 @@ static struct clk_hw *sun8i_tcon_top_register_gate(struct device *dev,
+@@ -121,10 +121,20 @@ static struct clk_hw *sun8i_tcon_top_register_gate(struct device *dev,
+ 				    bit, 0, lock);
+ };
+ 
++/* everything is set up at probe: the DRM device only waits for the component */
  static int sun8i_tcon_top_bind(struct device *dev, struct device *master,
  			       void *data)
  {
@@ -19,14 +30,8 @@ index a1ca391..780125c 100644
 +	return 0;
 +}
 +
-+static void sun8i_tcon_top_unbind(struct device *dev, struct device *master,
-+				  void *data)
-+{
-+}
-+
 +static const struct component_ops sun8i_tcon_top_ops = {
 +	.bind	= sun8i_tcon_top_bind,
-+	.unbind	= sun8i_tcon_top_unbind,
 +};
 +
 +static int sun8i_tcon_top_probe(struct platform_device *pdev)
@@ -35,16 +40,22 @@ index a1ca391..780125c 100644
  	struct clk_hw_onecell_data *clk_data;
  	struct sun8i_tcon_top *tcon_top;
  	const struct sun8i_tcon_top_quirks *quirks;
-@@ -221,7 +236,7 @@ static int sun8i_tcon_top_bind(struct device *dev, struct device *master,
+@@ -221,8 +231,14 @@ static int sun8i_tcon_top_bind(struct device *dev, struct device *master,
  
  	dev_set_drvdata(dev, tcon_top);
  
--	return 0;
-+	return component_add(dev, &sun8i_tcon_top_ops);
++	ret = component_add(dev, &sun8i_tcon_top_ops);
++	if (ret)
++		goto err_del_provider;
++
+ 	return 0;
  
++err_del_provider:
++	of_clk_del_provider(dev->of_node);
  err_unregister_gates:
  	for (i = 0; i < CLK_NUM; i++)
-@@ -234,9 +249,9 @@ err_assert_reset:
+ 		if (!IS_ERR_OR_NULL(clk_data->hws[i]))
+@@ -234,13 +250,14 @@ static int sun8i_tcon_top_bind(struct device *dev, struct device *master,
  	return ret;
  }
  
@@ -56,11 +67,14 @@ index a1ca391..780125c 100644
  	struct sun8i_tcon_top *tcon_top = dev_get_drvdata(dev);
  	struct clk_hw_onecell_data *clk_data = tcon_top->clk_data;
  	int i;
-@@ -248,22 +263,10 @@ static void sun8i_tcon_top_unbind(struct device *dev, struct device *master,
  
- 	clk_disable_unprepare(tcon_top->bus);
++	component_del(dev, &sun8i_tcon_top_ops);
+ 	of_clk_del_provider(dev->of_node);
+ 	for (i = 0; i < CLK_NUM; i++)
+ 		if (clk_data->hws[i])
+@@ -250,21 +267,6 @@ static void sun8i_tcon_top_unbind(struct device *dev, struct device *master,
  	reset_control_assert(tcon_top->rst);
--}
+ }
  
 -static const struct component_ops sun8i_tcon_top_ops = {
 -	.bind	= sun8i_tcon_top_bind,
@@ -70,13 +84,13 @@ index a1ca391..780125c 100644
 -static int sun8i_tcon_top_probe(struct platform_device *pdev)
 -{
 -	return component_add(&pdev->dev, &sun8i_tcon_top_ops);
-+	component_del(dev, &sun8i_tcon_top_ops);
- }
- 
+-}
+-
 -static void sun8i_tcon_top_remove(struct platform_device *pdev)
 -{
 -	component_del(&pdev->dev, &sun8i_tcon_top_ops);
 -}
- 
+-
  static const struct sun8i_tcon_top_quirks sun8i_r40_tcon_top_quirks = {
  	.has_tcon_tv1	= true,
+ 	.has_dsi	= true,

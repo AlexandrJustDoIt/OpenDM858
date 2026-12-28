@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
+/* kdgraphics.c: the console in graphics mode, so that it no longer draws on the panel (initramfs.sh, before the UI) */
 #include <sys/ioctl.h>
 #include <fcntl.h>
 #include <unistd.h>

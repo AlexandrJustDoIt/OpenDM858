@@ -1,0 +1,48 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: OpenDM858 <opendm858@example.invalid>
+Date: Mon, 28 Dec 2026 00:00:00 +0000
+Subject: [PATCH] net: ethernet: sun4i-emac: take the EMAC out of reset
+
+The R40 has the A10's EMAC, but behind a reset line. A boot loader that
+did not use the network leaves it asserted, and every register then
+reads 0. Take the reset from the device tree, if there is one.
+---
+ drivers/net/ethernet/allwinner/sun4i-emac.c | 11 +++++++++++
+ 1 file changed, 11 insertions(+)
+
+diff --git a/drivers/net/ethernet/allwinner/sun4i-emac.c b/drivers/net/ethernet/allwinner/sun4i-emac.c
+index e080b1ee344e..154c4e0d6d79 100644
+--- a/drivers/net/ethernet/allwinner/sun4i-emac.c
++++ b/drivers/net/ethernet/allwinner/sun4i-emac.c
+@@ -28,6 +28,7 @@
+ #include <linux/of_platform.h>
+ #include <linux/platform_device.h>
+ #include <linux/phy.h>
++#include <linux/reset.h>
+ #include <linux/soc/sunxi/sunxi_sram.h>
+ #include <linux/dmaengine.h>
+ 
+@@ -966,6 +967,7 @@ static int emac_probe(struct platform_device *pdev)
+ {
+ 	struct device_node *np = pdev->dev.of_node;
+ 	struct emac_board_info *db;
++	struct reset_control *rstc;
+ 	struct net_device *ndev;
+ 	int ret = 0;
+ 
+@@ -1017,6 +1019,15 @@ static int emac_probe(struct platform_device *pdev)
+ 		goto out_dispose_mapping;
+ 	}
+ 
++	/* the A10 has none, the R40 has */
++	rstc = devm_reset_control_get_optional_exclusive_deasserted(&pdev->dev,
++								    NULL);
++	if (IS_ERR(rstc)) {
++		ret = PTR_ERR(rstc);
++		dev_err(&pdev->dev, "Error couldn't deassert reset (%d)\n", ret);
++		goto out_clk_disable_unprepare;
++	}
++
+ 	ret = sunxi_sram_claim(&pdev->dev);
+ 	if (ret) {
+ 		dev_err(&pdev->dev, "Error couldn't map SRAM to device\n");
