@@ -2,11 +2,12 @@
 # Copyright (C) 2026 OpenDM858
 # SPDX-License-Identifier: GPL-2.0-or-later
 #
-# test-boot-choice.sh: the boot choice and the installs of emmc-install.sh, the GEL install (do_extract.sh) and the
-# restore kit (utilities/restore-stock) on files standing in for the DM858's eMMC - no device is touched. Each case
-# builds a fake meter in a temporary folder (a 6 MiB "eMMC" with a partition table in sector 0 and the stock loader at
-# sector 16, p6 with the stock boot image's magic, a cleared misc, a recovery slot), runs the script on it and compares
-# the bytes. CI runs it; anyone can: sh src/install/test-boot-choice.sh
+# test-boot-choice.sh: the boot choice and the installs of emmc-install.sh, the GEL install (build-gel.py's file, run by
+# its do_extract.sh) and the restore kit (utilities/restore-stock) on files standing in for the DM858's eMMC - no device
+# is touched. Each case builds a fake meter in a temporary folder (a 6 MiB "eMMC" with a partition table in sector 0 and
+# the stock loader at sectors 16 and 256, p6 with the stock boot image's magic, a cleared misc, a recovery slot with an
+# image), runs the script on it and compares the bytes. fuzz-installs.py cuts the power in all of them. CI runs it;
+# anyone can: sh src/install/test-boot-choice.sh
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 T=$(mktemp -d)
@@ -37,10 +38,15 @@ EOF
 }
 # a loader whose write stopped half way: its header, but a sector of its SPL from something else
 tear() { dd if=/dev/urandom of="$1" bs=512 seek=$(($2 / 512 + 20)) count=1 conv=notrunc 2>/dev/null; }
-spl_at_16() { [ "$(dd if="$1" bs=1 skip=8212 count=3 2>/dev/null)" = SPL ]; }
-magic() { dd if="$1" bs=1 count="${2:-8}" 2>/dev/null; }
+magic() { dd if="$1" bs=1 count="${2:-8}" 2>/dev/null | tr -d '\000'; }
 head4() { dd if="$1" bs=1048576 count=4 2>/dev/null; }
 same() { cmp -s "$1" "$2" || fail "$3: $1 differs from $2"; }
+# the user area of DIR: the stock's, with the 32 KiB that a loader takes at sector 16 from FILE
+at16() { # DIR FILE TEXT
+	cp "$1/mmcblk0.stock" "$1/a"
+	dd if="$2" of="$1/a" bs=1024 seek=8 count=32 conv=notrunc 2>/dev/null
+	same "$1/a" "$1/mmcblk0" "$3: the user area"
+}
 
 # a boot image in FILE with our layout: zImage at 0x42000000, DTB at 0x43000000, the initramfs at
 # RAMDISK (0x43400000)
@@ -54,26 +60,42 @@ EOF
 }
 
 # a fake meter in DIR: mmcblk0 and its partitions, the meter's keep folder, the UDISK folder, and
-# ours.bin, our falcon loader
+# ours.bin, our falcon loader (its file reaches past the spare place at sector 256)
 meter() {
 	m=$1
 	mkdir -p "$m/keep" "$m/udisk"
 	head -c 6291456 /dev/urandom > "$m/mmcblk0"
 	put "$m/mmcblk0" 510 '\125\252'
 	stock_at "$m/mmcblk0" 8192
+	dd if="$m/mmcblk0" bs=1024 skip=8 count=32 2>/dev/null | dd of="$m/mmcblk0" bs=1024 seek=128 conv=notrunc 2>/dev/null
 	head -c 8192 /dev/urandom > "$m/mmcblk0p6"
 	put "$m/mmcblk0p6" 0 'ANDROID!'
 	head -c 32768 /dev/zero > "$m/mmcblk0p9"
-	head -c 4194304 /dev/zero > "$m/mmcblk0p10"
-	head -c 102400 /dev/urandom > "$m/ours.bin"
+	image "$m/mmcblk0p10"
+	dd if=/dev/zero of="$m/mmcblk0p10" bs=65536 seek=1 count=63 conv=notrunc 2>/dev/null
+	head -c 204800 /dev/urandom > "$m/ours.bin"
 	ours_at "$m/ours.bin" 0
+	cp "$m/mmcblk0" "$m/mmcblk0.stock"
 }
-# an installed meter: our loader at sector 16, the flags set
+# an installed meter: the whole file of our loader from sector 16 on, over the spare place, a copy of
+# it and of the stock loader in the meter, and the flags set
 installed() {
 	dd if="$1/ours.bin" of="$1/mmcblk0" bs=1024 seek=8 conv=notrunc 2>/dev/null
+	cp "$1/ours.bin" "$1/keep/u-boot-sunxi-with-spl.bin"
+	head4 "$1/mmcblk0.stock" > "$1/keep/opendm858-stock-loader.img"
+	flags "$1"
+}
+# the flags set, and a second command at 16 KiB, which the stock loader does not read: it has to go
+flags() {
 	put "$1/mmcblk0p6" 0 'OPEN858!'
 	put "$1/mmcblk0p9" 0 'boot-recovery'
 	put "$1/mmcblk0p9" 16384 'boot-recovery'
+}
+# whether misc has the command at OFFSET, with the zero that ends it: the stock loader compares it whole
+command_at() { [ "$(dd if="$1/mmcblk0p9" bs=1 skip="$2" count=14 2>/dev/null | tr '\000' .)" = boot-recovery. ] && echo on || echo off; }
+flags_are() { # DIR on|off TEXT
+	[ "$(magic "$1/mmcblk0p6") $(command_at "$1" 0) $(command_at "$1" 16384)" = \
+		"$([ "$2" = on ] && echo 'OPEN858! on off' || echo 'ANDROID! off off')" ] || fail "$3: the flags are not $2"
 }
 # copies of the three places a switch writes, under NAME; and the check that they are as they were
 snap() { for f in mmcblk0 mmcblk0p6 mmcblk0p9; do cp "$1/$f" "$1/$f.$2"; done; }
@@ -94,22 +116,43 @@ cp "$m/ours.bin" "$m/keep/u-boot-sunxi-with-spl.bin"
 emmc "$m" default us --yes >/dev/null
 head4 "$m/mmcblk0.before" > "$m/expect"
 same "$m/keep/opendm858-stock-loader.img" "$m/expect" "the stock loader kept by default us"
-spl_at_16 "$m/mmcblk0" || fail "default us: our loader is not at sector 16"
-[ "$(magic "$m/mmcblk0p6")" = OPEN858! ] || fail "default us: p6 magic"
-[ "$(magic "$m/mmcblk0p9" 13)" = boot-recovery ] || fail "default us: misc"
+at16 "$m" "$m/ours.bin" "default us"
+flags_are "$m" on "default us"
 emmc "$m" default stock --yes >/dev/null
 unchanged "$m" before "default us, then default stock"
-ok "default us keeps the stock loader; default stock brings every byte back"
+ok "default us keeps the stock loader and writes sector 16's place alone; default stock brings every byte back"
+
+emmc "$m" default us --yes >/dev/null
+rm "$m/keep/opendm858-stock-loader.img"
+emmc "$m" default stock --yes >/dev/null
+unchanged "$m" before "default stock without the kept copy"
+ok "without the kept copy, default stock takes the stock loader from its spare place on the eMMC"
+
+m=$T/default-us-empty-slot
+meter "$m"
+cp "$m/ours.bin" "$m/keep/u-boot-sunxi-with-spl.bin"
+dd if=/dev/zero of="$m/mmcblk0p10" bs=512 count=1 conv=notrunc 2>/dev/null
+snap "$m" before
+for c in "default us" "switch recovery" "loader install $m/ours.bin"; do
+	if emmc "$m" $c --yes >/dev/null 2>&1; then fail "$c went through with nothing to start in the slot"; fi
+done
+unchanged "$m" before "a boot choice with nothing to start"
+ok "with no image in the slot, nothing makes the meter start it"
 
 m=$T/gel-installed
 meter "$m"
 snap "$m" original
 head4 "$m/mmcblk0" > "$m/stick-backup.img"
 installed "$m"
+rm "$m/keep/opendm858-stock-loader.img"
 snap "$m" installed
-if emmc "$m" default stock --yes >/dev/null 2>&1; then fail "default stock went through without a backup"; fi
-unchanged "$m" installed "a refused default stock"
-ok "with our loader and no backup, default stock is refused and writes nothing"
+image "$m/next.img"
+for c in "default stock" "install $m/next.img"; do
+	if emmc "$m" $c --yes >"$m/log" 2>&1; then fail "$c went through without a backup"; fi
+	grep -q "no stock loader backup in the meter" "$m/log" || fail "$c without a backup said: $(cat "$m/log")"
+done
+unchanged "$m" installed "a refused default stock and install"
+ok "with our loader and no stock loader anywhere, default stock and install are refused and write nothing"
 
 # the stick's backup with another table in sector 0: written back from sector 16 on only
 cp "$m/stick-backup.img" "$m/other-table.img"
@@ -128,6 +171,7 @@ ok "loader restore writes from sector 16 on: the partition table stays; default 
 m=$T/wrong-backup
 meter "$m"
 installed "$m"
+rm "$m/keep/opendm858-stock-loader.img"
 head4 "$m/mmcblk0" > "$m/ours-backup.img"
 head -c 1048576 /dev/zero > "$m/short.img"
 snap "$m" installed
@@ -143,12 +187,12 @@ snap "$m" before
 emmc "$m" loader install "$m/ours.bin" --yes >/dev/null
 head4 "$m/mmcblk0.before" > "$m/expect"
 same "$m/keep/opendm858-stock-loader.img" "$m/expect" "the stock loader kept by loader install"
-same "$m/udisk/dm858-stock-loader-latest.img" "$m/expect" "the UDISK copy of loader install"
 same "$m/keep/u-boot-sunxi-with-spl.bin" "$m/ours.bin" "our loader kept by loader install"
-spl_at_16 "$m/mmcblk0" || fail "loader install: our loader is not at sector 16"
+at16 "$m" "$m/ours.bin" "loader install"
+flags_are "$m" off "loader install"
 m=$T/loader-install-blocked
 meter "$m"
-mkdir -p "$m/keep/opendm858-stock-loader.new"
+mkdir -p "$m/keep/opendm858-stock-loader.img.new"
 snap "$m" before
 if emmc "$m" loader install "$m/ours.bin" --yes >/dev/null 2>&1; then fail "loader install went on without a copy of the stock loader"; fi
 unchanged "$m" before "a loader install that could not keep the stock loader"
@@ -162,12 +206,25 @@ put "$m/mmcblk0p9" 0 'boot-recovery'
 emmc "$m" default stock --yes >/dev/null
 unchanged "$m" before "default stock with the stock loader in place"
 ok "with the stock loader in place, default stock needs no backup"
+emmc "$m" switch recovery --yes >/dev/null
+flags_are "$m" on "switch recovery"
+same "$m/mmcblk0" "$m/mmcblk0.before" "switch recovery: the user area"
+emmc "$m" switch normal --yes >/dev/null
+unchanged "$m" before "switch recovery, then switch normal"
+ok "switch changes the flags and nothing else"
+
+m=$T/misc-ff
+meter "$m"
+head -c 32768 /dev/zero | tr '\000' '\377' > "$m/mmcblk0p9"
+emmc "$m" switch recovery --yes >/dev/null
+flags_are "$m" on "switch recovery on a misc full of 0xff"
+ok "the command in misc ends with its zero, whatever was there"
 
 m=$T/show
 meter "$m"
 installed "$m"
 emmc "$m" show > "$m/log"
-grep -q 'p6 (stock boot) first bytes:  OPEN858!' "$m/log" && grep -q 'misc command at 0:     boot-recovery' "$m/log" \
+grep -q 'p6 (stock boot) first bytes:  OPEN858!' "$m/log" && grep -q 'p9 (misc) first bytes:  boot-recovery' "$m/log" \
 	|| fail "show did not print the magics: $(cat "$m/log")"
 emmc "$m" loader show | grep -q 'the ours loader (\.\.\.\.eGON\.BT0' || fail "loader show did not print the loader's header"
 ok "show and loader show print what they read"
@@ -178,26 +235,25 @@ ok "show and loader show print what they read"
 release() {
 	mkdir -p "$1/rel"
 	image "$1/rel/opendm858-boot.img"
-	head -c 102400 /dev/urandom > "$1/rel/u-boot-sunxi-with-spl.bin"
+	head -c 204800 /dev/urandom > "$1/rel/u-boot-sunxi-with-spl.bin"
 	ours_at "$1/rel/u-boot-sunxi-with-spl.bin" 0
 }
-# sector 16 on holds FILE (100 KiB, as the loaders here are)
-at16() { dd if="$1/mmcblk0" of="$1/a" bs=1024 skip=8 count=100 2>/dev/null; same "$1/a" "$2" "$3"; }
 p10_is() { dd if="$1/mmcblk0p10" of="$1/a" bs=65536 count=1 2>/dev/null; same "$1/a" "$2" "$3"; }
 
 m=$T/install-update
 meter "$m"
 installed "$m"
 release "$m"
-cp "$m/mmcblk0p10" "$m/mmcblk0p10.before"
+: > "$m/keep/opendm858-p10-backup.img"
+: > "$m/keep/opendm858-loader-before-update.bin"
 emmc "$m" install "$m/rel/opendm858-boot.img" --yes >/dev/null
-at16 "$m" "$m/rel/u-boot-sunxi-with-spl.bin" "install: sector 16"
+at16 "$m" "$m/rel/u-boot-sunxi-with-spl.bin" "install"
 same "$m/keep/u-boot-sunxi-with-spl.bin" "$m/rel/u-boot-sunxi-with-spl.bin" "install: the kept copy of our loader"
-[ ! -e "$m/keep/opendm858-loader-before-update.bin" ] || fail "install: the copy of the replaced loader stayed"
 p10_is "$m" "$m/rel/opendm858-boot.img" "install: the recovery slot"
-[ "$(magic "$m/mmcblk0p6")" = OPEN858! ] && [ "$(magic "$m/mmcblk0p9" 13)" = boot-recovery ] || fail "install: the flags are not back"
-same "$m/keep/opendm858-p10-backup.img" "$m/mmcblk0p10.before" "install: the slot kept in the meter"
-ok "install puts the loader beside the image in first when ours is at sector 16, then the image; the flags stay"
+flags_are "$m" on "install"
+[ "$(ls "$m/keep")" = "opendm858-stock-loader.img
+u-boot-sunxi-with-spl.bin" ] || fail "install: the meter keeps $(ls "$m/keep")"
+ok "install puts in the image, and the loader beside it where ours is; the spare place holds the stock's again"
 
 m=$T/install-named-loader
 meter "$m"
@@ -205,7 +261,7 @@ installed "$m"
 release "$m"
 mv "$m/rel/u-boot-sunxi-with-spl.bin" "$m/named.bin"
 emmc "$m" install "$m/rel/opendm858-boot.img" "$m/named.bin" --yes >/dev/null
-at16 "$m" "$m/named.bin" "install IMAGE LOADER: sector 16"
+at16 "$m" "$m/named.bin" "install IMAGE LOADER"
 p10_is "$m" "$m/rel/opendm858-boot.img" "install IMAGE LOADER: the recovery slot"
 ok "install IMAGE LOADER takes the loader named"
 
@@ -229,7 +285,7 @@ snap "$m" before
 if emmc "$m" install "$m/rel/opendm858-boot.img" --yes >/dev/null 2>&1; then fail "install took a loader that is not ours"; fi
 unchanged "$m" before "install with a loader that is not ours"
 same "$m/mmcblk0p10" "$m/p10.before" "the recovery slot after a refused install"
-[ ! -e "$m/keep/u-boot-sunxi-with-spl.bin" ] || fail "a refused install kept its loader"
+same "$m/keep/u-boot-sunxi-with-spl.bin" "$m/ours.bin" "a refused install: the kept loader"
 ok "a loader beside the image that is not ours: install writes nothing"
 
 m=$T/install-dry
@@ -241,10 +297,10 @@ snap "$m" before
 emmc "$m" install "$m/rel/opendm858-boot.img" >/dev/null
 unchanged "$m" before "install without --yes"
 same "$m/mmcblk0p10" "$m/p10.before" "the recovery slot after a dry run"
-[ ! -e "$m/keep/u-boot-sunxi-with-spl.bin" ] || fail "a dry run kept the loader"
+same "$m/keep/u-boot-sunxi-with-spl.bin" "$m/ours.bin" "a dry run: the kept loader"
 ok "install without --yes writes nothing"
 
-# a loader write that does not take: the eMMC refuses writes (a read-only file; root writes anyway)
+# writes that do not take: the eMMC refuses them (a read-only file; root writes anyway)
 if [ "$(id -u)" != 0 ]; then
 	m=$T/install-loader-fails
 	meter "$m"
@@ -255,26 +311,48 @@ if [ "$(id -u)" != 0 ]; then
 	chmod a-w "$m/mmcblk0"
 	if emmc "$m" install "$m/rel/opendm858-boot.img" --yes >"$m/log" 2>&1; then fail "install went on after the loader did not take"; fi
 	chmod u+w "$m/mmcblk0"
-	grep -q "the previous one is back" "$m/log" || fail "install with a failing loader write said: $(cat "$m/log")"
-	unchanged "$m" before "a loader write that did not take"
+	grep -q "the stock loader did not take: nothing installed" "$m/log" || fail "install with a failing loader write said: $(cat "$m/log")"
+	same "$m/mmcblk0" "$m/mmcblk0.before" "the user area after a loader write that did not take"
 	same "$m/mmcblk0p10" "$m/p10.before" "the recovery slot after a loader write that did not take"
-	[ ! -e "$m/keep/opendm858-loader-before-update.bin" ] || fail "the copy of the previous loader stayed though it is back"
-	ok "a loader write that does not take stops the install before the image, with the previous loader in place"
+	emmc "$m" install "$m/rel/opendm858-boot.img" --yes >/dev/null
+	at16 "$m" "$m/rel/u-boot-sunxi-with-spl.bin" "install again"
+	flags_are "$m" on "install again"
+	ok "a stock loader that does not take stops the install before the image; again, it goes through"
 
 	m=$T/install-image-fails
 	meter "$m"
 	installed "$m"
 	release "$m"
 	cp "$m/mmcblk0p10" "$m/p10.before"
-	snap "$m" before
 	chmod a-w "$m/mmcblk0p10"
 	if emmc "$m" install "$m/rel/opendm858-boot.img" --yes >"$m/log" 2>&1; then fail "install said done with a recovery slot that did not take the image"; fi
 	chmod u+w "$m/mmcblk0p10"
-	grep -q "did not take: the slot holds what it held before" "$m/log" || fail "a failed image write said: $(cat "$m/log")"
-	same "$m/mmcblk0p10" "$m/p10.before" "the slot after an image that did not take"
-	for f in mmcblk0p6 mmcblk0p9; do same "$m/$f" "$m/$f.before" "the flags after an image that did not take"; done
-	ok "an image the slot does not take fails the install, with the slot and the flags as they were"
+	grep -q "did not take: the meter starts the stock until an install does" "$m/log" || fail "a failed image write said: $(cat "$m/log")"
+	same "$m/mmcblk0" "$m/mmcblk0.stock" "the stock loader in both places after an image that did not take"
+	flags_are "$m" off "an image that did not take"
+	ok "an image the slot does not take leaves the stock standing in"
 fi
+
+m=$T/restore
+meter "$m"
+installed "$m"
+cp "$m/mmcblk0p10" "$m/p10.before"
+emmc "$m" backup "$m/udisk" >/dev/null
+release "$m"
+emmc "$m" install "$m/rel/opendm858-boot.img" --yes >/dev/null
+emmc "$m" restore "$m"/udisk/dm858-p10-recovery-*.img --yes >/dev/null
+same "$m/mmcblk0p10" "$m/p10.before" "restore: the recovery slot"
+at16 "$m" "$m/rel/u-boot-sunxi-with-spl.bin" "restore keeps the loader"
+flags_are "$m" on "restore"
+# the stock's own recovery image, which our loader does not boot
+head -c 65536 /dev/urandom > "$m/stock-recovery.img"
+put "$m/stock-recovery.img" 0 'ANDROID!'
+if emmc "$m" restore "$m/stock-recovery.img" --yes >/dev/null 2>&1; then fail "restore put in an image that the meter cannot start"; fi
+same "$m/mmcblk0p10" "$m/p10.before" "a refused restore: the recovery slot"
+emmc "$m" default stock --yes >/dev/null
+emmc "$m" restore "$m/stock-recovery.img" --yes >/dev/null
+p10_is "$m" "$m/stock-recovery.img" "restore with the stock as the default"
+ok "restore puts an earlier slot back; the stock's own only where the meter starts the stock"
 
 # --- loaders the boot ROM would refuse, and images the loader at sector 16 would not boot
 
@@ -285,7 +363,7 @@ release "$m"
 tear "$m/mmcblk0" 8192
 [ "$(DM858_DEV="$m/mmcblk0" sh "$here/emmc-install.sh" loader show | grep -c broken)" = 1 ] || fail "loader show: a torn loader is not called broken"
 emmc "$m" install "$m/rel/opendm858-boot.img" --yes >/dev/null
-at16 "$m" "$m/rel/u-boot-sunxi-with-spl.bin" "install over a torn loader: sector 16"
+at16 "$m" "$m/rel/u-boot-sunxi-with-spl.bin" "install over a torn loader"
 ok "install mends a loader at sector 16 that the boot ROM would refuse"
 
 m=$T/default-stock-torn
@@ -332,12 +410,14 @@ ok "without its loader, an image goes in only if the loader at sector 16 boots i
 gmeter() {
 	g=$1
 	meter "$g"
-	mkdir -p "$g/tmp/tools" "$g/media_rw/stick"
-	cp "$g/ours.bin" "$g/tmp/tools/u-boot-sunxi-with-spl.bin"
-	image "$g/tmp/tools/opendm858-boot.img"
-	: > "$g/media_rw/stick/OpenDM858Update.GEL"
+	mkdir -p "$g/tmp" "$g/media_rw/stick"
+	image "$g/opendm858-boot.img"
+	python3 "$here/build-gel.py" "$g/opendm858-boot.img" --loader "$g/ours.bin" \
+		--out "$g/media_rw/stick/OpenDM858Update.GEL" >/dev/null
+	tar -xzf "$g/media_rw/stick/OpenDM858Update.GEL" -C "$g/tmp"
 }
-gel() { DM858_TEST="$1" bash "$here/do_extract.sh" >/dev/null 2>&1; }
+gel() { DM858_TEST="$1" bash "$1/tmp/shell/do_extract.sh" >/dev/null 2>&1; }
+gel_emmc() { g=$1; shift; DM858_DEV="$g/mmcblk0" DM858_KEEP="$g/data/opendm858" DM858_UDISK="$g/udisk" sh "$here/emmc-install.sh" "$@"; }
 p10_holds_the_image() {
 	dd if="$1/mmcblk0p10" of="$1/a" bs=65536 count=1 2>/dev/null
 	same "$1/a" "$1/tmp/tools/opendm858-boot.img" "the recovery slot"
@@ -351,11 +431,10 @@ head4 "$g/mmcblk0.before" > "$g/expect"
 same "$g/data/opendm858/opendm858-stock-loader.img" "$g/expect" "GEL: the stock loader kept in the meter"
 same "$g/media_rw/stick/opendm858-stock-loader.img" "$g/expect" "GEL: the stock loader on the stick"
 same "$g/data/opendm858/u-boot-sunxi-with-spl.bin" "$g/ours.bin" "GEL: our loader kept in the meter"
-spl_at_16 "$g/mmcblk0" || fail "GEL: our loader is not at sector 16"
-[ "$(magic "$g/mmcblk0p6")" = OPEN858! ] || fail "GEL: p6 magic"
-[ "$(magic "$g/mmcblk0p9" 13)" = boot-recovery ] || fail "GEL: misc"
+at16 "$g" "$g/ours.bin" "GEL"
+flags_are "$g" on "GEL"
 p10_holds_the_image "$g"
-DM858_DEV="$g/mmcblk0" DM858_KEEP="$g/data/opendm858" DM858_UDISK="$g/udisk" sh "$here/emmc-install.sh" default stock --yes >/dev/null
+gel_emmc "$g" default stock --yes >/dev/null
 unchanged "$g" before "GEL install, then default stock from the kept copy"
 ok "the GEL install keeps the stock loader in the meter and on the stick; it comes back from the meter's"
 
@@ -381,7 +460,7 @@ snap "$g" before
 gel "$g" || fail "the GEL install failed without a stick: $(cat "$g/tmp/opendm858-install.log")"
 head4 "$g/mmcblk0.before" > "$g/expect"
 same "$g/data/opendm858/opendm858-stock-loader.img" "$g/expect" "GEL without a stick: the stock loader kept in the meter"
-spl_at_16 "$g/mmcblk0" || fail "GEL without a stick: our loader is not at sector 16"
+at16 "$g" "$g/ours.bin" "GEL without a stick"
 ok "without a stick the stock loader is still kept, in the meter"
 
 g=$T/gel-nowhere
@@ -390,10 +469,9 @@ rm "$g/media_rw/stick/OpenDM858Update.GEL"
 mkdir -p "$g/data"
 : > "$g/data/opendm858"
 gel "$g" || fail "the GEL install failed with nowhere to keep the loader"
-spl_at_16 "$g/mmcblk0" && fail "GEL: our loader went in with no copy of the stock one kept"
-[ "$(dd if="$g/mmcblk0" bs=1 skip=8196 count=8 2>/dev/null)" = eGON.BT0 ] || fail "GEL: the stock loader is gone"
+same "$g/mmcblk0" "$g/mmcblk0.stock" "GEL: the stock loader with no copy of it kept"
 p10_holds_the_image "$g"
-[ "$(magic "$g/mmcblk0p9" 13)" = boot-recovery ] || fail "GEL: misc (the stock loader boots OpenDM858 by it)"
+flags_are "$g" on "GEL (the stock loader boots OpenDM858 by them)"
 ok "with nowhere to keep a copy, the stock loader stays (and boots OpenDM858 by the flags)"
 
 g=$T/gel-stock-default
@@ -409,11 +487,42 @@ g=$T/gel-stock-default-old-copy
 gmeter "$g"
 : > "$g/media_rw/stick/opendm858-stock-default.txt"
 mkdir -p "$g/data/opendm858"
-head -c 102400 /dev/urandom > "$g/data/opendm858/u-boot-sunxi-with-spl.bin"
+head -c 204800 /dev/urandom > "$g/data/opendm858/u-boot-sunxi-with-spl.bin"
 ours_at "$g/data/opendm858/u-boot-sunxi-with-spl.bin" 0
 gel "$g" || fail "the GEL install failed with stock-default and an old copy"
 same "$g/data/opendm858/u-boot-sunxi-with-spl.bin" "$g/ours.bin" "GEL with stock-default: the kept copy of our loader"
 ok "with the stock loader staying, the kept copy of our loader is still the GEL's (for the boot choice)"
+
+g=$T/gel-no-loader
+gmeter "$g"
+: > "$g/media_rw/stick/opendm858-no-loader.txt"
+gel "$g" || fail "the GEL install failed with no-loader"
+same "$g/mmcblk0" "$g/mmcblk0.stock" "GEL with opendm858-no-loader.txt: the user area"
+flags_are "$g" on "GEL with opendm858-no-loader.txt"
+p10_holds_the_image "$g"
+g=$T/gel-no-flag
+gmeter "$g"
+: > "$g/media_rw/stick/opendm858-no-flag.txt"
+gel "$g" || fail "the GEL install failed with no-flag"
+at16 "$g" "$g/ours.bin" "GEL with opendm858-no-flag.txt"
+flags_are "$g" off "GEL with opendm858-no-flag.txt"
+p10_holds_the_image "$g"
+ok "opendm858-no-loader.txt sets the flags alone, opendm858-no-flag.txt puts in the loader alone"
+
+# what a power cut in an update leaves: no loader at sector 16, half an image, the flags at the stock
+g=$T/gel-after-a-cut
+gmeter "$g"
+dd if=/dev/zero of="$g/mmcblk0" bs=512 seek=16 count=1 conv=notrunc 2>/dev/null
+dd if=/dev/urandom of="$g/mmcblk0p10" bs=512 seek=1 count=60 conv=notrunc 2>/dev/null
+dd if=/dev/zero of="$g/mmcblk0p10" bs=512 count=1 conv=notrunc 2>/dev/null
+gel "$g" || fail "the GEL install failed after a power cut: $(cat "$g/media_rw/stick/opendm858-install.log")"
+at16 "$g" "$g/ours.bin" "GEL after a power cut"
+flags_are "$g" on "GEL after a power cut"
+p10_holds_the_image "$g"
+head4 "$g/mmcblk0.stock" > "$g/expect"
+same "$g/data/opendm858/opendm858-stock-loader.img" "$g/expect" "GEL after a power cut: the stock loader kept"
+same "$g/media_rw/stick/opendm858-stock-loader.img" "$g/expect" "GEL after a power cut: the stock loader on the stick"
+ok "the GEL install repairs what a power cut in an update left"
 
 g=$T/gel-wrong-loader
 gmeter "$g"
@@ -421,6 +530,7 @@ cp "$g/mmcblk0" "$g/tmp/tools/u-boot-sunxi-with-spl.bin"
 cp "$g/mmcblk0p10" "$g/p10.before"
 snap "$g" before
 if gel "$g"; then fail "the GEL install took a loader that is not ours"; fi
+grep -q "is not the OpenDM858 loader" "$g/media_rw/stick/opendm858-install.log" || fail "a GEL with the wrong loader said nothing"
 unchanged "$g" before "a GEL with the wrong loader"
 same "$g/mmcblk0p10" "$g/p10.before" "the recovery slot after a refused GEL"
 ok "a GEL whose loader is not ours writes nothing"

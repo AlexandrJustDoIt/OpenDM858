@@ -1,0 +1,71 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="516" viewBox="0 0 1000 516">
+<defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 L10 5 L0 10 z" fill="#57606a"/></marker><pattern id="w-ours" width="8" height="8" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="8" height="8" fill="#ffffff"/><rect width="3" height="8" fill="#0969da" opacity="0.35"/></pattern><pattern id="w-rigol" width="8" height="8" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="8" height="8" fill="#ffffff"/><rect width="3" height="8" fill="#c65d09" opacity="0.35"/></pattern><pattern id="w-meter" width="8" height="8" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="8" height="8" fill="#ffffff"/><rect width="3" height="8" fill="#57606a" opacity="0.35"/></pattern></defs>
+<rect x="0.5" y="0.5" width="999" height="515" rx="10" fill="#ffffff" stroke="#d0d7de"/>
+<text x="24.0" y="34.0" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="17" font-weight="700" fill="#1f2328" text-anchor="start">How the meter starts, and from which sectors</text>
+<text x="24.0" y="55.0" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" font-weight="400" fill="#57606a" text-anchor="start">The boot ROM is part of the processor and cannot be changed. Everything after it comes from the eMMC.</text>
+<rect x="24.0" y="74.0" width="22.0" height="14.0" rx="3" fill="#d7ebff" stroke="#0969da"/>
+<rect x="24.0" y="74.0" width="5" height="14.0" rx="2" fill="#0969da"/>
+<text x="53.0" y="85.0" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" font-weight="400" fill="#1f2328" text-anchor="start">OpenDM858's</text>
+<rect x="148.0" y="74.0" width="22.0" height="14.0" rx="3" fill="#ffe6cf" stroke="#c65d09"/>
+<rect x="148.0" y="74.0" width="5" height="14.0" rx="2" fill="#c65d09"/>
+<text x="177.0" y="85.0" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" font-weight="400" fill="#1f2328" text-anchor="start">Rigol's</text>
+<text x="107.0" y="142.0" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12.5" font-weight="700" fill="#1f2328" text-anchor="middle">Power on</text>
+<path d="M107 150 V180" fill="none" stroke="#57606a" stroke-width="1.4" marker-end="url(#a)"/>
+<rect x="24.0" y="184.0" width="166.0" height="78.0" rx="3" fill="#e7eaee" stroke="#57606a"/>
+<rect x="24.0" y="184.0" width="5" height="78.0" rx="2" fill="#57606a"/>
+<text x="38.0" y="204.7" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" font-weight="600" fill="#1f2328" text-anchor="start">Boot ROM</text>
+<text x="38.0" y="219.7" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="11" font-weight="400" fill="#57606a" text-anchor="start">starts a loader only when</text>
+<text x="38.0" y="234.7" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="11" font-weight="400" fill="#57606a" text-anchor="start">its checksum is right,</text>
+<text x="38.0" y="249.7" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="11" font-weight="400" fill="#57606a" text-anchor="start">else the next one</text>
+<rect x="376.0" y="122.0" width="172.0" height="62.0" rx="3" fill="#d7ebff" stroke="#0969da"/>
+<rect x="376.0" y="122.0" width="5" height="62.0" rx="2" fill="#0969da"/>
+<text x="390.0" y="142.2" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" font-weight="600" fill="#1f2328" text-anchor="start">OpenDM858's loader</text>
+<text x="390.0" y="157.2" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="11" font-weight="400" fill="#57606a" text-anchor="start">sectors 16 – 79</text>
+<text x="390.0" y="172.2" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="11" font-weight="400" fill="#57606a" text-anchor="start">sets up the RAM</text>
+<rect x="376.0" y="268.0" width="172.0" height="62.0" rx="3" fill="#ffe6cf" stroke="#c65d09"/>
+<rect x="376.0" y="268.0" width="5" height="62.0" rx="2" fill="#c65d09"/>
+<text x="390.0" y="288.2" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" font-weight="600" fill="#1f2328" text-anchor="start">Rigol's loader (boot0)</text>
+<text x="390.0" y="303.2" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="11" font-weight="400" fill="#57606a" text-anchor="start">sectors 256 – 319</text>
+<text x="390.0" y="318.2" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="11" font-weight="400" fill="#57606a" text-anchor="start">sets up the RAM</text>
+<rect x="376.0" y="392.0" width="172.0" height="44.0" rx="3" fill="#e7eaee" stroke="#57606a"/>
+<rect x="376.0" y="392.0" width="5" height="44.0" rx="2" fill="#57606a"/>
+<text x="390.0" y="410.7" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" font-weight="600" fill="#1f2328" text-anchor="start">USB</text>
+<text x="390.0" y="425.7" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="11" font-weight="400" fill="#57606a" text-anchor="start">waits for a computer</text>
+<path d="M190 212 H214 V153.0 H372" fill="none" stroke="#57606a" stroke-width="1.4" marker-end="url(#a)"/>
+<text x="222.0" y="146.0" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="11" font-weight="400" fill="#57606a" text-anchor="start">1. the first place</text>
+<path d="M190 236 H214 V299.0 H372" fill="none" stroke="#57606a" stroke-width="1.4" marker-end="url(#a)"/>
+<text x="222.0" y="292.0" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="11" font-weight="400" fill="#57606a" text-anchor="start">2. the spare place</text>
+<path d="M107 262 V414 H372" fill="none" stroke="#57606a" stroke-width="1.4" stroke-dasharray="5 4" marker-end="url(#a)"/>
+<text x="116.0" y="394.0" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="11" font-weight="400" fill="#57606a" text-anchor="start">3. neither has a whole loader:</text>
+<text x="116.0" y="407.0" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="11" font-weight="400" fill="#57606a" text-anchor="start">no install and no update leads here</text>
+<rect x="586.0" y="122.0" width="172.0" height="62.0" rx="3" fill="#d7ebff" stroke="#0969da"/>
+<rect x="586.0" y="122.0" width="5" height="62.0" rx="2" fill="#0969da"/>
+<text x="600.0" y="142.2" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" font-weight="600" fill="#1f2328" text-anchor="start">p10</text>
+<text x="600.0" y="157.2" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="11" font-weight="400" fill="#57606a" text-anchor="start">from sector 36 970 496</text>
+<text x="600.0" y="172.2" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="11" font-weight="400" fill="#57606a" text-anchor="start">kernel, system, device tree</text>
+<path d="M548 153.0 H582" fill="none" stroke="#57606a" stroke-width="1.4" marker-end="url(#a)"/>
+<rect x="830.0" y="122.0" width="146.0" height="62.0" rx="3" fill="#d7ebff" stroke="#0969da"/>
+<rect x="830.0" y="122.0" width="5" height="62.0" rx="2" fill="#0969da"/>
+<text x="844.0" y="149.7" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" font-weight="600" fill="#1f2328" text-anchor="start">OpenDM858</text>
+<text x="844.0" y="164.7" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="11" font-weight="400" fill="#57606a" text-anchor="start">runs from the RAM</text>
+<path d="M758 153.0 H826" fill="none" stroke="#57606a" stroke-width="1.4" marker-end="url(#a)"/>
+<rect x="586.0" y="268.0" width="172.0" height="62.0" rx="3" fill="#ffe6cf" stroke="#c65d09"/>
+<rect x="586.0" y="268.0" width="5" height="62.0" rx="2" fill="#c65d09"/>
+<text x="600.0" y="288.2" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" font-weight="600" fill="#1f2328" text-anchor="start">Rigol's U-Boot</text>
+<text x="600.0" y="303.2" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="11" font-weight="400" fill="#57606a" text-anchor="start">sector 32 800,</text>
+<text x="600.0" y="318.2" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="11" font-weight="400" fill="#57606a" text-anchor="start">or its spare at 24 576</text>
+<path d="M548 299.0 H582" fill="none" stroke="#57606a" stroke-width="1.4" marker-end="url(#a)"/>
+<path d="M672 268 V188" fill="none" stroke="#57606a" stroke-width="1.4" marker-end="url(#a)"/>
+<text x="681.0" y="220.0" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="11" font-weight="400" fill="#57606a" text-anchor="start">p9 says “boot-recovery”</text>
+<text x="681.0" y="233.0" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="11" font-weight="400" fill="#57606a" text-anchor="start">in sector 36 937 728</text>
+<rect x="830.0" y="268.0" width="146.0" height="62.0" rx="3" fill="#ffe6cf" stroke="#c65d09"/>
+<rect x="830.0" y="268.0" width="5" height="62.0" rx="2" fill="#c65d09"/>
+<text x="844.0" y="288.2" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" font-weight="600" fill="#1f2328" text-anchor="start">Rigol's software</text>
+<text x="844.0" y="303.2" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="11" font-weight="400" fill="#57606a" text-anchor="start">p6: its kernel</text>
+<text x="844.0" y="318.2" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="11" font-weight="400" fill="#57606a" text-anchor="start">p7, p8, p15: the rest</text>
+<path d="M758 299.0 H826" fill="none" stroke="#57606a" stroke-width="1.4" marker-end="url(#a)"/>
+<text x="764.0" y="292.0" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="11" font-weight="400" fill="#57606a" text-anchor="start">otherwise</text>
+<text x="24.0" y="466.0" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" font-weight="400" fill="#57606a" text-anchor="start">A DM858 as Rigol delivers it, and one set to start with the stock, has Rigol's loader in both places.</text>
+<text x="24.0" y="482.0" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" font-weight="400" fill="#57606a" text-anchor="start">OpenDM858's loader can start nothing but p10. Rigol's U-Boot starts what p9 names, and nothing at all when that one is broken.</text>
+<text x="24.0" y="498.0" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" font-weight="400" fill="#57606a" text-anchor="start">So the image in p10 is only replaced while Rigol's loader is in the first place and p9 does not name p10.</text>
+</svg>

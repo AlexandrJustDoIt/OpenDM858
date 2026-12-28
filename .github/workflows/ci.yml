@@ -1,7 +1,8 @@
-# Tests without hardware, in three jobs side by side - the Rust crates; the UI on the simulator and the ARM build; the
-# installs and the boot. They run only when somebody starts them (Actions > CI > Run workflow, on develop or another
-# branch), never by themselves for a push, a pull request or a tag; release.yml builds a release. The Rust jobs keep
-# their builds between runs, keyed by the Rust release and the Cargo.lock, so a run compiles only what changed.
+# Tests without hardware, in three jobs side by side - the Rust crates, and the power cuts in the installs, which run
+# the app's own code too; the UI on the simulator and the ARM build; the installs and the boot. They run only when
+# somebody starts them (Actions > CI > Run workflow, on develop or another branch), never by themselves for a push, a
+# pull request or a tag; release.yml builds a release. The Rust jobs keep their builds between runs, keyed by the Rust
+# release and the Cargo.lock, so a run compiles only what changed.
 name: CI
 on: workflow_dispatch
 env:
@@ -30,6 +31,8 @@ jobs:
         run: cargo fmt --all --check
       - name: Tests
         run: cargo test --workspace --locked
+      - name: Power cuts and write errors at every write of every install and update (fake meters)
+        run: python3 ../install/fuzz-installs.py --quick
       - name: Clippy, no warnings
         run: cargo clippy --workspace --locked --all-targets -- -D warnings
   ui:
@@ -86,7 +89,5 @@ jobs:
         run: sh src/install/test-boot-choice.sh
       - name: Restarts and power-off through the front-panel MCU (sbin/meter-power)
         run: sh src/initramfs/test-meter-power.sh
-      - name: Power cuts and write errors at every write of every install and update (fake meters)
-        run: python3 src/install/fuzz-installs.py --quick
       - name: The front end's record and its drawing (docs/components/frontend.json)
         run: python3 docs/components/frontend.py --check

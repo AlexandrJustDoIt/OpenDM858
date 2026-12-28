@@ -4,10 +4,10 @@ Mainline U-Boot 2026.10 for the Allwinner R40, based on `Bananapi_M2_Ultra_defco
 SDC2). The board tree (`sun8i-r40-rigol-dm858.dts`) enables only what U-Boot needs: the UART0 console, the eMMC (`mmc2`,
 8 bit) and the AXP221s PMIC. The kernel has a device tree of its own, appended to its image.
 
-On an installed meter it is the loader at sector 16 of the eMMC. Its SPL sets up the DRAM, reads the boot image in the
-recovery slot and starts Linux by itself (a falcon boot, `patches/0001`). U-Boot proper runs when the SPL finds no good
-image, when a `c` arrives on the console, and on a FEL boot. How a meter boots, and the installs:
-[docs/dm858-boot.md](../../docs/dm858-boot.md).
+On an installed meter its SPL is the loader at sector 16 of the eMMC: it sets up the DRAM, reads the boot image in the
+recovery slot and starts Linux by itself (a falcon boot, `patches/0001`). U-Boot proper is for FEL boots. The installs
+leave it out, so on an installed meter a `c` on the console, or a slot without a good image, ends in the SPL. How a
+meter boots, and the installs: [docs/dm858-boot.md](../../docs/dm858-boot.md).
 
 Build:
 
@@ -15,8 +15,8 @@ Build:
 src/uboot/build.sh   # downloads the source if needed, builds in Docker, writes src/uboot/out/
 ```
 
-Output: `u-boot-sunxi-with-spl.bin` (SPL + U-Boot: the loader of the installs, at 8 KiB, and of a FEL boot) and
-`u-boot.bin` (U-Boot only).
+Output: `u-boot-sunxi-with-spl.bin` (SPL + U-Boot: its first 32 KiB, the SPL, are what the installs write at 8 KiB; a
+FEL boot takes all of it) and `u-boot.bin` (U-Boot only).
 
 ## What is set for this board
 

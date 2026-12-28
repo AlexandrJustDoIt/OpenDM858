@@ -10,7 +10,7 @@ shell/do_extract.sh from it as root - the format of the stock's own rigol/build_
 ("tar -czvf temp.gel app shell tools" -> DM2058EUpdate.GEL there; ours is OpenDM858Update.GEL, the
 updater does not care about the stem) and of rigol/shell/do_update.sh, which also checks the
 script's `product_name=DM2058` line. Our do_extract.sh keeps that contract and installs the
-OpenDM858 boot image into the recovery slot (p10), see docs/dm858-boot.md.
+OpenDM858 boot image into the recovery slot (p10) with emmc-install.sh, see docs/dm858-boot.md.
 
 It carries the boot image and its falcon loader, which reads where the image's header puts each part
 (U-Boot's standard addresses): the install puts both in.
@@ -87,9 +87,9 @@ def main() -> None:
             i = tarfile.TarInfo("tools/opendm858-boot.img")
             i.size, i.mode, i.mtime = len(data), 0o644, int(os.path.getmtime(img))
             t.addfile(i, io.BytesIO(data))
-            # the falcon loader: do_extract.sh puts it at user-area sector 16 (the stock
-            # loader's place) after keeping a copy of the stock one
+            # the falcon loader, for user-area sector 16 (the stock loader's place), and what writes both
             add(t, "tools/u-boot-sunxi-with-spl.bin", uboot, 0o644)
+            add(t, "tools/emmc-install.sh", os.path.join(HERE, "emmc-install.sh"), 0o755)
     open(a.out, "wb").write(buf.getvalue())
     print(f"{a.out}: {os.path.getsize(a.out)} bytes (boot image {len(data)} bytes and the loader inside)")
 

@@ -2,7 +2,7 @@
 
 How the DM858 boots, what the stock loader can do, and where OpenDM858 hooks in. The stock's part comes from read-only
 dumps of its eMMC - the 36 MiB before the first partition, the `env` (p5) and `misc` (p9) partitions, the `boot` image
-(p6) - and from the strings in its U-Boot.
+(p6) - and of the processor's boot ROM, and from the strings in its U-Boot.
 
 ## The chain
 
@@ -10,7 +10,7 @@ dumps of its eMMC - the 36 MiB before the first partition, the `env` (p5) and `m
 power on
   └─ BROM (the sun8i-r40 mask ROM)
        ├─ SD card (mmc0)  – no slot is wired on the DM858, so this never finds anything
-       ├─ eMMC  (mmcblk0) – the boot medium
+       ├─ eMMC  (mmcblk0) – the boot medium: the loader at sector 16, or the one at sector 256
        └─ FEL  (USB, 1f3a:efe8) – the recovery entry when nothing boots
             └─ SPL / boot0: DRAM init, loads U-Boot
                  └─ U-Boot (Allwinner android U-Boot)
@@ -24,35 +24,32 @@ power on
                                      └─ init (the whole system is in the initramfs for OpenDM858)
 ```
 
-With OpenDM858 installed, the loader at sector 16 decides; both read the same image header in p10:
+With OpenDM858 installed, the first of the two places holds its loader and the second the stock's. Both read the same
+image header in p10:
 
-```mermaid
-flowchart TD
-    BROM["Boot ROM (R40)"] -->|"the loader at sector 16 of the eMMC"| L{"which loader?"}
-    BROM -.->|"no valid loader"| FEL["FEL over USB: fel-boot.sh"]
-    L -->|"OpenDM858: falcon SPL"| SPL["SPL reads the p10 header and checks its addresses (dm858-falcon.h)"]
-    SPL -->|"good"| LX["Linux + initramfs: OpenDM858"]
-    SPL -->|"no good header, or c on the UART"| UB["full U-Boot, its bootcmd"]
-    UB -->|"misc boot-recovery, or p6 magic OPEN858!"| P10["p10: the parts to the header's addresses, bootz"]
-    UB -->|"otherwise, or no image in p10"| PROMPT["U-Boot's prompt on the UART: it cannot start the stock"]
-    P10 --> LX
-    L -->|"stock boot0"| SU["stock U-Boot"]
-    SU -->|"misc boot-recovery, or p6 magic OPEN858!"| BOOTA["boota p10: the header's addresses"]
-    SU -->|"otherwise"| P6["p6: the stock system"]
-    BOOTA --> LX
-```
+![How the meter starts, with the sectors. The boot ROM starts the loader at sectors 16 to 79, OpenDM858's, which starts
+the image in p10. When that one is broken it starts the one at sectors 256 to 319, Rigol's, whose U-Boot starts p10 when
+p9 holds the command boot-recovery, and Rigol's software otherwise. When neither is whole it waits for a computer on
+USB](images/dm858-start.svg)
+
+`src/install/draw-sectors.py` draws this picture and the others with sectors on this page; `check-layout.sh` (CI) fails
+when a committed one is stale.
 
 ## The pieces
 
 - **BROM.** The SoC's mask ROM looks for a boot medium in order: SD, then eMMC, and falls back to FEL over USB
   (`1f3a:efe8`), where `fel-boot.sh` takes over. There is no SD slot on the DM858 (the mmc0 controller probes and times
-  out on every stock boot), so eMMC is the only boot medium and FEL is the way in when the medium is broken.
-- **boot0 / SPL.** Initialises DRAM and loads U-Boot. It starts at sector 16 (8 KiB) of the unpartitioned area before
-  p2, with a spare copy at 128 KiB, and U-Boot is further on in the same area ([the map](#back-to-the-stock-loader)).
-  The eMMC's hardware boot partitions `mmcblk0boot0/boot1` are empty. The stock's boot0 can also jump into the boot
-  ROM's FEL mode, by its code: on the flag that `reboot efex` leaves in the SoC's RTC (`0x5aa5a55a` at `0x01c20508`),
-  and on a `2` typed on the UART in its first 30 ms. OpenDM858's loader looks for neither, so `reboot efex` reaches FEL
-  only while the stock loader is in place.
+  out on every stock boot), so eMMC is the only boot medium and FEL is the way in when the medium is broken. On the eMMC
+  it takes the loader at sector 16 (8 KiB) of the user area. When that one fails the check - the magic `eGON.BT0`, and a
+  checksum over the length its header gives - it takes the one at sector 256 (128 KiB); after that it would look into
+  the hardware boot partitions `mmcblk0boot0/boot1`, which are empty and switched off. This is the ROM's own code: read
+  out of a DM858 and run on a PC against a DM858's first sectors, it loads the second place whenever the first one is
+  blank, half written or wrong in a single bit.
+- **boot0 / SPL.** Initialises DRAM and loads U-Boot. The stock has it at sector 16 of the unpartitioned area before p2,
+  with a spare copy at sector 256, and U-Boot further on in the same area ([the map](#back-to-the-stock-loader)). The
+  stock's boot0 can also jump into the boot ROM's FEL mode, by its code: on the flag that `reboot efex` leaves in the
+  SoC's RTC (`0x5aa5a55a` at `0x01c20508`), and on a `2` typed on the UART in its first 30 ms. OpenDM858's loader looks
+  for neither, so `reboot efex` reaches FEL only while the stock loader is in place.
 - **U-Boot.** Allwinner's Android U-Boot. Its environment lives in p5 and is complete and readable; the boot
   commands are:
   - `bootcmd=run setargs_nand boot_normal`
@@ -86,6 +83,12 @@ neither, the readings come from nominal scales and are marked uncalibrated.
 
 OpenDM858 goes into the **recovery slot (p10)** as an Android boot image, as the OOS project does on the DHO. The stock
 system stays whole: in its boot image, p6, only the eight bytes of the magic ever change, for the default boot below.
+Sector by sector:
+
+![What OpenDM858 changes on the eMMC. Before the first partition only sectors 16 to 79, where its loader replaces
+Rigol's; the partition table, the spare copy of Rigol's loader, both copies of Rigol's U-Boot and the list of the
+partitions stay. In the partitions: the flags in p6 and p9, a folder in p8 and the image in p10; the calibration in p15
+is only read. At the bottom the parts of the image in p10 and the RAM address of each](images/dm858-emmc-changes.svg)
 
 With the stock loader at sector 16:
 
@@ -97,17 +100,33 @@ With the stock loader at sector 16:
 OpenDM858's own loader boots the recovery slot whatever the flags say ([below](#opendm858s-loader)).
 
 **The persistent default** (`emmc-install.sh default us|stock`, or *System → Starts with* in the meter's settings) sets
-flags for every power-on. `default us` writes the `boot-recovery` command into `misc` **and** breaks the magic of the
-stock boot image in p6 (`ANDROID!` → `OPEN858!`): the loader's normal path fails its image check and falls through to
-the recovery slot - the trick OOS uses on the DHO stock card (`switch.py` writes `OOSK` over `KRNL` there).
-`default stock` restores `ANDROID!` and clears `misc`, so the stock loader boots the stock again - the bytes to put back
-are the well-known magic. With our falcon loader at sector 16 the flags are not enough: it boots the recovery slot
-whatever they say ([below](#back-to-the-stock-loader)), so `default stock` and *Starts with: Stock* also put the stock
-loader back from its backup, and `default us` puts ours back. The settings do the same writes directly.
+flags for every power-on. `default us` writes the `boot-recovery` command at the start of `misc` and breaks the magic of
+the stock boot image in p6 (`ANDROID!` → `OPEN858!`), as OOS does on the DHO stock card (`switch.py` writes `OOSK` over
+`KRNL` there). `default stock` restores `ANDROID!` and clears `misc`, so the stock loader boots the stock again - the
+bytes to put back are the well-known magic. With our falcon loader at sector 16 the flags are not enough: it boots the
+recovery slot whatever they say ([below](#back-to-the-stock-loader)), so `default stock` and *Starts with: Stock* also
+put the stock loader back from its backup, and `default us` puts ours back. The settings do the same writes directly.
 
-Safety: `emmc-install.sh` keeps p10 in the meter and on the UDISK volume (p1) before writing anything, refuses images
-that do not start with `ANDROID!` or do not fit, and dry-runs without `--yes`. The stock's system (p7), its data and
-calibration (p15) and its loader's environment (p5) are never written.
+What the stock loader makes of the flags, read in its code, and seen by running that code as a process on a meter with
+the eMMC behind it, read-only:
+
+| `misc` at 0 | The magic in p6 | The stock loader starts |
+|---|---|---|
+| clear | `ANDROID!` | the stock |
+| `boot-recovery` | either | p10 |
+| clear | `OPEN858!` | nothing |
+
+It looks for the command there alone: one at 16 KiB, where Rockchip loaders take theirs, does nothing here, and goes
+when the flags change. The command ends with a zero byte, which has to be written too: the loader compares it whole, and
+the start of `misc` can be full of 0xff - the loader itself clears it so after other commands (`efex`, `bootloader`),
+and it was so on the meter read here. An image without its magic it does not start, nor the other one instead: it waits
+at its prompt on the UART at every power-on, also when `misc` names p10 and no image is there. So an image goes into p10
+only while the flags are at the stock, and of the flags the p6 magic breaks last and comes back first.
+
+Safety: `emmc-install.sh` refuses an image that does not start with `ANDROID!` or does not fit, and a loader that is
+damaged; it keeps a copy of the stock loader before it replaces it, and dry-runs without `--yes`. Its `backup` copies
+p10 to the UDISK volume (p1). The stock's system (p7), its data and calibration (p15) and its loader's environment (p5)
+are never written.
 
 ## The install image, and where it goes in RAM
 
@@ -182,74 +201,77 @@ two paths differ only in who loads them.
 ## Updating OpenDM858
 
 A release is the boot image (`opendm858-boot.img`) and its falcon loader (`u-boot-sunxi-with-spl.bin`), packed
-together in `OpenDM858Update.GEL`. Every path keeps the release's loader in the meter for the boot choice
-(`/data/opendm858/u-boot-sunxi-with-spl.bin`, which *Starts with* puts at sector 16). The image and its loader
-go in together. Three paths, after the rules they share.
+together in `OpenDM858Update.GEL`. Every path puts the two in together and keeps the loader in the meter for the boot
+choice (`/data/opendm858/u-boot-sunxi-with-spl.bin`, which *Starts with* puts at sector 16). Three paths, after the
+rules they share.
 
-**What guards an install.** Each write is ordered so that a power cut, or a write that fails, leaves a whole system to
-boot wherever that is possible:
+**A power cut leaves OpenDM858 or the stock to start, wherever it comes.** OpenDM858's loader can start nothing but
+p10, so it must not be the one that starts while p10 is written: the stock stands in.
 
-- **The slot is written header last.** The flags go to the stock first (back as they were at the end), the
-  header sector of p10 is blanked, the rest of the image is written and read back, and the header sector goes in
-  last. Stopped anywhere, the slot holds the image before, the new one, or no image - never half of one. A write that
-  fails while the system runs puts the slot's previous content back the same way (kept in
-  `/data/opendm858/opendm858-p10-backup.img`).
-- **A loader is checked the way the boot ROM checks it** (the eGON checksum over its length). A damaged loader
-  file is refused before anything is written; a loader at sector 16 whose checksum fails - a write that stopped
-  half way - is replaced by the next install, and `default stock` or *Starts with: Stock* put the stock loader
-  back over it.
-- **An image without its loader must suit the one at sector 16**: its header's addresses are checked with the
-  falcon SPL's own rules (`src/uboot/dm858-falcon.h`, which `check-layout.sh` holds the copies to). One outside them
-  is refused, with the advice to put its release's loader next to it.
+![What an update writes, in 14 steps, and what the meter starts if the power goes. The new loader is kept in p8, the
+flags go to Rigol's software, Rigol's loader goes to sectors 16 to 79, the new image into p10, OpenDM858's new loader to
+sectors 16 to 79, and the flags go to OpenDM858. The spare place holds Rigol's loader all along. The meter starts the
+version before up to step 4, then Rigol's software, and the new version from step 12
+on](images/dm858-writes-update.svg)
 
-Two windows are left:
+- **There is a whole loader at every moment.** The spare place at sector 256 holds the stock's, so the one at sector 16
+  may be half written: the boot ROM skips it. Of our loader's file only the first 32 KiB go to the eMMC, the SPL and its
+  padding; the whole file would cover the spare place. Where something does cover it, the stock's loader goes back there
+  before sector 16 is written.
+- **The first sector goes in last.** A loader and an image are written in three steps: their first sector blanked, the
+  rest, the first sector. Stopped anywhere, there is the whole one or none, never half of one that looks whole.
+- **What was written is read back** from the eMMC before the next write, the kept files too.
+- **Everything is checked before the first write.** A loader the way the boot ROM checks it, the eGON checksum over its
+  length. An image that comes without its loader by the falcon SPL's own rules for the addresses in the header
+  (`src/uboot/dm858-falcon.h`, which `check-layout.sh` holds the copies to); one outside them is refused, with the
+  advice to put its release's loader next to it. And there has to be a stock loader to stand in: a kept copy or the
+  spare place, for the app also a USB stick.
+- **A write that fails while the system runs** is undone by the app: the image before, our loader and the flags are
+  back. Where that fails too, the stock's loader goes back to sector 16, the meter starts the stock, and the message
+  says so. `emmc-install.sh` undoes less: where our loader did not take, the stock's goes back there; it stops and says
+  what the meter starts. Run again, it repairs.
 
-- **No image in the slot, under OpenDM858's loader.** The stock loader then boots the stock (the flags are clear), and
-  the update can be run again from there. OpenDM858's loader boots nothing: its SPL finds no image, and the U-Boot
-  behind it cannot start the stock (`src/uboot/README.md`). A power cut while the image is written leaves
-  such a meter dark at every power-on, waiting at U-Boot's prompt on the UART. That prompt can read the backups in
-  `/data/opendm858` (`ext4load`) and write the eMMC (`mmc write`); nobody has tried a rescue that way.
-- **The loader write itself.** A cut inside its first 32 KiB (a few milliseconds) leaves a loader the boot ROM refuses,
-  and the meter waits on USB - FEL, from where `fel-boot.sh` and a second `install` bring it back.
+After a cut that left the stock, the update file on a USB stick puts everything in again (from the stock system, below).
+A meter that has the stock loader at sector 16 by its owner's choice keeps it: an update only turns the flags to the
+stock and back around the image.
 
-`src/install/fuzz-installs.py` checks the rest: it runs the installs on fake meters, cuts the power or fails the
-write at every write of every path, and reads what the meter would boot (CI runs it with `--quick`). It counts an empty
-slot under OpenDM858's loader as one that boots the stock, so it does not report the first window.
+`src/install/fuzz-installs.py` checks all this. It runs the installs, the updates and the boot choice on fake meters, by
+the scripts and by the app's own code; at every write it cuts the power, lets the write fail or lets it lie about having
+gone through, and reads what the meter would start. A meter that stays dark, that a second try does not repair, or that
+an install calls done with a byte other than it should be, fails the run (CI does a shorter one, `--quick`).
 
 **From our system** - *Updates > From the USB stick* in the settings opens a file browser on the USB stick (the app
 mounts `/dev/sda1` and the like at `/mnt/usb`; `/media` and `/mnt/media_rw` count too). Only the stick is listed: the
 UDISK volume holds backups, not updates. Picking a `.GEL`, `.tar.gz` or a boot image (`.img`) asks *Install this
 update?* (files named like backups are refused); a download - the release on offer, or one of *Updates > Older
 versions* - ends in the same question. A GEL is unpacked to `/tmp`. The app takes the image and the loader from it (a
-bare image: the loader next to it), keeps the loader as above and puts it at sector 16 first when ours is there and
-differs (a stock loader stays: the owner's choice). The loader it replaces is kept in
-`/data/opendm858/opendm858-loader-before-update.bin` until the new one reads back right, then deleted. A write that
-fails puts it back at once; after a meter stopped half way the file is still there, and a FEL boot puts it back:
-`emmc-install.sh loader install /data/opendm858/opendm858-loader-before-update.bin --yes`. Then the app keeps the
-current slot inside the meter (`/data/opendm858/opendm858-p10-backup.img`, one file, overwritten each time - on the
-stick it looked like an update), writes p10 as above and restarts the meter. The running system is in RAM, so
-rewriting the slot underneath it is safe. Versions of the app itself are in About.
+bare image: the loader next to it), writes them as above (`src/app/meter/src/app/boot.rs`) and restarts the meter. The
+running system is in RAM, so rewriting the slot underneath it is safe. Versions of the app itself are in About.
 
 **Over ssh** - copy `emmc-install.sh`, `u-boot-sunxi-with-spl.bin` and `opendm858-boot.img` into one folder on
-the meter and run `emmc-install.sh install opendm858-boot.img --yes`. It does what the app does: checks both files
-before writing anything, keeps the loader, puts it at sector 16 first when ours is there and differs (the loader it
-replaces kept in `opendm858-loader-before-update.bin` until the new one reads back, and put back at once when it
-does not take), then keeps the slot in the meter and on the UDISK volume and writes the image as above. A loader
-elsewhere is named after the image: `install IMAGE LOADER`. `src/install/test-boot-choice.sh` covers it on fake
+the meter and run `emmc-install.sh install opendm858-boot.img --yes`. It writes what the app writes, in the same order.
+A loader elsewhere is named after the image: `install IMAGE LOADER`. `src/install/test-boot-choice.sh` covers it on fake
 disks, failed writes included.
 
 **From the stock system** - the stock Rigol updater: `src/install/build-gel.py` packs `OpenDM858Update.GEL` - a
 gzip tar in the format of the stock's own `rigol/build_gel.sh` and `rigol/shell/do_update.sh`, which unpacks it to
 `/mnt/tmp` and runs `shell/do_extract.sh` as root after checking its `product_name=DM2058` line. Our `do_extract.sh`
-checks its files first (the image and its size, the loader), then backs up: the recovery slot (p10) and `/rigol/data`
-(calibration, licence, productconfig) to the stick, and this meter's stock loader (the first 4 MiB of the user area)
-into the meter, `/data/opendm858/opendm858-stock-loader.img`, and onto the stick. Then it writes the image to p10, our
-loader to sector 16 - only if that copy of the stock loader was kept - and the default-boot flag, and keeps our loader
-in the meter in any case. Files on the stick change that: `opendm858-stock-default.txt` (no flag, and the stock loader
-stays), `opendm858-no-flag.txt` (no flag), `opendm858-no-loader.txt` (the loader at sector 16 stays).
-`src/install/test-boot-choice.sh` runs it and `emmc-install.sh` on files standing in for the eMMC. The user starts
-the update from the stock's *System/Utility → Update* screen. The stock also has `force_update_gel.sh`, which updates
-from a `<model>Update.GEL` on a USB stick when a flag file is present.
+checks its files first (the image and its size, the loader), then backs up onto the stick: the recovery slot (p10),
+`/rigol/data` (calibration, licence, productconfig) and this meter's stock loader (the first 4 MiB of the user area).
+The rest is the work of `emmc-install.sh`, which is in the update file too:
+
+![What the first installation writes, in 10 steps, and what the meter starts if the power goes. OpenDM858's loader is
+kept in p8, its image goes into p10, Rigol's loader is kept in p8, OpenDM858's loader goes to sectors 16 to 79, and the
+flags go to OpenDM858. The spare place holds Rigol's loader all along. The meter starts Rigol's software up to step 8,
+then OpenDM858](images/dm858-writes-install.svg)
+
+Our loader goes in only if the copy of the stock's was kept (`/data/opendm858/opendm858-stock-loader.img`). Where it
+does not go in, or does not take, the flags alone start OpenDM858, by the stock's loader. Files on the stick change what
+is written: `opendm858-stock-default.txt` (neither the flags nor our loader: the stock stays the default),
+`opendm858-no-loader.txt` (the flags alone), `opendm858-no-flag.txt` (our loader alone, which starts OpenDM858 without
+them). `src/install/test-boot-choice.sh` runs it and `emmc-install.sh` on files standing in for the eMMC. The user
+starts the update from the stock's *System/Utility → Update* screen. The stock also has `force_update_gel.sh`, which
+updates from a `<model>Update.GEL` on a USB stick when a flag file is present.
 
 ## Rescue over the UART
 
@@ -277,56 +299,66 @@ self-clearing on this loader: once set, every power-on goes to the recovery slot
 The stock loader (BOOT0 + U-Boot 2014.07 + the boot logo + two "Hit any key" windows) costs
 ~4.5 s of every boot. OpenDM858's is mainline U-Boot 2026.10 (`src/uboot`) with
 a falcon-mode SPL patch: the SPL reads the p10 recovery image itself and jumps straight to
-Linux - U-Boot proper never runs. Full U-Boot stays reachable with `c` at the SPL prompt.
+Linux. U-Boot proper, the rest of the file, is for FEL boots.
 
-Where it lives: the R40 BROM **ignores eMMC boot partitions** (that trick is H3+), it loads
-the boot image from **user-area sector 16 (8 KiB)** - exactly where the stock boot0 sat
-(`eGON.BT0` verified). `emmc-install.sh loader install IMG` writes our
-`u-boot-sunxi-with-spl.bin` there (`dd bs=1k seek=8`); `loader backup` / `loader restore`
-keep the stock loader safe (4 MiB of the user area, UDISK + /data/opendm858).
+Where it lives: **user-area sector 16 (8 KiB)**, exactly where the stock boot0 sat, and like that one 32 KiB: the SPL
+and its padding. `emmc-install.sh loader install IMG` writes them from `u-boot-sunxi-with-spl.bin`; `loader backup`
+copies the stock loader (4 MiB of the user area) to the UDISK volume, and `loader restore` brings it back.
 
 The boot chain: BROM -> our SPL (DRAM init) -> falcon reads the Android-v0 image header from
 p10 -> each part to the address the header names (the zImage to 0x42000000, the initramfs to
-0x43400000, the DTB to 0x43000000 in r2; `uboot/dm858-falcon.h` checks them first, and on a bad
-header full U-Boot takes over) -> Linux, which finds the initramfs's exact range in the DTB
-appended to the zImage. Our full U-Boot's bootcmd reads the same header. Measured on the unit
-(UART timestamps): reset -> SPL 0.6 s, SPL -> "Starting kernel" 0.9 s, kernel+initramfs+app
-2.3 s, **UI in ~3.9 s**, against ~10 s with the stock loader.
+0x43400000, the DTB to 0x43000000 in r2; `uboot/dm858-falcon.h` checks them first) -> Linux, which finds the
+initramfs's exact range in the DTB appended to the zImage. Measured on the unit (UART timestamps): reset -> SPL 0.6 s,
+SPL -> "Starting kernel" 0.9 s, kernel+initramfs+app 2.3 s, **UI in ~3.9 s**, against ~10 s with the stock loader.
 
-The falcon path only runs when the SPL is the boot ROM's payload: a FEL boot always runs full U-Boot (`fel-boot.sh`). If
-the SPL finds no good image, full U-Boot takes over. The SPL never reads misc or p6 (`spl_start_uboot` only looks for
-`c` on the serial console), so with our loader at sector 16 the meter boots OpenDM858 whatever the flags say: the stock
-comes back only with the stock loader.
+The falcon path only runs when the SPL is the boot ROM's payload from the eMMC: a FEL boot always runs full U-Boot
+(`fel-boot.sh`), whose bootcmd reads the same header. The SPL never reads misc or p6, so with our loader at sector 16
+the meter boots OpenDM858 whatever the flags say, and nothing at all when p10 holds no good image: the stock comes back
+only with the stock loader.
 
 ### Back to the stock loader
 
-The first 4 MiB of the user area, as read on the unit (read-only, 2026-12-09):
+The user area before the first partition, as read on a DM858 (read-only):
 
-| Where | What |
-|---|---|
-| sector 0 | the MBR (`55 aa`): p1 UDISK (FAT32) from sector 39657472, p2 from sector 73728, an extended partition from sector 1 |
-| sectors 1-13 | the extended records, one per logical partition (p5-p17) |
-| sector 16 (8 KiB) | the loader. Stock boot0 (32 KiB): `eGON.BT0` at 4, its header length (`30 00 00 00`) at 0x14, `4.0` at 0x2c. Ours (a mainline U-Boot SPL, with U-Boot after it: 550 KiB): `eGON.BT0` at 4, `SPL` at 0x14 |
-| 128 KiB | the stock boot0's spare copy (ours covers it; it is inside the 4 MiB backup) |
-| 12 MiB, ~16 MiB | the stock U-Boot package (`sunxi-package`, ~1.1 MiB) and its spare copy - never touched |
-| 20 MiB | 64 KiB of stock data; zeros from there to 36 MiB, where the first partition (p2) starts |
+| Sectors | At | What |
+|---|---|---|
+| 0 | 0 | the MBR (`55 aa`): p1 UDISK (FAT32) from sector 39657472, p2 from sector 73728, an extended partition from sector 1 |
+| 1-13 | 512 | the extended records, one per logical partition (p5-p17) |
+| 16-79 | 8 KiB | the loader. Stock boot0: `eGON.BT0` at 4, its header length (`30 00 00 00`) at 0x14, `4.0` at 0x2c. Ours (a mainline U-Boot SPL): `eGON.BT0` at 4, `SPL` at 0x14 |
+| 256-319 | 128 KiB | the stock boot0's spare copy, the same bytes: it stays |
+| 24512-24521 | 12 MiB - 32 KiB | a 5 KiB test pattern, by which a loader tunes the eMMC's timing |
+| 24576-26783 | 12 MiB | the stock U-Boot package (`sunxi-package`), its spare copy |
+| 32800-35007 | 16 MiB + 16 KiB | the same package: the one boot0 tries first |
+| 40960-41087 | 20 MiB | Allwinner's list of the partitions (`softw411`), four copies: the stock U-Boot finds p6 and p10 in it by name |
 
-A stock loader backup is these 4 MiB taken while the stock loader is in place. Every tool tells the two loaders
-apart by the `SPL` at 0x14, and refuses a "backup" that holds ours (one taken after the install) - it would bring
-nothing back. A backup is written back **only from sector 16 on** (`bs=512 skip=16 seek=16 count=8176`): our
-install never touches sectors 0-15 (the table fills 0-13), and writing them would replace the partition table with
-whatever the file holds - harmless with this meter's own backup, destructive with another meter's. A whole eMMC dump of
-the meter serves too: only its first 4 MiB are used.
+Everything between them is zeros. OpenDM858 writes sectors 16-79 here, and puts sectors 80-8191 back as the backup has
+them when something covers the spare copy.
 
-Where the copies are: `/data/opendm858/opendm858-stock-loader.img` in the meter - the GEL install, `loader
-install` and *Starts with: OpenDM858* keep it, refreshed each time the stock loader is about to be replaced;
-`opendm858-stock-loader.img` on the install stick (a stick that holds one already - another meter's, or from an
-earlier install - keeps it, and this one goes next to it with the date in its name); and `dm858-stock-loader-latest.img`
-in the UDISK folder from `emmc-install.sh`. *Starts with: Stock* and `emmc-install.sh default stock` look in the meter
-first, then on the USB sticks; without a good backup they write nothing. Each switch writes in the order that leaves a
-bootable meter if it stops half way: to the stock, the loader first, then the flags (the stock loader boots
-OpenDM858 by the flags until they change); to OpenDM858, the flags first, then our loader. With the stock loader
-still at sector 16 (installed without ours), the flags alone switch, and no backup is needed.
+A stock loader backup is the first 4 MiB of this, taken while the stock loader is in place. Every tool tells the two
+loaders apart by the `SPL` at 0x14, and refuses a "backup" that holds ours (one taken after the install) - it would
+bring nothing back. A backup is written back **only from sector 16 on**: our install never touches sectors 0-15 (the
+table fills 0-13), and writing them would replace the partition table with whatever the file holds - harmless with this
+meter's own backup, destructive with another meter's. A whole eMMC dump of the meter serves too: only its first 4 MiB
+are used.
+
+Where the copies are: `/data/opendm858/opendm858-stock-loader.img` in the meter, refreshed each time the stock loader is
+about to be replaced; and `opendm858-stock-loader.img` on the install stick (a stick that holds one already - another
+meter's, or from an earlier install - keeps it, and this one goes next to it with the date in its name). *Starts with:
+Stock* and `emmc-install.sh default stock` look in the meter first (`dm858-stock-loader-latest.img`, there or on the
+UDISK volume, counts too), then take the stock loader from its spare place on the eMMC; the app also looks on the USB
+sticks. Without any they write nothing.
+
+Each switch writes in the order that leaves a meter that starts, wherever it stops: to the stock, the flags first, then
+the loader; to OpenDM858, the loader first, then the flags. To OpenDM858 is refused while p10 holds no image that our
+loader boots.
+
+![What Starts with writes, and what the meter starts if the power goes. To Rigol's software in 5 steps: the flags, then
+Rigol's loader to sectors 16 to 79; the meter starts OpenDM858 up to step 3, then Rigol's software. To OpenDM858 in 6
+steps: Rigol's loader kept in p8, OpenDM858's loader to sectors 16 to 79, then the flags; the meter starts Rigol's
+software up to step 4, then OpenDM858](images/dm858-writes-switch.svg)
+
+With the stock loader at sector 16 (installed without ours) the flags alone bring the stock back, and no backup is
+needed.
 
 After switching to the stock, restart the meter. OpenDM858 restarts and switches off through the front-panel MCU,
 which owns the meter's power (`src/initramfs/files/sbin/meter-power`, run by init's shutdown): `reboot`, *System →
@@ -342,8 +374,8 @@ alone, as FEL needs.
   recovery slot, 0x2..0x8 fastboot), but which key of the meter gives one, if any, has not been found. The panel's keys
   go through the MCU on `ttyS3`, which U-Boot does not read. The `2` on the UART that boot0 takes for FEL has not been
   tried.
-- **boot0's spare copy.** Whether the boot ROM tries the copy at 128 KiB when the loader at sector 16 is broken.
-- **The stock loader with the flags on p10 and no image there.** Whether it falls back to the stock.
+- **The spare loader on a real meter.** The boot ROM's code takes it when the loader at sector 16 is broken
+  ([above](#the-pieces)). Nobody has broken that one on a meter to see it.
 
 ## Related
 

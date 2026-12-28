@@ -1,21 +1,19 @@
 #!/usr/bin/env python3
 # Copyright (C) 2026 OpenDM858
 # SPDX-License-Identifier: GPL-2.0-or-later
-"""fuzz-installs.py: power cuts and write errors at every write of every install, update and boot-choice path, on
-fake meters; then what the meter boots.
+"""fuzz-installs.py: power cuts and write errors at every write of every install, update and boot choice, on fake
+meters; then what the meter boots.
 
-The installs run for real where they are scripts (emmc-install.sh, do_extract.sh): dd, cp, mv and rm are
-shims that count every write into the fake meter and, at write N, write only a part of it and then nothing more
-(a power cut), or fail it (a write error, the system runs on). The app's paths (Install Update, Starts with) are
-modelled from src/app/meter/src/app/boot.rs and update.rs, write for write. After each run a boot oracle reads the fake
-eMMC the way the boot ROM, the loaders and the kernel would.
+Everything runs for real. The scripts (emmc-install.sh, do_extract.sh) find shims in place of dd, cp, mv and rm; the
+app's paths (Install Update, Starts with) are run by the app's own code, in its test build (boot.rs, `fuzz_step`).
+Every write into the fake meter is counted; at write N only a part of it lands, and then nothing more does (a power
+cut), or it fails (a write error, the system runs on), or it says that it went through (a lie, which the read-back has
+to notice). After each run a boot oracle reads the fake eMMC the way the boot ROM, the loaders and the kernel would.
 
-The starting meters are made by the real GEL install; the releases are this one (A), the next one with the same
-layout (B), and one whose layout is outside A's loader's bounds (X). A case fails when the meter ends up STUCK (a
-loader runs but nothing boots - only the UART helps), when it depends on behaviour nobody verified, when a completed
-operation leaves something other than what it promises, or when the obvious second try does not repair it. A cut
-inside the first sectors of a loader write leaves the boot ROM waiting on USB (FEL): a PC brings it back, and the
-second try does; those count apart.
+The releases are this one (A), the next one with the same layout (B), and one whose layout is outside A's loader's
+bounds (X). A case fails when the meter ends up dark - STUCK (a loader runs but nothing boots: only the UART helps) or
+FEL (the boot ROM finds no loader and waits on USB) - when an operation that went through leaves a byte other than it
+promises, or when the obvious second try does not repair it.
 
     python3 src/install/fuzz-installs.py [--quick] [--jobs N] [--only OP] [--out FILE]
 """
@@ -23,32 +21,35 @@ import argparse
 import hashlib
 import json
 import os
-import random
 import re
 import shutil
 import struct
 import subprocess
 import sys
+import tarfile
 import tempfile
 
 KiB = 1024
 MiB = 1024 * 1024
 LOADER_AT = 8 * KiB
-SPL_LEN = 32 * KiB          # the SPL part of u-boot-sunxi-with-spl.bin; U-Boot proper follows
+SPARE_AT = 128 * KiB        # where the boot ROM looks when the loader at sector 16 fails its check
+PLACE_LEN = 32 * KiB        # a loader: the stock boot0, or the SPL of u-boot-sunxi-with-spl.bin with its padding
 OUR_LEN = 563000            # u-boot-sunxi-with-spl.bin as built
 BACKUP_LEN = 4 * MiB
 DISK_LEN = 5 * MiB
 P10_LEN = 4 * MiB
 IMG_LEN = 1 * MiB           # fake images: the real ones are ~13 MiB; tearing is by fraction
 RAM_LO, ZIMAGE_HI = 0x40000000, 0x48000000
+# (a shim is this very program: it needs none of the pieces below)
+IS_SHIM = sys.argv[1:2] == ["shim"]
 # the real tools, never the shims (they sit first in PATH while a script runs)
 _PATH = os.pathsep.join(d for d in os.environ.get("PATH", "").split(os.pathsep) if not d.endswith("/shims"))
 REAL = {t: shutil.which(t, path=_PATH) for t in ("dd", "cp", "mv", "rm")}
 
 # --- the artifacts: the stock pieces and three releases --------------------------------------------------------
-#   A  this branch's release (call it 0.0.4): U-Boot's layout, a header-reading loader, RAM up to 0x4A000000
-#   B  the next one (0.0.5), same layout and bounds, other bytes
-#   X  a 0.0.5 that moves the layout out of A's bounds (initramfs at 0x4A400000) with a loader allowing it
+#   A  this release: U-Boot's layout, a header-reading loader, RAM up to 0x4A000000
+#   B  the next one, same layout and bounds, other bytes
+#   X  a next one that moves the layout out of A's bounds (initramfs at 0x4A400000) with a loader allowing it
 
 def rnd(seed, n):
     out = bytearray()
@@ -87,13 +88,13 @@ def loader(seed, kind):
 
 STOCK_BOOT0 = loader("stock-boot0", "stock")
 STOCK_RECOVERY = android("stock-recovery", 1 * MiB, 0x40008000, 0xD00000, 0x41000000, 0x300000, 0, 0)
-RELEASES = {
+RELEASES = {} if IS_SHIM else {
     "A": dict(img=android("A", IMG_LEN, 0x42000000, 6873341, 0x43400000, 6364319, 0x43000000, 30245),
-              loader=loader("A", "ours"), ram_hi=0x4A000000, ver="0.0.4"),
+              loader=loader("A", "ours"), ram_hi=0x4A000000),
     "B": dict(img=android("B", IMG_LEN, 0x42000000, 6901234, 0x43400000, 6501234, 0x43000000, 30245),
-              loader=loader("B", "ours"), ram_hi=0x4A000000, ver="0.0.5"),
+              loader=loader("B", "ours"), ram_hi=0x4A000000),
     "X": dict(img=android("X", IMG_LEN, 0x42000000, 6901234, 0x4A400000, 9 * MiB, 0x43000000, 30245),
-              loader=loader("X", "ours"), ram_hi=0x50000000, ver="0.0.5x"),
+              loader=loader("X", "ours"), ram_hi=0x50000000),
 }
 
 
@@ -101,7 +102,7 @@ def stock_disk():
     d = rnd("disk", DISK_LEN)
     d[510:512] = b"\x55\xaa"
     d[LOADER_AT:LOADER_AT + len(STOCK_BOOT0)] = STOCK_BOOT0
-    d[128 * KiB:128 * KiB + len(STOCK_BOOT0)] = STOCK_BOOT0  # the boot0 spare copy
+    d[SPARE_AT:SPARE_AT + len(STOCK_BOOT0)] = STOCK_BOOT0
     return bytes(d)
 
 
@@ -112,7 +113,7 @@ def new_meter(m):
     p6 = rnd("p6", 64 * KiB)
     p6[0:8] = b"ANDROID!"
     put(m, "mmcblk0p6", bytes(p6))
-    put(m, "mmcblk0p9", bytes(32 * KiB))
+    put(m, "mmcblk0p9", b"\xff" * 2 * KiB + bytes(30 * KiB))  # (misc as the stock U-Boot clears it)
     p10 = bytearray(rnd("p10", P10_LEN))
     p10[:len(STOCK_RECOVERY)] = STOCK_RECOVERY
     put(m, "mmcblk0p10", bytes(p10))
@@ -182,88 +183,74 @@ def p10_image(p10):
 
 
 def which_loader(disk):
-    """What the boot ROM starts: (name, full) - full False when the SPL is whole but U-Boot proper behind it is not."""
-    at = disk[LOADER_AT:]
-    for r, rel in RELEASES.items():
-        if at[:OUR_LEN] == rel["loader"]:
-            return r, True
-    if at[:len(STOCK_BOOT0)] == STOCK_BOOT0:
-        return "stock", True
-    for r, rel in RELEASES.items():
-        if at[:SPL_LEN] == rel["loader"][:SPL_LEN]:
-            return r, False
-    # the boot ROM's checksum fails at sector 16; the spare copy at sector 256 (128 KiB) is the stock boot0's only
-    # while nothing of ours covers it - and whether the R40 boot ROM tries it is not verified
-    if disk[128 * KiB:128 * KiB + len(STOCK_BOOT0)] == STOCK_BOOT0:
-        return "stock-spare", True
+    """What the boot ROM starts, by its own rules (docs/dm858-boot.md): the loader at sector 16, or the spare copy at
+    sector 256 when that one fails the check. (a release or "stock", whether it is the spare), or (None, False)."""
+    for at in (LOADER_AT, SPARE_AT):
+        b = disk[at:at + 64 * KiB]
+        if loader_kind(b) in ("ours", "stock"):
+            known = {"stock": STOCK_BOOT0, **{r: rel["loader"] for r, rel in RELEASES.items()}}
+            n = struct.unpack_from("<I", b, 16)[0]  # what the check covers
+            return next(r for r, ld in known.items() if ld[:n] == b[:n]), at == SPARE_AT
     return None, False
 
 
 def boot(m):
     """What the meter boots at power-on: (outcome, why). Outcomes: ODM:<release>, STOCK, STOCK-RECOVERY, FEL (the boot
     ROM finds no loader and waits on USB: dark, a PC brings it back), STUCK (a loader runs but nothing boots, or a
-    kernel crashes, at every power-on: only the UART helps), UNKNOWN (depends on behaviour nobody verified)."""
+    kernel crashes, at every power-on: only the UART helps)."""
     disk, p6, p9, p10 = (get(m, f) for f in ("mmcblk0", "mmcblk0p6", "mmcblk0p9", "mmcblk0p10"))
-    name, full = which_loader(disk)
+    name, spare = which_loader(disk)
     if name is None:
-        return "FEL", "no valid loader at sector 16"
+        return "FEL", "no valid loader at sector 16 or 256"
     img = p10_image(p10)
-    if name in ("stock", "stock-spare"):
-        spare = " (via the boot0 spare copy, unverified)" if name == "stock-spare" else ""
-        outs = []
-        # the stock U-Boot reads misc - at 0 or at 16 KiB, both are written; when they disagree, either may count
-        for misc in {p9[0:13] == b"boot-recovery", p9[16 * KiB:16 * KiB + 13] == b"boot-recovery"}:
-            to_p10 = misc or p6[:8] != b"ANDROID!"
-            if not to_p10:
-                outs.append(("STOCK", "stock loader, normal boot" + spare))
-            elif img in RELEASES:
-                outs.append(("ODM:" + img, "stock loader boota, by the flags" + spare))
-            elif img == "stock-recovery":
-                outs.append(("STOCK-RECOVERY", "stock loader, the flags point at the stock recovery" + spare))
-            elif p10[:8] == b"ANDROID!":
-                outs.append(("STUCK", "stock loader boots a broken image in p10 by the flags (kernel crash)" + spare))
-            else:
-                outs.append(("STUCK", "stock loader, flags to p10, no image there (boota fails; unverified)" + spare))
-        return worst(outs)
-    rel = RELEASES[name]
-    if falcon_ok(p10[:512], rel["ram_hi"]):
-        if img in RELEASES:
-            return "ODM:" + img, "falcon"
-        return "STUCK", "falcon loads a broken image (kernel crash at every power-on)"
-    if not full:
-        return "STUCK", "falcon refuses p10, and U-Boot proper behind the SPL is torn"
-    # full U-Boot: rigol_dm858_defconfig's bootcmd
-    bootpart = 10 if p9[0:13] == b"boot-recovery" else 6
-    if bootpart == 6 and p6[:8] != b"ANDROID!":
-        bootpart = 10
-    if bootpart == 6:
-        return "STOCK", "falcon refuses p10; full U-Boot boots the stock (p6) by the flags"
-    if p10[:8] == b"ANDROID!" and img in RELEASES:
-        return "UNKNOWN", f"falcon refuses {img} (bounds); full U-Boot bootz's it from the header - unverified"
-    return "STUCK", "falcon refuses p10; full U-Boot boots p10 by the flags, no bootable image (prompt)"
+    if name != "stock":
+        if not falcon_ok(p10[:512], RELEASES[name]["ram_hi"]):
+            return "STUCK", "our loader finds no image it takes, and nothing behind it can start the stock"
+        return ("ODM:" + img, "our loader") if img in RELEASES else ("STUCK", "our loader starts a broken image")
+    by = "the stock loader" + (" (its spare copy)" if spare else "")
+    # the stock U-Boot reads the command at the start of misc, up to its zero, and takes p10 or p6 by it. An image
+    # without its magic it does not start, nor the other one instead: it waits at its serial prompt
+    if p9[:14] != COMMAND:
+        if p6[:8] == b"ANDROID!":
+            return "STOCK", by + ", normal boot"
+        return "STUCK", by + " finds p6 without its magic, misc does not send it to p10"
+    if img in RELEASES:
+        return "ODM:" + img, by + ", by the flags"
+    if img == "stock-recovery":
+        return "STOCK-RECOVERY", by + ", the flags point at the stock recovery"
+    return "STUCK", by + ", the flags point at p10 without a whole image"
 
 
-RANK = {"STUCK": 4, "UNKNOWN": 3, "FEL": 2}
-
-
-def worst(outs):
-    return max(outs, key=lambda o: RANK.get(o[0].split(":")[0], 0))
+COMMAND = b"boot-recovery\0"
+BAD = ("STUCK", "FEL", "STOCK-RECOVERY")
 
 
 def bad(outcome):
-    return outcome.split(":")[0] in ("STUCK", "UNKNOWN", "FEL", "STOCK-RECOVERY")
+    return outcome in BAD
 
 
 # --- the fault-injecting shims (the shell installs) ------------------------------------------------------------
+#
+# The scripts and the app's test build (boot.rs, `strike`) speak the same: every write into the fake meter is a line in
+# the file FUZZ_LOG; at line FUZZ_CUT only FUZZ_FRAC of it lands, and then the power is gone (FUZZ_MODE cut), the write
+# fails (eio) or it says that it went through (lie). FUZZ_STOCK makes dd the stock's, which knows no conv=.
 
 SHIM = """#!/bin/sh
 for a do
+	case "%(tool)s$FUZZ_STOCK $a" in "dd1 conv="*) echo "dd: conv option disabled" >&2; exit 1 ;; esac
 	case "$a" in
-	of=*) case "${a#of=}" in "$FUZZ_ROOT"/*) exec python3 -I "$FUZZ_PY" shim %(tool)s "$@" ;; esac ;;
-	"$FUZZ_ROOT"/*) [ "%(tool)s" = dd ] || exec python3 -I "$FUZZ_PY" shim %(tool)s "$@" ;;
+	of="$FUZZ_ROOT"/*) hit=1 ;;
+	"$FUZZ_ROOT"/*) [ "%(tool)s" = dd ] || hit=1 ;;
 	esac
+	said="$said ${a#"$FUZZ_ROOT/"}"
 done
-exec %(real)s "$@"
+[ -n "$hit" ] || exec %(real)s "$@"
+[ ! -e "$FUZZ_LOG.off" ] || exit 0
+echo "%(tool)s$said" | sed "s|$FUZZ_ROOT/||g" >> "$FUZZ_LOG"
+[ "%(tool)s$FUZZ_STOCK" != dd1 ] || set -- "$@" conv=notrunc
+[ "$(wc -l < "$FUZZ_LOG")" = "$FUZZ_CUT" ] || exec %(real)s "$@"
+[ "$FUZZ_MODE" != cut ] || : > "$FUZZ_LOG.off"
+exec python3 -I "$FUZZ_PY" shim %(tool)s "$@"
 """
 
 
@@ -278,355 +265,115 @@ def make_shims(d):
     os.chmod(os.path.join(d, "sleep"), 0o755)
 
 
-class Fault:
-    """Counts the writes of one run; at write `cut` it tears it to `frac` and then (mode cut) drops every later write,
-    or (mode eio) fails it."""
-
-    def __init__(self, mode="none", cut=0, frac=0.0, statefile=None):
-        self.mode, self.cut, self.frac, self.statefile = mode, cut, frac, statefile
-        self.step, self.off, self.log, self.hit = 0, False, [], None
-
-    @staticmethod
-    def from_env():
-        f = Fault(os.environ.get("FUZZ_MODE", "none"), int(os.environ.get("FUZZ_CUT", "0")),
-                  float(os.environ.get("FUZZ_FRAC", "0")), os.environ["FUZZ_STATE"])
-        try:
-            with open(f.statefile) as s:
-                st = json.load(s)
-            f.step, f.off, f.log, f.hit = st["step"], st["off"], st["log"], st["hit"]
-        except (OSError, ValueError):
-            pass
-        return f
-
-    def save(self):
-        if self.statefile:
-            with open(self.statefile, "w") as s:
-                json.dump({"step": self.step, "off": self.off, "log": self.log, "hit": self.hit}, s)
-
-    def act(self, desc):
-        """'drop' (the power is gone), 'full', 'cut' or 'eio' for the next write."""
-        if self.off:
-            return "drop"
-        self.step += 1
-        self.log.append(desc)
-        if self.mode != "none" and self.step == self.cut:
-            self.hit = desc
-            if self.mode == "cut":
-                self.off = True
-            return self.mode
-        return "full"
-
-
-def torn(n, frac, dev):
-    """How much of an n-byte write lands before the cut: on a device, whole 512-byte sectors only."""
-    k = int(n * frac)
+def torn(n, dev):
+    """How much of an n-byte write lands: on a device, whole 512-byte sectors only."""
+    k = int(n * float(os.environ["FUZZ_FRAC"]))
     return k // 512 * 512 if dev else k
 
 
-def device(path):
-    return os.path.basename(path).startswith("mmcblk0")
-
-
 def shim(tool, args):
-    fault = Fault.from_env()
-    root = os.environ["FUZZ_ROOT"]
-    rel = lambda p: os.path.relpath(p, root)
-    try:
-        if tool == "dd":
-            return shim_dd(fault, args, rel)
-        ops = [a for a in args if not a.startswith("-")]
-        flags = [a for a in args if a.startswith("-")]
-        if tool == "rm":
-            act = fault.act("rm " + " ".join(rel(p) for p in ops))
-            if act == "full":
-                return subprocess.call([REAL["rm"]] + args)
-            return 1 if act == "eio" else 0
-        src, dst = ops[:-1], ops[-1]
-        if tool == "mv":
-            act = fault.act(f"mv {rel(src[0])} -> {rel(dst)}")
-            if act == "full":
-                return subprocess.call([REAL["mv"]] + args)
-            return 1 if act == "eio" else 0
-        # cp: a tree is one step, a file tears like a dd
-        if any(f in ("-a", "-r", "-R") for f in flags) or any(os.path.isdir(s) for s in src):
-            act = fault.act(f"cp -a ... -> {rel(dst)}")
-            return subprocess.call([REAL["cp"]] + args) if act == "full" else (1 if act == "eio" else 0)
+    """The write that the fault hits: a part of it lands. Only a write error says so."""
+    failed = 1 if os.environ["FUZZ_MODE"] == "eio" else 0
+    if tool == "rm" and os.environ["FUZZ_MODE"] == "lie":
+        os.execv(REAL[tool], [tool] + args)  # (nobody reads a removal back)
+    if tool == "dd":
+        shim_dd(args)
+    elif tool == "cp" and not any(a in ("-a", "-r", "-R") for a in args):
+        # (a tree, a move and a removal happen or do not)
+        src, dst = [a for a in args if not a.startswith("-")]
         if os.path.isdir(dst):
-            dst = os.path.join(dst, os.path.basename(src[0]))
-        act = fault.act(f"cp {os.path.basename(src[0])} -> {rel(dst)}")
-        if act == "drop":
-            return 0
-        with open(src[0], "rb") as f:
+            dst = os.path.join(dst, os.path.basename(src))
+        with open(src, "rb") as f:
             data = f.read()
-        n = len(data) if act == "full" else int(len(data) * fault.frac)
         with open(dst, "wb") as f:
-            f.write(data[:n])
-        return 1 if act == "eio" else 0
-    finally:
-        fault.save()
+            f.write(data[:torn(len(data), False)])
+    if failed:
+        sys.stderr.write(f"{tool}: Input/output error\n")
+    return failed
 
 
-def shim_dd(fault, args, rel):
-    kv = dict(a.split("=", 1) for a in args if "=" in a)
+def shim_dd(args):
+    kv = dict(a.split("=", 1) for a in args)
     of = kv["of"]
-    if fault.off:
-        if "if" not in kv:
-            sys.stdin.buffer.read()
-        return 0
     tmp = of + ".fuzz-dd"
     if os.path.exists(of):
         shutil.copyfile(of, tmp)
-    else:
-        open(tmp, "wb").close()
-    nargs = ["of=" + tmp if a.startswith("of=") else a for a in args]
-    if device(of) and "conv=notrunc" not in args:
-        nargs.append("conv=notrunc")
-    r = subprocess.run([REAL["dd"]] + nargs, stderr=subprocess.PIPE)
-    m = re.search(rb"^(\d+) bytes", r.stderr, re.M)
-    n = int(m.group(1)) if m else 0
-    obs = int(kv.get("obs", kv.get("bs", "512")))
-    off = int(kv.get("seek", "0")) * obs
+    r = subprocess.run([REAL["dd"]] + ["of=" + tmp if a.startswith("of=") else a for a in args], stderr=subprocess.PIPE)
+    n = int(re.search(rb"^(\d+) bytes", r.stderr, re.M).group(1))
+    off = int(kv.get("seek", "0")) * int(kv.get("bs", "512"))
     with open(tmp, "rb") as f:
         new = f.read()
     os.remove(tmp)
-    act = fault.act(f"dd {rel(of)} @{off} {n}")
-    k = n if act == "full" else torn(n, fault.frac, device(of))
-    if device(of):
-        with open(of, "r+b") as f:
-            f.seek(off)
-            f.write(new[off:off + k])
-    else:
-        with open(of, "wb") as f:
-            f.write(new if act == "full" else new[:off + k])
-    if act == "eio":
-        sys.stderr.write("dd: error writing: Input/output error\n")
-        return 1
-    return r.returncode if act == "full" else 0
-
-
-# --- the app's paths, write for write (src/app/meter/src/app/boot.rs, update.rs) --------------------------------------
-
-class Cut(Exception):
-    pass
-
-
-class AppErr(Exception):
-    pass
-
-
-def app_write_at(fault, m, rel, off, data):
-    """boot.rs write_at: one write and sync; a cut tears it."""
-    act = fault.act(f"write {rel} @{off} {len(data)}")
-    if act == "drop":
-        raise Cut()
-    k = len(data) if act == "full" else torn(len(data), fault.frac, True)
-    with open(os.path.join(m, rel), "r+b") as f:
+    dev = os.path.basename(of).startswith("mmcblk0")
+    with open(of, "r+b" if dev else "wb") as f:
         f.seek(off)
-        f.write(data[:k])
-    if act == "cut":
-        raise Cut()
-    if act == "eio":
-        raise AppErr(f"{rel}: Input/output error")
-
-
-def app_keep_file(fault, m, rel, data):
-    """boot.rs keep_file: a new file, synced, then renamed - whole or not at all."""
-    act = fault.act(f"keep {rel}")
-    if act in ("drop", "cut"):
-        raise Cut()
-    if act == "eio":
-        raise AppErr(f"{rel}: Input/output error")
-    put(m, rel, data)
-
-
-def app_remove(fault, m, rel):
-    act = fault.act(f"remove {rel}")
-    if act in ("drop", "cut"):
-        raise Cut()
-    if act == "full" and os.path.exists(os.path.join(m, rel)):
-        os.remove(os.path.join(m, rel))
-
-
-KEEP = "data/opendm858"
-
-
-def app_take_update_loader(fault, m, ld):
-    if loader_kind(ld) != "ours":
-        raise AppErr("the update's loader is not ours")
-    app_keep_file(fault, m, f"{KEEP}/u-boot-sunxi-with-spl.bin", ld)
-    disk = get(m, "mmcblk0")
-    if loader_kind(disk[LOADER_AT:]) == "stock":
-        return False
-    before = disk[LOADER_AT:LOADER_AT + len(ld)]
-    if before == ld:
-        return False
-    bak = f"{KEEP}/opendm858-loader-before-update.bin"
-    app_keep_file(fault, m, bak, before)
-    reads = lambda d: get(m, "mmcblk0")[LOADER_AT:LOADER_AT + len(d)] == d
-    try:
-        app_write_at(fault, m, "mmcblk0", LOADER_AT, ld)
-        ok = reads(ld)
-    except AppErr:
-        ok = False
-    if ok:
-        try:
-            app_remove(fault, m, bak)
-        except AppErr:
-            pass
-        return True
-    try:
-        app_write_at(fault, m, "mmcblk0", LOADER_AT, before)
-        back = reads(before)
-    except AppErr:
-        back = False
-    if back:
-        app_remove(fault, m, bak)
-        raise AppErr("the loader did not take; the previous one is back")
-    raise AppErr("the loader did not take, and could not be put back")
-
-
-def app_flags_on(m):
-    p9, p6 = get(m, "mmcblk0p9"), get(m, "mmcblk0p6")
-    return p9[:13] == b"boot-recovery" or p9[16 * KiB:16 * KiB + 13] == b"boot-recovery" or p6[:8] == b"OPEN858!"
-
-
-def app_write_recovery(fault, m, img, old):
-    """boot.rs write_recovery: the flags to the stock, the header sector blanked, the rest, the header last."""
-    flags = app_flags_on(m)
-    if flags:
-        if get(m, "mmcblk0p6")[:8] not in (b"ANDROID!", b"OPEN858!"):
-            raise AppErr("p6 holds no stock boot image")
-        app_set_flags(fault, m, False)
-
-    def put_slot(data):
-        app_write_at(fault, m, "mmcblk0p10", 0, bytes(512))
-        app_write_at(fault, m, "mmcblk0p10", 512, data[512:])
-        if get(m, "mmcblk0p10")[512:len(data)] != data[512:]:
-            raise AppErr("it reads back wrong")
-        app_write_at(fault, m, "mmcblk0p10", 0, data[:512])
-        if get(m, "mmcblk0p10")[:512] != data[:512]:
-            raise AppErr("its header reads back wrong")
-
-    try:
-        put_slot(img)
-        err = None
-    except AppErr as e:
-        if get(m, "mmcblk0p10")[:len(old)] == old:
-            err = AppErr(f"the image did not take ({e}); nothing was written")
-        else:
-            try:
-                put_slot(old)
-                err = AppErr(f"the image did not take ({e}); the previous system is back")
-            except AppErr as e2:
-                raise AppErr(f"the image did not take ({e}), nor the previous one ({e2})")
-    if flags:
-        app_set_flags(fault, m, True)
-    if err:
-        raise err
-
-
-def app_install_update_from(fault, m, img):
-    """update.rs install_update_from."""
-    if img[:8] != b"ANDROID!":
-        raise AppErr("not a boot image")
-    old = get(m, "mmcblk0p10")
-    try:
-        app_keep_file(fault, m, f"{KEEP}/opendm858-p10-backup.img", old)
-    except AppErr:
-        pass
-    app_write_recovery(fault, m, img, old)
-
-
-def app_update(fault, m, release, kind):
-    """update.rs install_package_on: a GEL (image and loader), an image with the loader beside it, or a bare image."""
-    rel = RELEASES[release]
-    ld = rel["loader"] if kind in ("gel", "img+loader") else None
-    if ld is None and loader_kind(get(m, "mmcblk0")[LOADER_AT:]) == "ours" and not falcon_ok(rel["img"][:512], 0x4A000000):
-        raise AppErr("the loader at sector 16 does not boot this image")
-    if ld is not None:
-        app_take_update_loader(fault, m, ld)
-    app_install_update_from(fault, m, rel["img"])
-
-
-def app_set_flags(fault, m, on):
-    if on:
-        app_write_at(fault, m, "mmcblk0p9", 0, b"boot-recovery")
-        app_write_at(fault, m, "mmcblk0p9", 16 * KiB, b"boot-recovery")
-        app_write_at(fault, m, "mmcblk0p6", 0, b"OPEN858!")
-    else:
-        app_write_at(fault, m, "mmcblk0p6", 0, b"ANDROID!")
-        app_write_at(fault, m, "mmcblk0p9", 0, bytes(512))
-        app_write_at(fault, m, "mmcblk0p9", 16 * KiB, bytes(512))
-
-
-def stock_backup_ok(b):
-    return b is not None and len(b) >= BACKUP_LEN and loader_kind(b[LOADER_AT:]) == "stock"
-
-
-def app_boot_default(fault, m, on, stick=True):
-    """boot.rs switch()."""
-    disk = get(m, "mmcblk0")
-    now = loader_kind(disk[LOADER_AT:])
-    if get(m, "mmcblk0p6")[:8] not in (b"ANDROID!", b"OPEN858!"):
-        raise AppErr("p6 holds no stock boot image")
-    if on:
-        ours = get(m, f"{KEEP}/u-boot-sunxi-with-spl.bin")
-        if ours is None or loader_kind(ours) != "ours":
-            raise AppErr("no kept OpenDM858 loader")
-        if now == "stock":
-            app_keep_file(fault, m, f"{KEEP}/opendm858-stock-loader.img", disk[:BACKUP_LEN])
-            if not stock_backup_ok(get(m, f"{KEEP}/opendm858-stock-loader.img")):
-                raise AppErr("the kept stock loader reads back wrong")
-        app_set_flags(fault, m, True)
-        if get(m, "mmcblk0")[LOADER_AT:LOADER_AT + len(ours)] != ours:
-            app_write_at(fault, m, "mmcblk0", LOADER_AT, ours)
-        return
-    if now != "stock":
-        places = [f"{KEEP}/opendm858-stock-loader.img", f"{KEEP}/dm858-stock-loader-latest.img",
-                  "udisk/dm858-stock-loader-latest.img", "udisk/opendm858-stock-loader.img"]
-        if stick:
-            places += ["media_rw/stick/opendm858-stock-loader.img", "media_rw/stick/dm858-stock-loader-latest.img"]
-        found = next(((p, get(m, p)) for p in places if stock_backup_ok(get(m, p))), None)
-        if found is None:
-            raise AppErr("no stock loader backup")
-        src, backup = found
-        app_write_at(fault, m, "mmcblk0", LOADER_AT, backup[LOADER_AT:BACKUP_LEN])
-        if loader_kind(get(m, "mmcblk0")[LOADER_AT:]) != "stock":
-            raise AppErr("the stock loader did not take")
-        if not src.startswith(KEEP) and not stock_backup_ok(get(m, f"{KEEP}/opendm858-stock-loader.img")):
-            try:
-                app_keep_file(fault, m, f"{KEEP}/opendm858-stock-loader.img", backup)
-            except AppErr:
-                pass
-    app_set_flags(fault, m, False)
+        f.write(new[off:off + torn(n, dev)])
 
 
 # --- running one operation on a meter --------------------------------------------------------------------------
 
+KEEP = "data/opendm858"
+LOADER_NAME = "u-boot-sunxi-with-spl.bin"
+OLD_FILES = ("opendm858-p10-backup.img", "opendm858-loader-before-update.bin")
+
+
 class Ctx:
-    def __init__(self, repo, work):
-        self.repo, self.work = repo, work
-        self.shims = os.path.join(work, "shims")
-        if not os.path.exists(os.path.join(self.shims, "sleep")):
-            make_shims(self.shims)
+    """The repository, the work folder with the shims and the releases' packages, and the app's test build."""
+
+    def __init__(self, repo, work, app):
+        self.repo, self.work, self.app = repo, work, app
+        self.shims, self.pkg = os.path.join(work, "shims"), os.path.join(work, "pkg")
+        if os.path.exists(self.pkg):
+            return
+        make_shims(self.shims)
+        for r, rel in RELEASES.items():
+            put(self.pkg, f"{r}/tools/opendm858-boot.img", rel["img"])
+            put(self.pkg, f"{r}-alone/opendm858-boot.img", rel["img"])
+            put(self.pkg, f"{r}/tools/{LOADER_NAME}", rel["loader"])
+            with tarfile.open(os.path.join(self.pkg, r + ".GEL"), "w:gz", compresslevel=1) as t:
+                t.add(os.path.join(self.pkg, r, "tools"), "tools")
 
 
-def run_script(ctx, m, fault, argv, env_extra):
-    state = os.path.join(m, "..", os.path.basename(m) + ".fault.json")
-    if os.path.exists(state):
-        os.remove(state)
-    env = dict(os.environ, PATH=ctx.shims + ":" + os.environ["PATH"], FUZZ_ROOT=os.path.abspath(m),
-               FUZZ_PY=os.path.abspath(__file__), FUZZ_STATE=state, FUZZ_MODE=fault.mode,
-               FUZZ_CUT=str(fault.cut), FUZZ_FRAC=str(fault.frac), **env_extra)
+def run(m, argv, env, fault):
+    """Runs a program on the fake meter `m` with the power cut or the write error that `fault` (mode, write, part) asks
+    for. Returns (completed - never after a power cut -, what it said, the writes it made)."""
+    mode, cut, frac = fault
+    log = m + ".log"
+    env = dict(os.environ, FUZZ_ROOT=os.path.abspath(m), FUZZ_LOG=os.path.abspath(log), FUZZ_MODE=mode,
+               FUZZ_CUT=str(cut), FUZZ_FRAC=str(frac), **env)
     r = subprocess.run(argv, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=120)
-    try:
-        with open(state) as s:
-            j = json.load(s)
-        fault.step, fault.off, fault.log, fault.hit = j["step"], j["off"], j["log"], j["hit"]
-        os.remove(state)
-    except OSError:
-        pass
-    return r.returncode == 0, r.stdout.decode(errors="replace")
+    writes = []
+    if os.path.exists(log):
+        with open(log) as f:
+            writes = f.read().splitlines()
+        os.remove(log)
+    if os.path.exists(log + ".off"):
+        os.remove(log + ".off")
+    gone = mode == "cut" and len(writes) >= cut
+    return r.returncode == 0 and not gone, r.stdout.decode(errors="replace"), writes
+
+
+NO_FAULT = ("none", 0, 0.0)
+
+
+def build_app(repo):
+    """The app's test build, whose `fuzz_step` runs the app's own code on a fake meter: the path of its program."""
+    out = subprocess.run(["cargo", "test", "--locked", "--no-run", "--message-format=json", "-p", "opendm858"],
+                         cwd=os.path.join(repo, "src/app"), stdout=subprocess.PIPE, check=True).stdout
+    built = [json.loads(line) for line in out.splitlines()]
+    return next(j["executable"] for j in built if j.get("executable") and j["profile"]["test"])
+
+
+def run_app(ctx, m, fault, op):
+    ok, text, writes = run(m, [ctx.app, "app::boot::tests::fuzz_step", "--exact", "--ignored", "--nocapture"],
+                           {"FUZZ_OP": op}, fault)
+    assert "running 1 test" in text, text
+    said = re.search(r"panicked at [^\n]*\n(.*)", text)
+    return ok, said.group(1) if said else "", writes
+
+
+def run_script(ctx, m, fault, argv, env):
+    return run(m, argv, dict(env, PATH=ctx.shims + ":" + os.environ["PATH"], FUZZ_PY=os.path.abspath(__file__)), fault)
 
 
 def stage_release(m, release, where, with_loader=True):
@@ -636,11 +383,11 @@ def stage_release(m, release, where, with_loader=True):
         os.remove(os.path.join(d, f))
     put(m, f"{where}/opendm858-boot.img", rel["img"])
     if with_loader:
-        put(m, f"{where}/u-boot-sunxi-with-spl.bin", rel["loader"])
+        put(m, f"{where}/{LOADER_NAME}", rel["loader"])
 
 
 def do_op(ctx, m, op, fault):
-    """Runs `op` on meter `m` with `fault`; returns (completed, message)."""
+    """Runs `op` on meter `m` with `fault`; returns (completed, message, writes)."""
     kind = op[0]
     emmc = ["sh", os.path.join(ctx.repo, "src/install/emmc-install.sh")]
     env = {"DM858_DEV": os.path.join(os.path.abspath(m), "mmcblk0"),
@@ -650,37 +397,41 @@ def do_op(ctx, m, op, fault):
     if kind == "gel":
         _, release, flag = op
         stage_release(m, release, "tmp/tools")
+        # the release's own script, which knows its loader's bounds
+        with open(emmc[1]) as f:
+            script = f.read().replace("FALCON_RAM_HI=0x4a000000", "FALCON_RAM_HI=%#x" % RELEASES[release]["ram_hi"])
+        put(m, "tmp/tools/emmc-install.sh", script.encode())
         stick = os.path.join(m, "media_rw/stick")
         for f in os.listdir(stick):
-            if f.endswith(".txt") and f.startswith("opendm858-") and f != "opendm858-install.log":
+            if f.startswith("opendm858-") and f.endswith((".txt", ".log")):
                 os.remove(os.path.join(stick, f))
         put(m, "media_rw/stick/OpenDM858Update.GEL", b"")
         if flag:
             put(m, f"media_rw/stick/opendm858-{flag}.txt", b"")
-        return run_script(ctx, m, fault, ["bash", os.path.join(ctx.repo, "src/install/do_extract.sh")],
-                          {"DM858_TEST": os.path.abspath(m)})
+        ok, said, writes = run_script(ctx, m, fault, ["bash", os.path.join(ctx.repo, "src/install/do_extract.sh")],
+                                      {"DM858_TEST": os.path.abspath(m), "FUZZ_STOCK": "1"})
+        return ok, said + (get(m, "media_rw/stick/opendm858-install.log") or b"").decode(errors="replace"), writes
     if kind == "ssh-install":
         _, release, with_loader = op
         stage_release(m, release, "tmp/rel", with_loader)
         return run_script(ctx, m, fault, emmc + ["install", rel_dir + "/opendm858-boot.img", "--yes"], env)
     if kind == "ssh-loader-install":
         stage_release(m, op[1], "tmp/rel")
-        return run_script(ctx, m, fault, emmc + ["loader", "install", rel_dir + "/u-boot-sunxi-with-spl.bin",
-                                                 "--yes"], env)
+        return run_script(ctx, m, fault, emmc + ["loader", "install", rel_dir + "/" + LOADER_NAME, "--yes"], env)
+    if kind == "ssh-loader-restore":
+        return run_script(ctx, m, fault, emmc + ["loader", "restore", "--yes"], env)
+    if kind == "ssh-restore":
+        stage_release(m, op[1], "tmp/rel", False)
+        return run_script(ctx, m, fault, emmc + ["restore", rel_dir + "/opendm858-boot.img", "--yes"], env)
     if kind == "ssh-default":
         return run_script(ctx, m, fault, emmc + ["default", op[1], "--yes"], env)
-    try:
-        if kind == "app-update":
-            app_update(fault, m, op[1], op[2])
-        elif kind == "app-default":
-            app_boot_default(fault, m, op[1] == "on")
-        else:
-            raise ValueError(op)
-        return True, ""
-    except Cut:
-        return False, "power cut"
-    except AppErr as e:
-        return False, str(e)
+    if kind == "app-default":
+        return run_app(ctx, m, fault, op[1])
+    if kind == "app-update":
+        what = {"gel": op[1] + ".GEL", "img+loader": op[1] + "/tools/opendm858-boot.img",
+                "img": op[1] + "-alone/opendm858-boot.img"}[op[2]]
+        return run_app(ctx, m, fault, os.path.join(os.path.abspath(ctx.pkg), what))
+    raise ValueError(op)
 
 
 def available(outcome):
@@ -689,31 +440,95 @@ def available(outcome):
         ops = []
         for r in ("A", "B", "X"):
             ops += [("app-update", r, k) for k in ("gel", "img+loader", "img")]
-            ops += [("ssh-install", r, True), ("ssh-install", r, False), ("ssh-loader-install", r)]
-        ops += [("ssh-default", "us"), ("ssh-default", "stock"), ("app-default", "on"), ("app-default", "off")]
-        return ops
+            ops += [("ssh-install", r, True), ("ssh-install", r, False), ("ssh-loader-install", r), ("ssh-restore", r)]
+        return ops + [("ssh-loader-restore",), ("ssh-default", "us"), ("ssh-default", "stock"), ("app-default", "us"),
+                      ("app-default", "stock")]
     if outcome.startswith("STOCK"):
         return [("gel", r, f) for r in ("A", "B", "X") for f in (None, "no-loader", "stock-default", "no-flag")]
     return []
 
 
-def expected(op, before_outcome, m_before):
-    """What a completed operation should leave: the outcomes allowed after it."""
+def promise(op, start):
+    """What `op` leaves on a meter that was `start`: (the image in p10, the loader the boot ROM starts, the flags: True,
+    False, or None for as they were)."""
+    disk, p6, p9 = (get(start, f) for f in ("mmcblk0", "mmcblk0p6", "mmcblk0p9"))
+    there = which_loader(disk)[0]
+    image = p10_image(get(start, "mmcblk0p10"))
     kind = op[0]
-    disk = get(m_before, "mmcblk0")
-    p9, p6 = get(m_before, "mmcblk0p9"), get(m_before, "mmcblk0p6")
-    stock_default = loader_kind(disk[LOADER_AT:]) == "stock" and p9[:13] != b"boot-recovery" and p6[:8] == b"ANDROID!"
-    img_now = p10_image(get(m_before, "mmcblk0p10"))
     if kind == "gel":
-        return {"STOCK"} if op[2] == "stock-default" else {"ODM:" + op[1]}
-    if kind in ("app-update", "ssh-install"):
-        return {"STOCK"} if stock_default else {"ODM:" + op[1]}
+        ours, flags = op[2] in (None, "no-flag"), op[2] in (None, "no-loader")
+        return op[1], op[1] if ours else "stock", flags or None
+    if kind in ("app-update", "ssh-install", "ssh-restore"):
+        with_loader = op[2] in ("gel", "img+loader", True) if len(op) > 2 else False
+        # the stock loader at sector 16 is the owner's choice: it stays
+        if there == "stock":
+            return op[1], "stock", None
+        return op[1], op[1] if with_loader else there, True
     if kind == "ssh-loader-install":
-        return {"ODM:" + img_now} if img_now in RELEASES else {"STOCK"}
-    if kind in ("ssh-default", "app-default"):
-        on = op[1] in ("us", "on")
-        return ({"ODM:" + img_now} if img_now in RELEASES else set()) if on else {"STOCK"}
-    return set()
+        return image, op[1], None
+    if kind == "ssh-loader-restore":
+        return image, "stock", None
+    kept = next(r for r, rel in RELEASES.items() if rel["loader"] == get(start, f"{KEEP}/{LOADER_NAME}"))
+    return (image, kept, True) if op[1] == "us" else (image, "stock", False)
+
+
+def boots(op, start):
+    """What the meter boots once `op` went through."""
+    image, loader, flags = promise(op, start)
+    if flags is None:
+        flags = get(start, "mmcblk0p6")[:8] == b"OPEN858!"
+    return "ODM:" + image if loader != "stock" or flags else "STOCK"
+
+
+def broken_promises(op, start, m):
+    """What is not as `op` promises, byte by byte: the loader in its place and everything else in the user area as the
+    stock had it, the flags, the slot, and what an install leaves in the meter."""
+    image, loader, flags = promise(op, start)
+    wrong = []
+    out = boot(m)[0]
+    if out != boots(op, start):
+        wrong.append(f"boots {out}, not {boots(op, start)}")
+    # (with our loader there already, a switch to it has nothing to write)
+    there = which_loader(get(start, "mmcblk0"))[0]
+    disk = bytearray(get(start, "mmcblk0") if op[-1] == "us" and there != "stock" else stock_disk())
+    disk[LOADER_AT:LOADER_AT + PLACE_LEN] = STOCK_BOOT0 if loader == "stock" else RELEASES[loader]["loader"][:PLACE_LEN]
+    if get(m, "mmcblk0") != disk:
+        wrong.append("the user area")
+    p6, p9, p10 = (bytearray(get(start, f)) for f in ("mmcblk0p6", "mmcblk0p9", "mmcblk0p10"))
+    if flags is not None:
+        p6[:8] = b"OPEN858!" if flags else b"ANDROID!"
+        p9[:512] = COMMAND.ljust(512, b"\0") if flags else bytes(512)
+        p9[16 * KiB:16 * KiB + 512] = bytes(512)  # (where the stock U-Boot reads no command)
+    if op[0] in ("gel", "app-update", "ssh-install", "ssh-restore"):
+        p10[:IMG_LEN] = RELEASES[image]["img"]
+    wrong += [f for f, want in (("mmcblk0p6", p6), ("mmcblk0p10", p10)) if get(m, f) != want]
+    if commands(get(m, "mmcblk0p9")) != commands(p9):
+        wrong.append("mmcblk0p9")
+    if op[0] in ("gel", "app-update", "ssh-install"):
+        wrong += [f for f in OLD_FILES if get(m, f"{KEEP}/{f}") is not None]
+        if op[2] not in ("img", False) and get(m, f"{KEEP}/{LOADER_NAME}") != RELEASES[op[1]]["loader"]:
+            wrong.append("the kept loader")
+    return wrong
+
+
+def ways_out(op, m, said):
+    """What an operation may leave otherwise than it promises when a write did not take: the app and the scripts go on
+    without it on purpose, and the scripts say so."""
+    stock = which_loader(get(m, "mmcblk0"))[0] == "stock"
+    may = set(OLD_FILES)  # (nothing reads them)
+    if op[0] == "app-update" and not stock:
+        may |= {"mmcblk0p6", "mmcblk0p9"}  # our loader starts the slot whatever the flags say
+    if op[0] in ("gel", "ssh-install") and re.search("cannot keep|did not take", said):
+        if stock and get(m, f"{KEEP}/{LOADER_NAME}") is None:
+            may.add("the kept loader")  # the boot choice asks for one; another release's might not start the image
+        if op[0] == "gel" and get(m, "mmcblk0") == stock_disk():
+            may.add("the user area")  # the stock loader, whole in both places, starts the slot by the flags
+    return may
+
+
+def commands(misc):
+    """misc without what stands behind the command: nobody reads that."""
+    return COMMAND.ljust(512, b"\0") + misc[512:] if misc[:14] == COMMAND else misc
 
 
 def snapshot(src, dst):
@@ -724,124 +539,153 @@ def snapshot(src, dst):
 
 # --- the campaign ---------------------------------------------------------------------------------------------------
 
-FAULTS = [("cut", 0.0), ("cut", 0.004), ("cut", 0.03), ("cut", 0.5), ("cut", 0.97), ("eio", 0.0), ("eio", 0.5)]
-# --quick (CI): a cut at the start of a write, early in it and half way, and a write error half way
-QUICK = [("cut", 0.03), ("cut", 0.5), ("eio", 0.5)]
+FAULTS = [("cut", 0.0), ("cut", 0.004), ("cut", 0.03), ("cut", 0.5), ("cut", 0.97), ("eio", 0.0), ("eio", 0.5),
+          ("lie", 0.0), ("lie", 0.5)]
+QUICK = [("cut", 0.5), ("eio", 0.5)]
 
 
 def quick_op(op):
-    """--quick: the next release (B) on every path, and the one out of A's bounds (X) where its image comes alone."""
-    if op[0] in ("app-update", "ssh-install", "ssh-loader-install", "gel"):
-        return op[1] == "B" or op in (("app-update", "X", "img"), ("ssh-install", "X", False))
-    return True
+    """--quick: the next release (B) on every path that writes in its own way, and the one out of A's bounds (X) where
+    its image comes alone."""
+    if op[0] in ("gel", "app-update", "ssh-install", "ssh-loader-install"):
+        return op[1] == "B" and op[2:] != ("img+loader",) or op[1:] in (("X", "img"), ("X", False))
+    return op[0] != "ssh-restore"
 
 
 def opname(op):
-    return " ".join(str(x) for x in op if x is not None and x is not True) + (" (no loader beside)" if
-                                                                              op[0] == "ssh-install" and not op[2]
-                                                                              else "")
+    alone = " (no loader beside)" if op[0] == "ssh-install" and not op[2] else ""
+    return " ".join(str(x) for x in op if x not in (None, True, False)) + alone
 
 
 def one_case(args):
     """One (start state, operation, fault) case: run, boot, then let the user try to finish the job."""
-    repo, work, start_dir, start_outcome, op, mode, cut, frac = args
-    ctx = Ctx(repo, work)
-    m = tempfile.mkdtemp(dir=work, prefix="m-")
-    snapshot(start_dir, m)
-    fault = Fault(mode, cut, frac)
-    ok, msg = do_op(ctx, m, op, fault)
+    ctx_args, start, what, op, mode, cut, frac = args
+    ctx = Ctx(*ctx_args)
+    m = tempfile.mkdtemp(dir=ctx.work, prefix="m-")
+    snapshot(start, m)
+    ok, msg, writes = do_op(ctx, m, op, (mode, cut, frac))
     out, why = boot(m)
-    res = dict(start=start_outcome, op=opname(op), mode=mode, cut=cut, frac=frac, completed=ok, msg=msg[-300:],
-               outcome=out, why=why, hit=fault.hit, steps=fault.step, log=fault.log)
-    # a completed operation must give what it promises; an interrupted one at least a meter that boots
-    if mode == "none":
-        want = expected(op, start_outcome, start_dir)
-        res["want"] = sorted(want)
-        res["verdict"] = "ok" if (ok and out in want) or (not ok and not bad(out)) else "FAIL"
+    res = dict(start=what, op=opname(op), mode=mode, cut=cut, frac=frac, completed=ok, msg=msg[-300:], outcome=out,
+               why=why, hit=writes[cut - 1] if 0 < cut <= len(writes) else None, writes=writes, verdict="ok", wrong=[])
+    # without a stock loader to stand in, no image and no loader goes in
+    refused = NO_COPY in what and (op[0] in ("app-update", "ssh-install", "ssh-restore", "ssh-loader-install")
+                                   or promise(op, start)[1] != which_loader(get(start, "mmcblk0"))[0])
+    # and an image out of A's bounds alone only where the stock loader starts it, an earlier slot not even there
+    refused |= op in (("app-update", "X", "img"), ("ssh-install", "X", False)) and promise(op, start)[1] != "stock"
+    refused |= op == ("ssh-restore", "X") and boots(op, start) != "STOCK"
+    if bad(out):
+        res["verdict"] = "FAIL"
+    elif mode == "none":
+        # an operation that goes through gives what it promises; one that is refused writes nothing
+        res["wrong"] = ["the user area, the flags or the slot, though it is refused"] if not ok and any(
+            get(m, f) != get(start, f) for f in DEVICES) else broken_promises(op, start, m) if ok else []
+        if ok == refused or res["wrong"]:
+            res["verdict"] = "FAIL"
+    elif ok:
+        # it went on past the fault: then all is as promised, but for the ways out
+        res["wrong"] = [w for w in broken_promises(op, start, m) if w not in ways_out(op, m, msg)]
+        if res["wrong"]:
+            res["verdict"] = "FAIL"
     else:
-        res["verdict"] = "ok" if not bad(out) else ("fel-window" if out == "FEL" and
-                                                    fault.hit and re.search(r"mmcblk0 @8192", fault.hit) else "FAIL")
-    # the second chance: from what it boots, the same operation again without a fault (from FEL: a RAM boot of
-    # OpenDM858 over USB, then the same over ssh)
-    if mode != "none" and res["verdict"] != "FAIL":
+        # the second chance, from what it boots: the same again, or from the stock the stick's install
         again = op
-        if out == "FEL":
-            if op[0] in ("ssh-default", "app-default"):
-                again = ("ssh-default", "stock" if op[1] in ("stock", "off") else "us")
-            else:
-                again = ("ssh-install", op[1], True)
-        elif out.startswith("STOCK") and op[0] != "gel":
-            img = p10_image(get(m, "mmcblk0p10"))
-            again = None if img not in RELEASES else op  # adb reboot recovery, then the same from OpenDM858
-            if again is None:
-                again = ("gel", op[1] if op[0] in ("app-update", "ssh-install", "ssh-loader-install") else "A", None)
-        elif out.startswith("ODM") and op[0] == "gel":
-            again = None
-        if again is not None:
-            ok2, msg2 = do_op(ctx, m, again, Fault())
-            out2, why2 = boot(m)
-            res["retry"] = dict(op=opname(again), completed=ok2, outcome=out2, why=why2, msg=msg2[-200:])
-            if bad(out2) or not ok2:
-                res["verdict"] = "FAIL-retry"
+        if out == "STOCK" and op[0] != "gel":
+            again = ("gel", op[1] if op[0] in ("app-update", "ssh-install", "ssh-restore") else "A", None)
+        elif out != "STOCK" and op[0] == "gel":
+            again = ("app-update", op[1], "gel")
+            if op[2] == "no-flag":
+                op = ("gel", op[1], None)  # the app's update sets the flags along with our loader
+        ok2, msg2, _ = do_op(ctx, m, again, NO_FAULT)
+        wrong = broken_promises(again if again[0] == "gel" else op, start, m) if ok2 else ["it did not go through"]
+        res["retry"] = dict(op=opname(again), completed=ok2, outcome=boot(m)[0], why=boot(m)[1], msg=msg2[-200:],
+                            wrong=wrong)
+        if wrong:
+            res["verdict"] = "FAIL-retry"
     shutil.rmtree(m)
     return res
 
 
-def build_starts(ctx, work):
-    """The meters to start from, each made by the real GEL install on a stock meter."""
+DEVICES = ("mmcblk0", "mmcblk0p6", "mmcblk0p9", "mmcblk0p10")
+NO_COPY = "no copy of the stock loader"
+
+
+def build_starts(ctx):
+    """The meters to start from: [(folder, what it runs, what it is)], made by the real GEL install."""
     starts = []
-    fresh = os.path.join(work, "start-fresh")
-    new_meter(fresh)
-    starts.append((fresh, boot(fresh)[0], "a stock meter"))
-    for flag, what in ((None, "installed by the GEL"), ("no-loader", "installed by the GEL, stock loader kept"),
-                       ("stock-default", "installed by the GEL, stock default"),
-                       ("no-flag", "installed by the GEL, no flag")):
-        d = os.path.join(work, f"start-{flag or 'gel'}")
-        snapshot(fresh, d)
-        ok, msg = do_op(ctx, d, ("gel", "A", flag), Fault())
-        assert ok, msg
-        starts.append((d, boot(d)[0], what))
+
+    def start(name, frm, what, *flag):
+        d = os.path.join(ctx.work, "start-" + name)
+        if frm:
+            snapshot(frm, d)
+        else:
+            new_meter(d)
+        if flag:
+            ok, msg, _ = do_op(ctx, d, ("gel", "A", flag[0]), NO_FAULT)
+            assert ok, msg
+        starts.append((d, what))
+        return d
+
+    fresh = start("fresh", None, "a stock meter")
+    gel = start("gel", fresh, "installed by the GEL", None)
+    for flag, what in (("no-loader", "stock loader kept"), ("stock-default", "stock default"), ("no-flag", "no flag")):
+        start(flag, fresh, "installed by the GEL, " + what, flag)
+    # a loader written whole, U-Boot proper and all, covers the spare copy at sector 256; a second command in misc
+    whole = start("whole", gel, "installed, the loader written whole")
+    disk = bytearray(get(whole, "mmcblk0"))
+    disk[LOADER_AT:LOADER_AT + OUR_LEN] = RELEASES["A"]["loader"]
+    put(whole, "mmcblk0", bytes(disk))
+    misc = bytearray(get(whole, "mmcblk0p9"))
+    misc[16 * KiB:16 * KiB + 13] = COMMAND[:13]
+    put(whole, "mmcblk0p9", bytes(misc))
+    for f in OLD_FILES:
+        put(whole, f"{KEEP}/{f}", b"from an earlier update")
+    bare = start("bare", whole, "installed, the loader written whole, " + NO_COPY)
+    for d in (KEEP, "udisk", "media_rw/stick"):
+        for f in os.listdir(os.path.join(bare, d)):
+            if "stock-loader" in f:
+                os.remove(os.path.join(bare, d, f))
+    starts = [(d, boot(d)[0], what) for d, what in starts]
     # a meter running the stock by default, but brought into OpenDM858 (adb reboot recovery): same disk, other system
-    sd = [s for s in starts if s[2].endswith("stock default")][0]
-    starts.append((sd[0], "ODM:A", "stock default, running OpenDM858 by adb reboot recovery"))
-    return starts
+    return starts + [(d, "ODM:A", what + ", running OpenDM858 by adb reboot recovery") for d, _, what in starts
+                     if what.endswith("stock default")]
+
+
+def count_writes(args):
+    """How many writes a clean run of an operation makes."""
+    ctx_args, start, op = args
+    ctx = Ctx(*ctx_args)
+    m = tempfile.mkdtemp(dir=ctx.work, prefix="count-")
+    snapshot(start, m)
+    writes = do_op(ctx, m, op, NO_FAULT)[2]
+    shutil.rmtree(m)
+    return len(writes)
 
 
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--repo",
                     default=os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "../..")))
-    ap.add_argument("--quick", action="store_true", help="fewer faults per write, for CI")
+    ap.add_argument("--quick", action="store_true",
+                    help="for CI: a cut and an error half way through each write, no path that writes as another does")
     ap.add_argument("--jobs", type=int, default=os.cpu_count())
     ap.add_argument("--out", default="")
     ap.add_argument("--only", default="")
     a = ap.parse_args()
+    app = build_app(a.repo) if not a.only or "app-update".startswith(a.only[:4]) or a.only[:3] == "gel" else ""
     work = tempfile.mkdtemp(prefix="fuzz-", dir=os.environ.get("FUZZ_WORK", "/tmp"))
-    ctx = Ctx(a.repo, work)
-    starts = build_starts(ctx, work)
-    for d, out, what in starts:
+    ctx_args = (a.repo, work, app)
+    starts = build_starts(Ctx(*ctx_args))
+    for _, out, what in starts:
         print(f"start: {what}: boots {out}")
-    cases = []
-    for d, out, what in starts:
-        for op in available(out):
-            if a.only and not opname(op).startswith(a.only):
-                continue
-            if a.quick and not quick_op(op):
-                continue
-            # count the writes of a clean run first
-            m = tempfile.mkdtemp(dir=work, prefix="count-")
-            snapshot(d, m)
-            f = Fault()
-            do_op(ctx, m, op, f)
-            shutil.rmtree(m)
-            cases.append((a.repo, work, d, out, op, "none", 0, 0.0))
-            for k in range(1, f.step + 1):
-                for mode, frac in (QUICK if a.quick else FAULTS):
-                    cases.append((a.repo, work, d, out, op, mode, k, frac))
-    print(f"{len(cases)} cases")
+    runs = [(d, what, op) for d, out, what in starts for op in available(out)
+            if opname(op).startswith(a.only) and (not a.quick or quick_op(op))]
     from multiprocessing import Pool
     results = []
     with Pool(a.jobs) as pool:
+        steps = pool.map(count_writes, [(ctx_args, d, op) for d, _, op in runs], chunksize=1)
+        cases = [(ctx_args, d, what, op, mode, k, frac) for (d, what, op), n in zip(runs, steps)
+                 for k in range(n + 1) for mode, frac in ([("none", 0.0)] if k == 0 else QUICK if a.quick else FAULTS)]
+        print(f"{len(cases)} cases")
         for i, r in enumerate(pool.imap_unordered(one_case, cases, chunksize=4)):
             results.append(r)
             if i % 500 == 0:
@@ -861,7 +705,8 @@ def summary(results):
     for r in results:
         if r["verdict"] != "ok":
             hit = re.sub(r"\d{6,}", "N", r["hit"] or "-")
-            key = (r["verdict"], r["op"], r["outcome"], r["why"], hit if r["mode"] != "none" else "(no fault)")
+            key = (r["verdict"], r["op"], r["outcome"], "; ".join(r["wrong"]) or r["why"],
+                   hit if r["mode"] != "none" else "(no fault)")
             groups[key].append(r)
     for key, rs in sorted(groups.items(), key=lambda kv: (kv[0][0], kv[0][1])):
         v, op, out, why, hit = key
@@ -870,10 +715,11 @@ def summary(results):
         print(f"{v:11} {op:38} {out:14} {why}  | at: {hit} | {len(rs)}x {modes} from {starts}")
         rt = rs[0].get("retry")
         if rt:
-            print(f"{'':11} retry: {rt['op']} -> {rt['outcome']} ({rt['why']}) {rt['msg'][-120:]!r}")
+            print(f"{'':11} retry: {rt['op']} -> {rt['outcome']} ({'; '.join(rt['wrong']) or rt['why']})"
+                  f" {rt['msg'][-120:]!r}")
 
 
 if __name__ == "__main__":
-    if len(sys.argv) > 2 and sys.argv[1] == "shim":
+    if IS_SHIM:
         sys.exit(shim(sys.argv[2], sys.argv[3:]))
     sys.exit(main())
