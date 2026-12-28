@@ -39,7 +39,7 @@ then open <http://127.0.0.1:8858/design/demo/>. Nothing is installed and nothing
 | `live.js` | the loop: fills the screen's hooks every frame, draws the charts, handles the buttons, the curtain and the gestures |
 | `qr.js` | the QR code of the curtain's Network pane |
 | `cal.js` | the settings' Calibration section: each range's values with the factory's points and the user's measurements, the popup that measures one, power's steps, the export |
-| `caldata.js` | the factory calibration it shows: the points of the files in `src/kernel/sunxi/caldata` (made by the snippet below) |
+| `caldata.js` | the factory calibration it shows: the points of the files in `src/app/hal/caldata` (made by the snippet below) |
 | `usens.js` | the user's sensors: their pages, the curve, a point's popup |
 | `helpdraw.js` | Help's circuits for current and power |
 | `files.js` | the USB stick's files: the list, its order, a file's menu |
@@ -77,7 +77,7 @@ is rounded, which places it has and what its specification is come from the meas
 
 ## The calibration data
 
-`demo/caldata.js` holds the points of `src/kernel/sunxi/caldata/cali_*_*.cal` (records of 24 bytes: u32 function, u32
+`demo/caldata.js` holds the points of `src/app/hal/caldata/cali_*_*.cal` (records of 24 bytes: u32 function, u32
 range, f64 count, f64 reference, little-endian). From the repository's root
 
 ```sh
@@ -85,7 +85,7 @@ python3 - <<'EOF'
 import glob, json, os, re, struct
 out = {}
 numbers = lambda p: re.findall(r"\d+", os.path.basename(p))
-for p in sorted(glob.glob("src/kernel/sunxi/caldata/cali_*_*.cal"), key=lambda p: [int(x) for x in numbers(p)]):
+for p in sorted(glob.glob("src/app/hal/caldata/cali_*_*.cal"), key=lambda p: [int(x) for x in numbers(p)]):
     f, r = numbers(p)
     b = open(p, "rb").read()
     points = (struct.unpack_from("<IIdd", b, o)[2:] for o in range(0, len(b) - 23, 24))

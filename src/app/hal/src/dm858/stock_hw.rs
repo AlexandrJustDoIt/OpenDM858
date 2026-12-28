@@ -2019,7 +2019,7 @@ mod tests {
 
     /// The calibration files of the unit, kept in the repo.
     fn cal_fixture(func: u8, range: u8) -> Vec<CalPoint> {
-        let path = format!("{}/../../kernel/sunxi/caldata/cali_{func}_{range}.cal", env!("CARGO_MANIFEST_DIR"));
+        let path = format!("{}/caldata/cali_{func}_{range}.cal", env!("CARGO_MANIFEST_DIR"));
         parse_cal_points(&std::fs::read(path).unwrap(), func, range).unwrap()
     }
 
@@ -2160,7 +2160,7 @@ mod tests {
         let mut dbg = String::new();
         let (v, ol) = decode_points(cfg(WireFunction::Ohm2, 0), top.adc, &pts, "fixture", &mut dbg).unwrap();
         assert!((v - 100.0).abs() < 1e-9 && !ol, "the 100 ohm point reads 100 ohm: {v}");
-        let file = std::fs::read(format!("{}/../../kernel/sunxi/caldata/cali_4_0.cal", env!("CARGO_MANIFEST_DIR")));
+        let file = std::fs::read(format!("{}/caldata/cali_4_0.cal", env!("CARGO_MANIFEST_DIR")));
         assert!(parse_cal_points(&file.unwrap(), 4, 1).is_none(), "the file holds range 0 only");
         assert_eq!(cal_id(&pts), cal_id(&cal_fixture(4, 0)), "an id is the same for the same points");
         assert_ne!(cal_id(&pts), cal_id(&cal_fixture(4, 1)));

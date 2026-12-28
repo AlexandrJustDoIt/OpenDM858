@@ -1,0 +1,743 @@
+// SPDX-License-Identifier: (GPL-2.0+ OR MIT)
+/*
+ * Copyright (C) 2026 Julian Decker
+ *
+ * Rigol DM858 device tree (Allwinner A40i-H / R40, sun8i), on top of the SoC's sun8i-r40.dtsi.
+ *
+ * The evidence is the stock system: its device tree, its kernel log, its debugfs and registers, read on a running
+ * meter. docs/dm858-kernel.md lists what is on the board, where, and what shows it; the comments here give
+ * the reason for each value.
+ *
+ * Three parts have no driver of their own, as the program drives them: the HY3131 behind spidev (SPI3), the relays'
+ * shift register (a 74HC595 on PE8, PE9 and PE10) through the GPIOs' sysfs, and the beeper (PWM channel 6) through
+ * the PWM's.
+ *
+ * The root node holds the board and, under soc, the blocks of the R40 that its own file does not describe; the
+ * board's part of every other block follows, sorted by label.
+ */
+
+/dts-v1/;
+
+#include "sun8i-r40.dtsi"
+#include "sun8i-r40-cpu-opp.dtsi"
+
+#include <dt-bindings/gpio/gpio.h>
+
+/ {
+	model = "Rigol DM858";
+	compatible = "rigol,dm858", "allwinner,sun8i-r40";
+
+	aliases {
+		ethernet0 = &emac;
+		/* The eMMC is mmcblk0, as on the stock system. */
+		mmc0 = &mmc2;
+		/*
+		 * The RX8010 keeps the time while the meter is off (the stock reads its boot time from it), so it is
+		 * the system clock's RTC: the kernel sets the time from it at boot and writes it back every 11
+		 * minutes while chrony keeps the time synced. The SoC's own RTC, on its 32.768 kHz crystal, is rtc1.
+		 */
+		rtc0 = &rx8010;
+		rtc1 = &rtc;
+		serial0 = &uart0;
+		/* The front panel's MCU is on ttyS3, as on the stock system. */
+		serial3 = &uart3;
+	};
+
+	/*
+	 * PWM channel 0 on PB2 at 25 kHz (the stock's lcd_pwm_ch, freq and pol). The stock's tree has an empty
+	 * lcd_bl_en: no line of its own switches the backlight. It goes dark near full duty: 98 % lights it, 99.9 % and
+	 * 100 % do not, so the top level (always 100 % in pwm-backlight) is dark and the program stops below it
+	 * (src/app/hal/src/dm858/brightness.rs).
+	 */
+	backlight: backlight {
+		compatible = "pwm-backlight";
+		pwms = <&pwm 0 40000 0>;
+		brightness-levels = <0 10 20 30 40 50 60 70 80 90 100>;
+		default-brightness-level = <7>;
+	};
+
+	chosen {
+		/* The debug console. */
+		stdout-path = "serial0:115200n8";
+		bootargs = "console=ttyS0,115200n8 console=tty0 earlycon=uart8250,mmio32,0x01c28000 loglevel=3 rdinit=/init panic=10";
+		/*
+		 * The initramfs: at U-Boot's standard ramdisk address (src/install/layout.env).
+		 * The installed boots pass the kernel no initrd of their own (the stock loader's boota
+		 * passes only its own BSP tree, and the DTB appended to the zImage wins over what a
+		 * loader passes in r2), so mkbootimg.py writes the archive's exact range here, in the copy it
+		 * appends; on FEL boots U-Boot writes it. The empty range here means "not packed": a
+		 * kernel booted with this DTB as it is gets no initramfs, rather than one with garbage
+		 * after it.
+		 */
+		linux,initrd-start = <0x43400000>;
+		linux,initrd-end = <0x43400000>;
+	};
+
+	/*
+	 * Cores 1 to 3. Mainline leaves them to U-Boot's PSCI, which is there only when U-Boot proper starts the kernel
+	 * in non-secure mode. Here the kernel starts in secure mode on both paths (the SPL's falcon boot never runs
+	 * U-Boot proper, and U-Boot proper sets bootm_boot_mode to sec), so it powers the cores up itself
+	 * (patches/0013-smp-r40.patch).
+	 */
+	cpus {
+		enable-method = "allwinner,sun8i-r40";
+	};
+
+	/* 2 GiB of DDR3 at 480 MHz: four Samsung K4B4G0846E of 512 MiB. Only U-Boot proper would add this by itself. */
+	memory@40000000 {
+		device_type = "memory";
+		reg = <0x40000000 0x80000000>;
+	};
+
+	/*
+	 * `reboot efex` leaves this word in one of the SoC RTC's registers, which keep it over a restart; the stock's
+	 * boot0 finds it there and goes to FEL. A plain restart writes nothing.
+	 */
+	reboot-mode {
+		compatible = "nvmem-reboot-mode";
+		nvmem-cells = <&reboot_word>;
+		nvmem-cell-names = "reboot-mode";
+		mode-efex = <0x5aa5a55a>;
+		mode-fel = <0x5aa5a55a>;
+	};
+
+	soc {
+		/*
+		 * The network: the A10's EMAC with a 100 Mbit/s PHY on MII. It needs the SRAM A3-A4 (&syscon). No DMA: the
+		 * FIFO's own DMA modes do not work with the R40's DMA controller, and the CPU's copy already reaches the
+		 * line rate (docs/components/DMA.md).
+		 */
+		emac: ethernet@1c0b000 {
+			compatible = "allwinner,sun4i-a10-emac";
+			reg = <0x01c0b000 0x1000>;
+			interrupts = <GIC_SPI 55 IRQ_TYPE_LEVEL_HIGH>;
+			clocks = <&ccu CLK_BUS_EMAC>;
+			resets = <&ccu RST_BUS_EMAC>;
+			pinctrl-names = "default";
+			pinctrl-0 = <&emac_ph_pins>;
+			phy-handle = <&phy0>;
+			allwinner,sram = <&emac_sram 1>;
+		};
+
+		mdio: mdio@1c0b080 {
+			compatible = "allwinner,sun4i-a10-mdio";
+			reg = <0x01c0b080 0x14>;
+			#address-cells = <1>;
+			#size-cells = <0>;
+
+			/*
+			 * A Motorcomm YT8512B. Named by its ID, as the kernel looks for it before the EMAC is out of
+			 * reset, when every read gives 0.
+			 */
+			phy0: ethernet-phy@0 {
+				compatible = "ethernet-phy-id0000.0128", "ethernet-phy-ieee802.3-c22";
+				reg = <0>;
+				reset-gpios = <&pio 7 13 GPIO_ACTIVE_LOW>; /* PH13, the stock's phy-rst */
+				reset-assert-us = <50000>;
+				reset-deassert-us = <150000>;
+			};
+		};
+
+		pwm: pwm@1c23400 {
+			compatible = "allwinner,sun8i-r40-pwm";
+			reg = <0x01c23400 0x400>;
+			clocks = <&osc24M>;
+			pinctrl-names = "default";
+			pinctrl-0 = <&pwm0_pin>, <&pwm6_pin>;
+			#pwm-cells = <3>;
+		};
+
+		/* Where the kernel starts cores 1 to 3 (the cpus node above). */
+		cpuconfig@1c25c00 {
+			compatible = "allwinner,sun8i-r40-cpuconfig";
+			reg = <0x01c25c00 0x400>;
+		};
+
+		/*
+		 * The display: DE2 (mixer 0), TCON-TOP, this TCON-LCD, the DSI and its D-PHY, and the panel under &dsi. The
+		 * blocks are the A64's and the A83T's (docs/dm858-display.md).
+		 */
+		tcon_lcd0: lcd-controller@1c71000 {
+			compatible = "allwinner,sun8i-r40-tcon-lcd";
+			reg = <0x01c71000 0x1000>;
+			interrupts = <GIC_SPI 51 IRQ_TYPE_LEVEL_HIGH>;
+			clocks = <&ccu CLK_BUS_TCON_LCD0>, <&ccu CLK_TCON_LCD0>;
+			clock-names = "ahb", "tcon-ch0";
+			clock-output-names = "tcon-data-clock";
+			#clock-cells = <0>;
+			resets = <&ccu RST_BUS_TCON_LCD0>;
+			reset-names = "lcd";
+
+			ports {
+				#address-cells = <1>;
+				#size-cells = <0>;
+
+				tcon_lcd0_in: port@0 {
+					#address-cells = <1>;
+					#size-cells = <0>;
+					reg = <0>;
+
+					tcon_lcd0_in_tcon_top_mixer0: endpoint@0 {
+						reg = <0>;
+						remote-endpoint = <&tcon_top_mixer0_out_tcon_lcd0>;
+					};
+
+					tcon_lcd0_in_tcon_top_mixer1: endpoint@1 {
+						reg = <1>;
+						remote-endpoint = <&tcon_top_mixer1_out_tcon_lcd0>;
+					};
+				};
+
+				tcon_lcd0_out: port@1 {
+					#address-cells = <1>;
+					#size-cells = <0>;
+					reg = <1>;
+
+					tcon_lcd0_out_dsi: endpoint@1 {
+						reg = <1>;
+						remote-endpoint = <&dsi_in_tcon_lcd0>;
+					};
+				};
+			};
+		};
+
+		dsi: dsi@1ca0000 {
+			compatible = "allwinner,sun8i-r40-mipi-dsi";
+			reg = <0x01ca0000 0x1000>;
+			interrupts = <GIC_SPI 57 IRQ_TYPE_LEVEL_HIGH>;
+			clocks = <&ccu CLK_BUS_MIPI_DSI>, <&tcon_top CLK_TCON_TOP_DSI>;
+			clock-names = "bus", "mod";
+			resets = <&ccu RST_BUS_MIPI_DSI>;
+			phys = <&dphy>;
+			phy-names = "dphy";
+			#address-cells = <1>;
+			#size-cells = <0>;
+
+			port {
+				dsi_in_tcon_lcd0: endpoint {
+					remote-endpoint = <&tcon_lcd0_out_dsi>;
+				};
+			};
+		};
+
+		dphy: d-phy@1ca1000 {
+			compatible = "allwinner,sun50i-a64-mipi-dphy",
+				     "allwinner,sun6i-a31-mipi-dphy";
+			reg = <0x01ca1000 0x1000>;
+			interrupts = <GIC_SPI 57 IRQ_TYPE_LEVEL_HIGH>;
+			clocks = <&ccu CLK_BUS_MIPI_DSI>, <&ccu CLK_DSI_DPHY>;
+			clock-names = "bus", "mod";
+			resets = <&ccu RST_BUS_MIPI_DSI>;
+			#phy-cells = <0>;
+		};
+	};
+
+	timer {
+		/*
+		 * The stock loader does not set CNTFRQ, as its own kernel takes the timer's frequency from its own
+		 * device tree; without one the timer does not start, and the boot stops there.
+		 */
+		clock-frequency = <24000000>;
+		/*
+		 * Nothing sets each core's virtual counter offset (CNTVOFF) either: no firmware stays resident, and cores
+		 * 1 to 3 start straight into the kernel. With this the kernel counts on the physical timer, the same on
+		 * every core (and the vDSO, which reads the virtual counter, steps aside).
+		 */
+		arm,cpu-registers-not-fw-configured;
+	};
+};
+
+/*
+ * The display's clocks, as the stock runs them. The TCON-LCD runs from pll-mipi (register 0x110 = 0x84000000), which
+ * leaves pll-video0 at 297 MHz for the D-PHY (half of it) and for TCON-TOP; from pll-video0, where the reset puts it,
+ * its 408 MHz would retune that PLL. patches/0002-clk-r40-tcon-lcd-parent.patch keeps the parent set here. The DE2
+ * runs from pll-de at 297 MHz (register 0x104 = 0x81000000), the one rate the R40's mixers work at by mainline's
+ * driver. 21 is pll-mipi and 22 is pll-de: the PLLs have numbers only in the clock driver (ccu-sun8i-r40.h).
+ */
+&ccu {
+	assigned-clocks = <&ccu CLK_TCON_LCD0>, <&ccu CLK_DE>;
+	assigned-clock-parents = <&ccu 21>, <&ccu 22>;
+};
+
+&cpu0 {
+	cpu-supply = <&reg_dcdc2>;
+};
+
+/*
+ * The voltages of the stock DVFS table this chip uses, 20-40 mV above
+ * mainline's (which are the stock firmware's other table). The stock device
+ * tree carries two tables, "dvfs_table" (720 MHz 1.00 V ... 1200 MHz 1.30 V)
+ * and "dvfs_table1" (1.04 V ... 1.32 V), and the BSP uses one of them. Its
+ * boot settings start the CPU at 1008 MHz and 1.10 V; on the running stock
+ * system the rail read 1.32 V, a value only dvfs_table1 has.
+ */
+&cpu0_opp_table {
+	opp-720000000 {
+		opp-microvolt = <1040000 1040000 1320000>;
+	};
+
+	opp-912000000 {
+		opp-microvolt = <1140000 1140000 1320000>;
+	};
+
+	opp-1008000000 {
+		opp-microvolt = <1180000 1180000 1320000>;
+	};
+
+	opp-1104000000 {
+		opp-microvolt = <1260000 1260000 1320000>;
+	};
+
+	opp-1200000000 {
+		opp-microvolt = <1320000 1320000 1320000>;
+	};
+};
+
+&de {
+	status = "okay";
+};
+
+/* A 7 inch 1024x600 panel on a Jadard JD9365: its driver sends the stock loader's setup, with the stock's timings. */
+&dsi {
+	panel@0 {
+		compatible = "rigol,jd9365-lt070";
+		reg = <0>;
+		/* the panel switches the backlight with itself: lit once it shows the video, dark when blanked */
+		backlight = <&backlight>;
+	};
+};
+
+/*
+ * USB: the meter's port (a stick with files, a network adapter) is on ehci1 and ohci1. The stock has the second pair
+ * on too. The port's power is not switched, so the PHY has no supply here.
+ */
+&ehci1 {
+	status = "okay";
+};
+
+&ehci2 {
+	status = "okay";
+};
+
+/*
+ * The PMIC, an AXP221s. Its rails, below, have the voltages of the running stock system (its /sys/class/regulator) and
+ * are always on, as most of what they feed has no driver here. Which rail feeds the HY3131 is not known; its supply is
+ * on while PE5 is high (the pio's analog-power-hog).
+ */
+&i2c0 {
+	status = "okay";
+
+	axp22x: pmic@34 {
+		compatible = "x-powers,axp221";
+		reg = <0x34>;
+		interrupt-parent = <&nmi_intc>;
+		interrupts = <0 IRQ_TYPE_LEVEL_LOW>;
+	};
+};
+
+#include "axp22x.dtsi"
+
+/* The real-time clock: an Epson RX8010 (the stock's node: rigol,rtc-rx8010). */
+&i2c2 {
+	status = "okay";
+
+	rx8010: rtc@32 {
+		compatible = "epson,rx8010";
+		reg = <0x32>;
+	};
+};
+
+/*
+ * The touch controller: a FocalTech FT5422 (the stock's node: focaltech,fts), known by its chip id alone
+ * (patches/0012-touch-ft5422.patch).
+ */
+&i2c3 {
+	status = "okay";
+
+	touchscreen@38 {
+		compatible = "focaltech,ft5422";
+		reg = <0x38>;
+		interrupt-parent = <&pio>;
+		interrupts = <8 15 IRQ_TYPE_EDGE_FALLING>; /* PI15 */
+		reset-gpios = <&pio 1 12 GPIO_ACTIVE_LOW>; /* PB12 */
+		touchscreen-size-x = <1024>;
+		touchscreen-size-y = <600>;
+	};
+};
+
+/*
+ * A TI TMP275 at 0x48 beside the input jacks, the thermocouples' cold junction, on the stock's 200 kHz. The program
+ * reads it through i2c-dev, as the stock's does (src/app/hal/src/dm858/tmp275.rs), and finds the bus by this
+ * controller; no kernel driver binds the chip.
+ */
+&i2c4 {
+	clock-frequency = <200000>;
+	status = "okay";
+};
+
+/* The eMMC (docs/dm858-storage.md). DCDC1 feeds its core and its signals, by the stock's device tree. */
+&mmc2 {
+	vmmc-supply = <&reg_dcdc1>;
+	vqmmc-supply = <&reg_dcdc1>;
+	bus-width = <8>;
+	non-removable;
+	status = "okay";
+};
+
+&ohci1 {
+	status = "okay";
+};
+
+&ohci2 {
+	status = "okay";
+};
+
+/* The banks' supplies are not named: their rails are always on. */
+&pio {
+	/*
+	 * The front end's supply, the stock's analog_power (its ordinary_io_ctl.ko): without it the HY3131 does not
+	 * answer. It moves no relay.
+	 */
+	analog-power-hog {
+		gpio-hog;
+		gpios = <4 5 GPIO_ACTIVE_HIGH>; /* PE5 */
+		output-high;
+		line-name = "analog-power";
+	};
+
+	/*
+	 * The panel's control lines: the stock's lcd_gpio_0, lcd_gpio_1 and lcd_switch, which it drives high and leaves
+	 * there. They hold the panel powered and out of reset, and its driver switches none of them.
+	 */
+	lcd-pa16-hog {
+		gpio-hog;
+		gpios = <0 16 GPIO_ACTIVE_HIGH>; /* PA16 */
+		output-high;
+		line-name = "lcd-pa16";
+	};
+
+	lcd-pa17-hog {
+		gpio-hog;
+		gpios = <0 17 GPIO_ACTIVE_HIGH>; /* PA17 */
+		output-high;
+		line-name = "lcd-pa17";
+	};
+
+	lcd-switch-hog {
+		gpio-hog;
+		gpios = <8 5 GPIO_ACTIVE_HIGH>; /* PI5 */
+		output-high;
+		line-name = "lcd-switch";
+	};
+
+	/* The EMAC's MII. PH27 is not among them: the stock has it on another function. */
+	emac_ph_pins: emac-ph-pins {
+		pins = "PH8", "PH9", "PH10", "PH11",
+		       "PH14", "PH15", "PH16", "PH17",
+		       "PH18", "PH19", "PH20", "PH21",
+		       "PH22", "PH23", "PH24", "PH25",
+		       "PH26";
+		function = "emac";
+	};
+
+	/* The backlight. */
+	pwm0_pin: pwm0-pin {
+		pins = "PB2";
+		function = "pwm";
+	};
+
+	/* The beeper. */
+	pwm6_pin: pwm6-pin {
+		pins = "PB9";
+		function = "pwm";
+	};
+
+	/* The HY3131's clock and MISO, at the pins' own 20 mA. */
+	spi3_pins: spi3-pins {
+		pins = "PA6", "PA8";
+		function = "spi3";
+	};
+
+	/*
+	 * Its MOSI at 10 mA: at 20 mA the HY3131 now and then takes a write's last bit as 0 (57 to 76 in
+	 * 40 000 writes ending in a 1); at 10 mA none or one (docs/components/SPI.md).
+	 */
+	spi3_mosi_pin: spi3-mosi-pin {
+		pins = "PA7";
+		function = "spi3";
+		drive-strength = <10>;
+	};
+
+	spi3_cs0_pin: spi3-cs0-pin {
+		pins = "PA5";
+		function = "spi3";
+	};
+
+	uart3_ph_pins: uart3-ph-pins {
+		pins = "PH0", "PH1";
+		function = "uart3";
+	};
+};
+
+&reg_aldo2 {
+	regulator-name = "vcc-1v8";
+	regulator-min-microvolt = <1800000>;
+	regulator-max-microvolt = <1800000>;
+	regulator-always-on;
+};
+
+&reg_aldo3 {
+	regulator-name = "avcc-3v0";
+	regulator-min-microvolt = <3000000>;
+	regulator-max-microvolt = <3000000>;
+	regulator-always-on;
+};
+
+&reg_dcdc1 {
+	regulator-name = "vcc-3v3";
+	regulator-min-microvolt = <3300000>;
+	regulator-max-microvolt = <3300000>;
+	regulator-always-on;
+};
+
+/*
+ * The CPU rail follows the CPU clock (cpufreq-dt, the speeds of &cpu0_opp_table). The range is the stock DVFS table's.
+ *
+ * DCDC2's slope control is off (PMIC register 0x27 reads 0x04 on the unit;
+ * AXP221 datasheet rev 1.2, REG 27H: bit 2 set = DC-DC2 VRC off), so the rail
+ * steps to a new voltage as fast as the converter settles. The driver adds no
+ * wait of its own, so after each rise the kernel waits as long as the largest
+ * step (1.04 to 1.32 V) takes at the datasheet's 1.6 mV/us, 175 us, before
+ * the faster clock follows. (A regulator-ramp-delay would say the same, but
+ * the AXP driver can set a ramp only on the AXP209, and with one the rail
+ * fails to register.)
+ */
+&reg_dcdc2 {
+	regulator-name = "vdd-cpua";
+	regulator-min-microvolt = <1040000>;
+	regulator-max-microvolt = <1320000>;
+	regulator-settling-time-up-us = <175>;
+	regulator-always-on;
+};
+
+&reg_dcdc3 {
+	regulator-name = "vdd-sys";
+	regulator-min-microvolt = <1100000>;
+	regulator-max-microvolt = <1100000>;
+	regulator-always-on;
+};
+
+&reg_dcdc5 {
+	regulator-name = "vcc-dram";
+	regulator-min-microvolt = <1500000>;
+	regulator-max-microvolt = <1500000>;
+	regulator-always-on;
+};
+
+&reg_dldo1 {
+	regulator-name = "vcc-pg";
+	regulator-min-microvolt = <3300000>;
+	regulator-max-microvolt = <3300000>;
+	regulator-always-on;
+};
+
+&reg_dldo4 {
+	regulator-name = "vcc-pf";
+	regulator-min-microvolt = <3300000>;
+	regulator-max-microvolt = <3300000>;
+	regulator-always-on;
+};
+
+&reg_eldo2 {
+	regulator-name = "csi-dvdd";
+	regulator-min-microvolt = <3300000>;
+	regulator-max-microvolt = <3300000>;
+	regulator-always-on;
+};
+
+&rtc {
+	nvmem-layout {
+		compatible = "fixed-layout";
+		#address-cells = <1>;
+		#size-cells = <1>;
+
+		/* The third general purpose register, 0x01c20508, is the one the stock's boot0 reads. */
+		reboot_word: reboot-mode@8 {
+			reg = <0x8 0x4>;
+		};
+	};
+};
+
+/* The HY3131, the front end's converter, on the stock's 1 MHz and mode 0. */
+&spi3 {
+	pinctrl-names = "default";
+	pinctrl-0 = <&spi3_pins>, <&spi3_mosi_pin>, <&spi3_cs0_pin>;
+	status = "okay";
+
+	adc@0 {
+		compatible = "hycon,hy3131";
+		reg = <0>;
+		spi-max-frequency = <1000000>;
+	};
+};
+
+/* The EMAC's buffer: the SRAM A3-A4, which the EMAC claims before it uses it. */
+&syscon {
+	sram_a: sram@0 {
+		compatible = "mmio-sram";
+		reg = <0x00000000 0xc000>;
+		#address-cells = <1>;
+		#size-cells = <1>;
+		ranges = <0 0x00000000 0xc000>;
+
+		emac_sram: sram-section@8000 {
+			compatible = "allwinner,sun4i-a10-sram-a3-a4";
+			reg = <0x8000 0x4000>;
+		};
+	};
+};
+
+/*
+ * The panel's gamma correction, one cell 0x00RRGGBB per input level: gamma 2.2 on this panel with its colour
+ * enhancement off. In use: the panel's own white, the greys in its colour; the D65 and 7500 K tables beside it are
+ * measured too (docs/components/LCD.md). To switch, set IN_USE in src/kernel/panel/gamma.py and run
+ * gamma.py --write on this file.
+ */
+&tcon_lcd0 {
+	/* the gamma tables: src/kernel/panel/gamma.py --write, docs/components/LCD.md */
+	/* in use: the panel's own white */
+	allwinner,gamma-table = <
+		0x000000 0x000000 0x000000 0x000000 0x000000 0x010101 0x010101 0x020202
+		0x020202 0x030303 0x030303 0x040404 0x050504 0x050605 0x060706 0x070707
+		0x080808 0x090909 0x0a0a09 0x0b0b0a 0x0c0c0b 0x0d0d0c 0x0e0e0d 0x0f0f0e
+		0x101110 0x111211 0x121312 0x131413 0x141514 0x151615 0x161816 0x181917
+		0x191a18 0x1a1b19 0x1b1d1b 0x1c1e1c 0x1e1f1d 0x1f211e 0x202220 0x222321
+		0x232522 0x242624 0x262825 0x272926 0x292b28 0x2a2d29 0x2c2e2b 0x2d302c
+		0x2f322e 0x30332f 0x323531 0x343732 0x353934 0x373a36 0x393c37 0x3a3e39
+		0x3c403b 0x3e423d 0x40443e 0x414540 0x434742 0x454943 0x474b45 0x484d47
+		0x4a4f48 0x4c504a 0x4d524c 0x4f544e 0x51564f 0x535751 0x545953 0x565b54
+		0x585c56 0x595e58 0x5b6059 0x5c615b 0x5e635c 0x60645e 0x61665f 0x636861
+		0x646962 0x666b64 0x676c65 0x696e67 0x6a6f68 0x6b716a 0x6d726b 0x6e736c
+		0x70756e 0x71766f 0x727871 0x747972 0x757a73 0x777b75 0x787d76 0x797e77
+		0x7a7f79 0x7c807a 0x7d817b 0x7e827c 0x7f837d 0x80847f 0x818680 0x828781
+		0x838882 0x848983 0x868a84 0x878a85 0x888b86 0x898c87 0x898d88 0x8a8e89
+		0x8b8f8a 0x8c908a 0x8d918b 0x8e928c 0x8f928d 0x8f938e 0x90948f 0x919590
+		0x929691 0x939791 0x949892 0x959993 0x959994 0x969a95 0x979b96 0x989c97
+		0x999d97 0x9a9e98 0x9b9f99 0x9b9f9a 0x9ca09b 0x9da19c 0x9ea29c 0x9fa29d
+		0xa0a39e 0xa0a49f 0xa1a5a0 0xa2a5a0 0xa3a6a1 0xa3a7a2 0xa4a8a3 0xa5a8a3
+		0xa6a9a4 0xa6aaa5 0xa7aba6 0xa8aba6 0xa9aca7 0xa9ada8 0xaaaea9 0xabaea9
+		0xacafaa 0xacb0ab 0xadb1ab 0xaeb1ac 0xafb2ad 0xafb3ae 0xb0b3ae 0xb1b4af
+		0xb1b5b0 0xb2b5b1 0xb3b6b1 0xb3b7b2 0xb4b7b3 0xb5b8b3 0xb6b9b4 0xb6b9b5
+		0xb7bab6 0xb8bbb6 0xb8bbb7 0xb9bcb8 0xbabdb8 0xbabeb9 0xbbbeba 0xbcbfba
+		0xbdc0bb 0xbdc0bc 0xbec1bd 0xbfc2bd 0xbfc2be 0xc0c3bf 0xc1c4bf 0xc1c4c0
+		0xc2c5c1 0xc3c6c1 0xc3c6c2 0xc4c7c3 0xc5c7c4 0xc5c8c4 0xc6c9c5 0xc7c9c6
+		0xc7cac6 0xc8cbc7 0xc9cbc8 0xc9ccc8 0xcacdc9 0xcbcdca 0xccceca 0xcccfcb
+		0xcdcfcc 0xced0cc 0xced1cd 0xcfd1ce 0xd0d2ce 0xd0d3cf 0xd1d3d0 0xd2d4d0
+		0xd2d5d1 0xd3d5d2 0xd4d6d3 0xd4d6d3 0xd5d7d4 0xd6d8d5 0xd6d8d5 0xd7d9d6
+		0xd8dad7 0xd8dad7 0xd9dbd8 0xdadcd9 0xdadcd9 0xdbddda 0xdcdedb 0xdddedc
+		0xdddfdc 0xdee0dd 0xdfe1de 0xdfe1de 0xe0e2df 0xe1e3e0 0xe2e3e1 0xe2e4e1
+		0xe3e5e2 0xe4e6e3 0xe5e6e4 0xe5e7e5 0xe6e8e5 0xe7e9e6 0xe8e9e7 0xe9eae8
+		0xe9ebe9 0xeaecea 0xebecea 0xecedeb 0xedeeec 0xeeefed 0xeff0ee 0xf0f1ef
+		0xf1f3f0 0xf3f4f2 0xf4f5f3 0xf5f7f5 0xf7f8f7 0xf9f9f9 0xfbfcfb 0xffffff>;
+	/* 7500 K (D75: x 0.2990, y 0.3149):
+	allwinner,gamma-table = <
+		0x000000 0x000000 0x000000 0x000000 0x000000 0x010000 0x010101 0x020101
+		0x020101 0x030201 0x030202 0x040302 0x050302 0x050303 0x060403 0x070403
+		0x080504 0x090604 0x0a0605 0x0b0706 0x0c0806 0x0d0807 0x0e0907 0x0f0a08
+		0x100a08 0x110b09 0x120c0a 0x130d0a 0x140e0b 0x150f0c 0x160f0d 0x18100d
+		0x19110e 0x1a120f 0x1b130f 0x1c1410 0x1e1511 0x1f1512 0x201612 0x221713
+		0x231814 0x241915 0x261a15 0x271b16 0x291c17 0x2a1d18 0x2c1e19 0x2d1f19
+		0x2f201a 0x30211b 0x32221c 0x34231d 0x35251e 0x37261f 0x392720 0x3a2820
+		0x3c2921 0x3e2a22 0x402c23 0x412d24 0x432e25 0x452f26 0x473127 0x483228
+		0x4a3329 0x4c352a 0x4d362b 0x4f372c 0x51392d 0x533a2f 0x543b30 0x563d31
+		0x583e32 0x594033 0x5b4134 0x5c4235 0x5e4437 0x604538 0x614739 0x63483a
+		0x64493b 0x664b3c 0x674c3e 0x694e3f 0x6a4f40 0x6b5041 0x6d5242 0x6e5344
+		0x705445 0x715646 0x725747 0x745848 0x755a4a 0x775b4b 0x785c4c 0x795d4d
+		0x7a5f4e 0x7c6050 0x7d6151 0x7e6252 0x7f6453 0x806554 0x816655 0x826757
+		0x836858 0x846959 0x866b5a 0x876c5b 0x886d5c 0x896e5d 0x896f5e 0x8a705f
+		0x8b7161 0x8c7262 0x8d7463 0x8e7564 0x8f7665 0x8f7766 0x907867 0x917968
+		0x927a69 0x937b6a 0x947c6b 0x957d6c 0x957e6d 0x967f6e 0x97806f 0x988070
+		0x998171 0x9a8272 0x9b8373 0x9b8474 0x9c8474 0x9d8575 0x9e8676 0x9f8777
+		0xa08878 0xa08879 0xa1897a 0xa28a7b 0xa38a7b 0xa38b7c 0xa48c7d 0xa58d7e
+		0xa68d7f 0xa68e80 0xa78f80 0xa88f81 0xa99082 0xa99183 0xaa9183 0xab9284
+		0xac9385 0xac9385 0xad9486 0xae9587 0xaf9588 0xaf9688 0xb09789 0xb19789
+		0xb1988a 0xb2998b 0xb3998b 0xb39a8c 0xb49b8c 0xb59b8d 0xb69c8e 0xb69d8e
+		0xb79d8f 0xb89e90 0xb89f90 0xb99f91 0xbaa091 0xbaa092 0xbba192 0xbca193
+		0xbda294 0xbda394 0xbea395 0xbfa496 0xbfa496 0xc0a597 0xc1a597 0xc1a698
+		0xc2a799 0xc3a799 0xc3a89a 0xc4a89a 0xc5a99b 0xc5aa9b 0xc6aa9c 0xc7ab9d
+		0xc7ab9d 0xc8ac9e 0xc9ac9e 0xc9ad9f 0xcaaea0 0xcbaea0 0xccafa1 0xccafa1
+		0xcdb0a2 0xceb0a2 0xceb1a3 0xcfb1a3 0xd0b2a4 0xd0b2a4 0xd1b3a5 0xd2b3a5
+		0xd2b4a6 0xd3b4a6 0xd4b5a7 0xd4b6a7 0xd5b6a8 0xd6b7a8 0xd6b7a9 0xd7b8a9
+		0xd8b8aa 0xd8b9aa 0xd9b9ab 0xdabaab 0xdabaac 0xdbbbad 0xdcbbad 0xddbcae
+		0xddbcae 0xdebdaf 0xdfbdaf 0xdfbeb0 0xe0bfb0 0xe1bfb1 0xe2c0b1 0xe2c0b2
+		0xe3c1b2 0xe4c1b3 0xe5c2b3 0xe5c2b4 0xe6c3b4 0xe7c3b5 0xe8c4b5 0xe9c4b6
+		0xe9c5b6 0xeac5b7 0xebc6b7 0xecc6b8 0xedc7b8 0xeec7b9 0xefc8b9 0xf0c8ba
+		0xf1c9ba 0xf3c9ba 0xf4cabb 0xf5cabb 0xf7cbbc 0xf9cbbc 0xfbccbd 0xffccbd>;
+	*/
+	/* D65 (6500 K: x 0.3127, y 0.3290):
+	allwinner,gamma-table = <
+		0x000000 0x000000 0x000000 0x000000 0x000000 0x010000 0x010100 0x020101
+		0x020101 0x030201 0x030201 0x040202 0x050302 0x050302 0x060403 0x070403
+		0x080503 0x090504 0x0a0604 0x0b0704 0x0c0705 0x0d0806 0x0e0806 0x0f0907
+		0x100a07 0x110b08 0x120b08 0x130c09 0x140d09 0x150e0a 0x160e0a 0x180f0b
+		0x19100c 0x1a110c 0x1b120d 0x1c130e 0x1e130e 0x1f140f 0x201510 0x221610
+		0x231711 0x241812 0x261912 0x271a13 0x291b14 0x2a1b14 0x2c1c15 0x2d1d16
+		0x2f1e16 0x301f17 0x322018 0x342119 0x352219 0x37241a 0x39251b 0x3a261c
+		0x3c271c 0x3e281d 0x40291e 0x412a1f 0x432b20 0x452d20 0x472e21 0x482f22
+		0x4a3023 0x4c3124 0x4d3325 0x4f3426 0x513526 0x533727 0x543828 0x563929
+		0x583b2a 0x593c2b 0x5b3d2c 0x5c3f2d 0x5e402e 0x60412f 0x614330 0x634431
+		0x644532 0x664733 0x674834 0x694935 0x6a4b36 0x6b4c37 0x6d4d38 0x6e4f39
+		0x70503a 0x71513b 0x72533d 0x74543e 0x75553f 0x775740 0x785841 0x795942
+		0x7a5a43 0x7c5c44 0x7d5d45 0x7e5e46 0x7f5f47 0x806048 0x81624a 0x82634b
+		0x83644c 0x84654d 0x86664e 0x87674f 0x886850 0x896a51 0x896b52 0x8a6c53
+		0x8b6d54 0x8c6e55 0x8d6f56 0x8e7057 0x8f7158 0x8f7259 0x90735a 0x91745b
+		0x92755c 0x93765d 0x94775e 0x95785f 0x957960 0x967a61 0x977b62 0x987c63
+		0x997d64 0x9a7e65 0x9b7f66 0x9b8067 0x9c8168 0x9d8169 0x9e826a 0x9f836a
+		0xa0846b 0xa0846c 0xa1856d 0xa2866e 0xa3876f 0xa38870 0xa48871 0xa58971
+		0xa68a72 0xa68a73 0xa78b74 0xa88c75 0xa98c76 0xa98d77 0xaa8e77 0xab8e78
+		0xac8f79 0xac907a 0xad907a 0xae917b 0xaf927c 0xaf927d 0xb0937d 0xb1937e
+		0xb1947f 0xb29580 0xb39580 0xb39681 0xb49782 0xb59782 0xb69883 0xb69984
+		0xb79984 0xb89a85 0xb89b86 0xb99b86 0xba9c87 0xba9c88 0xbb9d88 0xbc9e89
+		0xbd9e89 0xbd9f8a 0xbea08a 0xbfa08b 0xbfa18b 0xc0a18c 0xc1a28c 0xc1a28d
+		0xc2a38e 0xc3a38e 0xc3a48f 0xc4a48f 0xc5a590 0xc5a690 0xc6a691 0xc7a791
+		0xc7a792 0xc8a892 0xc9a893 0xc9a993 0xcaa994 0xcbaa95 0xccab95 0xccab96
+		0xcdac96 0xceac97 0xcead97 0xcfad98 0xd0ae98 0xd0ae99 0xd1af99 0xd2b09a
+		0xd2b09b 0xd3b19b 0xd4b19c 0xd4b29c 0xd5b29d 0xd6b39d 0xd6b39e 0xd7b49e
+		0xd8b49f 0xd8b59f 0xd9b5a0 0xdab6a0 0xdab6a1 0xdbb7a1 0xdcb7a2 0xddb8a2
+		0xddb8a3 0xdeb9a3 0xdfb9a3 0xdfbaa4 0xe0baa4 0xe1bba5 0xe2bba5 0xe2bca6
+		0xe3bca6 0xe4bda7 0xe5bda7 0xe5bea8 0xe6bea8 0xe7bfa9 0xe8bfa9 0xe9c0aa
+		0xe9c0aa 0xeac1ab 0xebc1ab 0xecc2ab 0xedc2ac 0xeec3ac 0xefc3ad 0xf0c4ad
+		0xf1c4ae 0xf3c5ae 0xf4c5af 0xf5c6af 0xf7c6b0 0xf9c7b0 0xfbc7b1 0xffc7b1>;
+	*/
+	/* end of the gamma tables */
+};
+
+&tcon_top {
+	status = "okay";
+};
+
+&tcon_top_mixer0_out_tcon_lcd0 {
+	remote-endpoint = <&tcon_lcd0_in_tcon_top_mixer0>;
+};
+
+&tcon_top_mixer1_out_tcon_lcd0 {
+	remote-endpoint = <&tcon_lcd0_in_tcon_top_mixer1>;
+};
+
+/* The debug console. */
+&uart0 {
+	pinctrl-names = "default";
+	pinctrl-0 = <&uart0_pb_pins>;
+	status = "okay";
+};
+
+/* The front panel's MCU. */
+&uart3 {
+	pinctrl-names = "default";
+	pinctrl-0 = <&uart3_ph_pins>;
+	status = "okay";
+};
+
+&usbphy {
+	status = "okay";
+};

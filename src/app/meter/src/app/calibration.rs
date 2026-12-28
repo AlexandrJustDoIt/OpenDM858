@@ -1628,7 +1628,7 @@ pub(crate) mod tests {
 
     /// The repository's copy of a unit's files stands in for the meter's.
     pub(crate) fn with_files() {
-        hal::set_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../../kernel/sunxi/caldata"));
+        hal::set_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../hal/caldata"));
     }
 
     #[test]
@@ -1782,7 +1782,7 @@ pub(crate) mod tests {
         assert!(dir.join("cali_0_0.cal").is_file() && dir.join("cali_8_0.cal").is_file(), "the factory's files");
         assert_eq!(
             std::fs::read(dir.join("cali_0_0.cal")).unwrap(),
-            std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/../../kernel/sunxi/caldata/cali_0_0.cal")).unwrap(),
+            std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/../hal/caldata/cali_0_0.cal")).unwrap(),
             "as they are"
         );
         let text = std::fs::read_to_string(dir.join("calibration.txt")).unwrap();

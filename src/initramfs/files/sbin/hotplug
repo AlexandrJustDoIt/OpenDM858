@@ -1,0 +1,8 @@
+#!/bin/sh
+# Copyright (C) 2026 Julian Decker
+# SPDX-License-Identifier: GPL-2.0-or-later
+# hotplug: the kernel's uevent helper (rcS sets it): loads the module of an adapter that is plugged in later.
+if [ -n "$MODALIAS" ]; then
+    modprobe -q "$MODALIAS" 2>/dev/null
+fi
+exit 0

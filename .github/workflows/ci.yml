@@ -61,7 +61,7 @@ jobs:
           if-no-files-found: ignore
       - name: The meter for the DM858 (ARMv7)
         # ring (the updates' TLS crypto) compiles a little C for the target with the ARM GCC (.cargo/config.toml),
-        # which needs the ARM C library's headers too (src/kernel/sunxi/setup-host.sh installs the same two)
+        # which needs the ARM C library's headers too (src/setup-host.sh installs the same two)
         run: |
           sudo apt-get update -q
           sudo apt-get install -y --no-install-recommends gcc-arm-linux-gnueabihf libc6-dev-armhf-cross
@@ -73,19 +73,20 @@ jobs:
       - uses: actions/checkout@v7
       - name: Shell syntax
         run: |
-          for f in src/kernel/sunxi/*.sh src/kernel/sunxi/uboot/*.sh; do sh -n "$f" || exit 1; done
-          bash -n src/kernel/sunxi/gel/do_extract.sh
+          for f in src/*.sh src/*/*.sh src/initramfs/files/etc/init.d/rcS src/initramfs/files/etc/udhcpc.script \
+            src/initramfs/files/sbin/*; do sh -n "$f" || exit 1; done
+          bash -n src/install/do_extract.sh
       - name: The boot layout, the image packer and the falcon address check
         run: |
-          sh src/kernel/sunxi/check-layout.sh
-          python3 -m py_compile src/kernel/sunxi/mkbootimg.py src/kernel/sunxi/build-gel.py
-          python3 -m unittest src/kernel/sunxi/test_mkbootimg.py
-          cc -Wall -Werror -o /tmp/test-falcon src/kernel/sunxi/uboot/test-falcon.c && /tmp/test-falcon
+          sh src/install/check-layout.sh
+          python3 -m py_compile src/install/mkbootimg.py src/install/build-gel.py
+          python3 -m unittest src/install/test_mkbootimg.py
+          cc -Wall -Werror -o /tmp/test-falcon src/uboot/test-falcon.c && /tmp/test-falcon
       - name: The boot choice and the installs on fake disks (emmc-install.sh, the GEL install, build-gel.py)
-        run: sh src/kernel/sunxi/test-boot-choice.sh
-      - name: Restarts and power-off through the front-panel MCU (meter-power.sh)
-        run: sh src/kernel/sunxi/test-meter-power.sh
+        run: sh src/install/test-boot-choice.sh
+      - name: Restarts and power-off through the front-panel MCU (sbin/meter-power)
+        run: sh src/initramfs/test-meter-power.sh
       - name: Power cuts and write errors at every write of every install and update (fake meters)
-        run: python3 src/kernel/sunxi/fuzz-installs.py --quick
+        run: python3 src/install/fuzz-installs.py --quick
       - name: The front end's record and its drawing (docs/components/frontend.json)
         run: python3 docs/components/frontend.py --check

@@ -50,7 +50,7 @@ echo schedutil > /sys/devices/system/cpu/cpufreq/policy0/scaling_governor
 echo 20000 > /sys/devices/system/cpu/cpufreq/schedutil/rate_limit_us
 ```
 
-To make it the default, the same in place of the `performance` line in `src/kernel/sunxi/initramfs.sh`. Before that
+To make it the default, the same in place of the `performance` line in `src/initramfs/files/etc/init.d/rcS`. Before that
 pays, the measurement must ride out the holdups: a change of speed that does not detour through the 24 MHz oscillator,
 or changes only while nothing is measured.
 

@@ -302,7 +302,7 @@ read every 10 s, room air, the meter closed on the bench.
 
 ## Cores
 
-Without `src/kernel/sunxi/patches/0013-smp-r40.patch` only cpu0 runs, and the boot's figures and those of 2026-12-08
+Without `src/kernel/patches/0013-smp-r40.patch` only cpu0 runs, and the boot's figures and those of 2026-12-08
 above (drawing, temperature, memory) were taken so. The R40's device tree describes four cores without an
 `enable-method`: on this SoC mainline expects U-Boot's PSCI, which U-Boot installs only when it starts the kernel in
 non-secure mode, and ours starts in secure mode on both paths. The patch powers the cores up from the kernel instead.

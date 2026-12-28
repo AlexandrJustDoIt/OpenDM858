@@ -2,8 +2,8 @@
 
 The DM858 runs an **Allwinner A40i-H**, a part of the R40 family (`sun8i`, four Cortex-A7, ARMv7), with 2 GiB of DDR3.
 Rigol's own system on it is Android 7.1.1 on Allwinner's 3.10 kernel, started by Allwinner's boot0 and U-Boot.
-OpenDM858 runs **mainline Linux 6.12** from kernel.org with a small set of patches. It is built in `src/kernel/sunxi/`,
-and [the README there](../src/kernel/sunxi/README.md) has the commands. This page describes the board as the kernel sees
+OpenDM858 runs **mainline Linux 6.12** from kernel.org with a small set of patches. It is built in `src/kernel/`,
+and [the README there](../src/kernel/README.md) has the commands. This page describes the board as the kernel sees
 it, and where each fact comes from.
 
 The SoC's registers, clocks, DMA request lines and pins are in the R40 User Manual (revision 1.0):
@@ -16,7 +16,7 @@ cpufreq built but not scaling, in [components/CPUFreq.md](components/CPUFreq.md)
 Allwinner's own kernel for this chip is 3.10 with Android's patches, and nobody maintains it. Mainline supports the R40
 well: the SoC itself (`arch/arm/mach-sunxi`, `sun8i-r40.dtsi`), the eMMC, the UARTs, the EMAC, USB, the display engine,
 the thermal sensors and the watchdog. What it lacks for this board is small enough for patches on top, in
-`src/kernel/sunxi/patches/`:
+`src/kernel/patches/`:
 
 | Patches | For |
 |---|---|
@@ -28,15 +28,15 @@ the thermal sensors and the watchdog. What it lacks for this board is small enou
 | `0013` | the kernel starts cores 1-3 itself: it runs in secure mode, where there is no PSCI to ask |
 | `0014` | the HY3131, the front end's converter, as a device for `spidev` |
 
-`src/kernel/sunxi/modules/` holds the modules built beside the kernel: `rtw88` and `rtw89`, Realtek's Wi-Fi drivers of a
+`src/kernel/modules/` holds the modules built beside the kernel: `rtw88` and `rtw89`, Realtek's Wi-Fi drivers of a
 newer kernel.
 
 U-Boot follows the same decision: mainline, with a falcon SPL that starts Linux by itself
-([src/kernel/sunxi/uboot/README.md](../src/kernel/sunxi/uboot/README.md), [dm858-boot.md](dm858-boot.md)).
+([src/uboot/README.md](../src/uboot/README.md), [dm858-boot.md](dm858-boot.md)).
 
 ## The board
 
-`src/kernel/sunxi/dts/sun8i-r40-rigol-dm858.dts` describes the board on top of the SoC's `sun8i-r40.dtsi`, and its
+`src/kernel/dts/sun8i-r40-rigol-dm858.dts` describes the board on top of the SoC's `sun8i-r40.dtsi`, and its
 comments give the reason for each value. The evidence is the stock system: its kernel log, its debugfs and registers,
 read on a running meter, and its device tree. The stock calls the board `sun8iw11p1`.
 
@@ -131,14 +131,14 @@ with the wrong gate-in-panel map. Details are in [dm858-display.md](dm858-displa
 
 ## Kernel configuration
 
-`src/kernel/sunxi/dm858_defconfig` holds all of the kernel's settings, in groups with their reasons: the SoC, the boot,
+`src/kernel/dm858_defconfig` holds all of the kernel's settings, in groups with their reasons: the SoC, the boot,
 the PMIC and the CPU's speed, the front end, the display as modules, the touch controller, the clock, the eMMC and the
 file systems, the network, and the drivers of the USB adapters. What is not on the board, and what no adapter needs, is
 off.
 
 A setting is there only when it differs from the kernel's own default: the build compares the file with what
 `make savedefconfig` writes and stops when a line has no effect or one is missing, so an update of the kernel shows
-every default that moved. `out/base/config` is the resolved configuration of a build.
+every default that moved. `src/kernel/out/config` is the resolved configuration of a build.
 
 ## USB network adapters
 
@@ -171,4 +171,4 @@ device as under the stock. An adapter keeps its own MAC, and gets another addres
 ## Still open
 
 - **The DRAM controller's timing and PHY values** differ from the stock's
-  ([src/kernel/sunxi/uboot/README.md](../src/kernel/sunxi/uboot/README.md)).
+  ([src/uboot/README.md](../src/uboot/README.md)).

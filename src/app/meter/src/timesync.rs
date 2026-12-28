@@ -12,7 +12,7 @@ use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-/// chronyc in the image (`src/kernel/sunxi/build-chrony.sh`).
+/// chronyc in the image (`src/initramfs/build-chrony.sh`).
 const CHRONYC: &str = "/usr/bin/chronyc";
 /// How long an answer may take: chronyc retries for long when chronyd does not answer.
 const ANSWER_WITHIN: Duration = Duration::from_secs(3);

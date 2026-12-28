@@ -91,7 +91,7 @@ With the stock loader at sector 16:
 
 - A normal power-on boots the stock system.
 - `adb reboot recovery` boots OpenDM858 once.
-- `misc` set to `boot-recovery` (`src/kernel/sunxi/emmc-install.sh switch recovery`) boots OpenDM858 at every start,
+- `misc` set to `boot-recovery` (`src/install/emmc-install.sh switch recovery`) boots OpenDM858 at every start,
   until `emmc-install.sh switch normal` clears it.
 
 OpenDM858's own loader boots the recovery slot whatever the flags say ([below](#opendm858s-loader)).
@@ -111,12 +111,12 @@ calibration (p15) and its loader's environment (p5) are never written.
 
 ## The install image, and where it goes in RAM
 
-`src/kernel/sunxi/mkbootimg.py` packs our kernel, initramfs and DTB into the v0 format the stock loader's `boota`
-takes (page 2048): `out/opendm858-boot.img`. Its header says where each part goes in RAM, and every loader
+`src/install/mkbootimg.py` packs our kernel, initramfs and DTB into the v0 format the stock loader's `boota`
+takes (page 2048): `src/install/out/opendm858-boot.img`. Its header says where each part goes in RAM, and every loader
 follows it: the stock `boota` (its log prints "RAM disk load addr"), our falcon SPL and our full U-Boot. The
 addresses are U-Boot's own layout for 32-bit Allwinner boards with 256 MiB or more
 (`include/configs/sunxi-common.h`: "32M uncompressed kernel, 16M compressed kernel, 1M fdt, 1M script, 1M pxe,
-1M dt overlay and the ramdisk at the end"), kept in `src/kernel/sunxi/layout.env`:
+1M dt overlay and the ramdisk at the end"), kept in `src/install/layout.env`:
 
 | Address | What | Room |
 |---|---|---|
@@ -129,7 +129,7 @@ addresses are U-Boot's own layout for 32-bit Allwinner boards with 256 MiB or mo
 
 The sizes change with every build, so they are written nowhere: `mkbootimg.py` prints each part's size and what
 the slot leaves, and refuses an image that does not fit; `check-layout.sh` checks after each kernel build that the
-kernel ends below the zImage. The picture holds only what `layout.env` fixes - `src/kernel/sunxi/draw-layout.py`
+kernel ends below the zImage. The picture holds only what `layout.env` fixes - `src/install/draw-layout.py`
 draws it from that file, and `check-layout.sh` (CI) fails when the committed one is stale:
 
 ![The boot image in the recovery slot, where each part goes in RAM and where it grows: the kernel, unpacked at
@@ -148,15 +148,15 @@ window makes it parse the RAM after the archive, and a broken archive is reporte
 
 `mkbootimg.py` refuses what would not fit: a part outside 0x40000000-0x4A000000 or over another, a zImage
 reaching 0x48000000, an image larger than the slot, and - with the build's `System.map` - a kernel that would
-unpack past the zImage. `src/kernel/sunxi/check-layout.sh` holds the DTS, the falcon SPL, the U-Boot bootcmd and the
+unpack past the zImage. `src/install/check-layout.sh` holds the DTS, the falcon SPL, the U-Boot bootcmd and the
 tools to `layout.env`; CI runs it, and the kernel build with the fresh `System.map`. `test_mkbootimg.py` tests the
 packer.
 
 Every loader that boots it reads the header: the stock `boota`, our falcon SPL and our full U-Boot's bootcmd.
 
 ```sh
-python3 src/kernel/sunxi/mkbootimg.py   # out/base/zImage, initramfs.cpio.zst, out/base/*.dtb -> out/opendm858-boot.img
-python3 src/kernel/sunxi/build-gel.py   # the image and uboot/out/u-boot-sunxi-with-spl.bin -> out/OpenDM858Update.GEL
+python3 src/install/mkbootimg.py   # the zImage, the initramfs, the DTB -> src/install/out/opendm858-boot.img
+python3 src/install/build-gel.py   # that image and the loader -> src/install/out/OpenDM858Update.GEL
 ```
 
 ## How the kernel gets its DTB
@@ -199,20 +199,20 @@ boot wherever that is possible:
   half way - is replaced by the next install, and `default stock` or *Starts with: Stock* put the stock loader
   back over it.
 - **An image without its loader must suit the one at sector 16**: its header's addresses are checked with the
-  falcon SPL's own rules (`uboot/dm858-falcon.h`, which `check-layout.sh` holds the copies to). One outside them
+  falcon SPL's own rules (`src/uboot/dm858-falcon.h`, which `check-layout.sh` holds the copies to). One outside them
   is refused, with the advice to put its release's loader next to it.
 
 Two windows are left:
 
 - **No image in the slot, under OpenDM858's loader.** The stock loader then boots the stock (the flags are clear), and
   the update can be run again from there. OpenDM858's loader boots nothing: its SPL finds no image, and the U-Boot
-  behind it cannot start the stock (`src/kernel/sunxi/uboot/README.md`). A power cut while the image is written leaves
+  behind it cannot start the stock (`src/uboot/README.md`). A power cut while the image is written leaves
   such a meter dark at every power-on, waiting at U-Boot's prompt on the UART. That prompt can read the backups in
   `/data/opendm858` (`ext4load`) and write the eMMC (`mmc write`); nobody has tried a rescue that way.
 - **The loader write itself.** A cut inside its first 32 KiB (a few milliseconds) leaves a loader the boot ROM refuses,
   and the meter waits on USB - FEL, from where `fel-boot.sh` and a second `install` bring it back.
 
-`src/kernel/sunxi/fuzz-installs.py` checks the rest: it runs the installs on fake meters, cuts the power or fails the
+`src/install/fuzz-installs.py` checks the rest: it runs the installs on fake meters, cuts the power or fails the
 write at every write of every path, and reads what the meter would boot (CI runs it with `--quick`). It counts an empty
 slot under OpenDM858's loader as one that boots the stock, so it does not report the first window.
 
@@ -235,10 +235,10 @@ the meter and run `emmc-install.sh install opendm858-boot.img --yes`. It does wh
 before writing anything, keeps the loader, puts it at sector 16 first when ours is there and differs (the loader it
 replaces kept in `opendm858-loader-before-update.bin` until the new one reads back, and put back at once when it
 does not take), then keeps the slot in the meter and on the UDISK volume and writes the image as above. A loader
-elsewhere is named after the image: `install IMAGE LOADER`. `src/kernel/sunxi/test-boot-choice.sh` covers it on fake
+elsewhere is named after the image: `install IMAGE LOADER`. `src/install/test-boot-choice.sh` covers it on fake
 disks, failed writes included.
 
-**From the stock system** - the stock Rigol updater: `src/kernel/sunxi/build-gel.py` packs `OpenDM858Update.GEL` - a
+**From the stock system** - the stock Rigol updater: `src/install/build-gel.py` packs `OpenDM858Update.GEL` - a
 gzip tar in the format of the stock's own `rigol/build_gel.sh` and `rigol/shell/do_update.sh`, which unpacks it to
 `/mnt/tmp` and runs `shell/do_extract.sh` as root after checking its `product_name=DM2058` line. Our `do_extract.sh`
 checks its files first (the image and its size, the loader), then backs up: the recovery slot (p10) and `/rigol/data`
@@ -247,7 +247,7 @@ into the meter, `/data/opendm858/opendm858-stock-loader.img`, and onto the stick
 loader to sector 16 - only if that copy of the stock loader was kept - and the default-boot flag, and keeps our loader
 in the meter in any case. Files on the stick change that: `opendm858-stock-default.txt` (no flag, and the stock loader
 stays), `opendm858-no-flag.txt` (no flag), `opendm858-no-loader.txt` (the loader at sector 16 stays).
-`src/kernel/sunxi/test-boot-choice.sh` runs it and `emmc-install.sh` on files standing in for the eMMC. The user starts
+`src/install/test-boot-choice.sh` runs it and `emmc-install.sh` on files standing in for the eMMC. The user starts
 the update from the stock's *System/Utility → Update* screen. The stock also has `force_update_gel.sh`, which updates
 from a `<model>Update.GEL` on a USB stick when a flag file is present.
 
@@ -257,10 +257,10 @@ The console on UART0 (a CH340 adapter, `/dev/ttyUSB0`, 115200 8N1) speaks in eve
 dark. The stock loader waits two seconds for a key there, and these scripts catch the moment:
 
 ```sh
-src/kernel/sunxi/uart-capture.sh 60                         # watch the console
-src/kernel/sunxi/uart-react.sh x "stop autoboot" 60         # press a key the moment the window opens: the U-Boot shell
-src/kernel/sunxi/uart-key.sh "run setargs_mmc boot_normal"  # type into that shell: the stock system
-src/kernel/sunxi/uart-key.sh "efex"                         # ... or FEL, then fel-boot.sh
+src/fel/uart-capture.sh 60                         # watch the console
+src/fel/uart-react.sh x "stop autoboot" 60         # press a key the moment the window opens: the U-Boot shell
+src/fel/uart-key.sh "run setargs_mmc boot_normal"  # type into that shell: the stock system
+src/fel/uart-key.sh "efex"                         # ... or FEL, then fel-boot.sh
 ```
 
 The windows redraw their countdown over one line with `\r`, so `uart-react.sh` reads raw chunks and reacts on the prompt
@@ -275,7 +275,7 @@ self-clearing on this loader: once set, every power-on goes to the recovery slot
 ## OpenDM858's loader
 
 The stock loader (BOOT0 + U-Boot 2014.07 + the boot logo + two "Hit any key" windows) costs
-~4.5 s of every boot. OpenDM858's is mainline U-Boot 2026.10 (`src/kernel/sunxi/uboot`) with
+~4.5 s of every boot. OpenDM858's is mainline U-Boot 2026.10 (`src/uboot`) with
 a falcon-mode SPL patch: the SPL reads the p10 recovery image itself and jumps straight to
 Linux - U-Boot proper never runs. Full U-Boot stays reachable with `c` at the SPL prompt.
 
@@ -329,12 +329,12 @@ OpenDM858 by the flags until they change); to OpenDM858, the flags first, then o
 still at sector 16 (installed without ours), the flags alone switch, and no backup is needed.
 
 After switching to the stock, restart the meter. OpenDM858 restarts and switches off through the front-panel MCU,
-which owns the meter's power (`src/kernel/sunxi/meter-power.sh`, run by init's shutdown): `reboot`, *System → Restart*
-and the restart after an update power-cycle the whole meter, and `poweroff` switches it off as its power key does.
-A reset of the SoC alone leaves the panel powered, still holding the setup our panel driver sent it; Rigol's loader
-sets the panel up as if from power-on, so the stock would come up with the backlight on and no picture (its
-`pwm device hdl is NULL` messages are there on every boot and are not the cause). `reboot efex` still resets the
-SoC alone, as FEL needs.
+which owns the meter's power (`src/initramfs/files/sbin/meter-power`, run by init's shutdown): `reboot`, *System →
+Restart* and the restart after an update power-cycle the whole meter, and `poweroff` switches it off as its power key
+does. A reset of the SoC alone leaves the panel powered, still holding the setup our panel driver sent it; Rigol's
+loader sets the panel up as if from power-on, so the stock would come up with the backlight on and no picture (its
+`pwm device hdl is NULL` messages are there on every boot and are not the cause). `reboot efex` still resets the SoC
+alone, as FEL needs.
 
 ## Not known
 
@@ -348,6 +348,6 @@ SoC alone, as FEL needs.
 ## Related
 
 - The partition table: [dm858-storage.md](dm858-storage.md).
-- The FEL boot, for development: `src/kernel/sunxi/fel-boot.sh`,
+- The FEL boot, for development: `src/fel/fel-boot.sh`,
   [dm858-fel-from-stock.md](dm858-fel-from-stock.md).
 - The kernel and the initramfs: [dm858-kernel.md](dm858-kernel.md).

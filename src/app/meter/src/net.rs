@@ -476,24 +476,9 @@ mod linux {
         let _ = Command::new(cmd).args(args).status();
     }
 
-    /// Where udhcpc's script lives: busybox udhcpc configures nothing itself - the lease reaches an
+    /// The image's script for udhcpc: busybox udhcpc configures nothing itself - the lease reaches an
     /// interface through this script on its events.
     const UDHCPC_SCRIPT: &str = "/etc/udhcpc.script";
-
-    /// Writes the minimal udhcpc script once; the wire's DHCP and the dongle's both need it. Without
-    /// `-s` udhcpc runs a default path the image does not carry and the interface never gets an address.
-    fn ensure_udhcpc_script() {
-        if std::path::Path::new(UDHCPC_SCRIPT).exists() {
-            return;
-        }
-        let body = b"#!/bin/sh\ncase \"$1\" in\n  deconfig) ip addr flush dev \"$interface\" ;; \n  bound|renew) ip addr flush dev \"$interface\"; ip addr add \"$ip/${mask:-24}\" dev \"$interface\"; [ -n \"$router\" ] && ip route add default via \"$router\" dev \"$interface\"; if [ -n \"$dns\" ]; then : > /etc/resolv.conf; for ns in $dns; do echo nameserver $ns >> /etc/resolv.conf; done; fi ;; \nesac\n";
-        let _ = std::fs::write(UDHCPC_SCRIPT, body);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let _ = std::fs::set_permissions(UDHCPC_SCRIPT, std::fs::Permissions::from_mode(0o755));
-        }
-    }
 
     /// The wired interfaces there are: Ethernet ones (type 1) that are no WiFi dongle's.
     pub(super) fn wired_ifaces() -> Vec<super::Wired> {
@@ -631,8 +616,6 @@ mod linux {
         run("wpa_supplicant", &["-B", "-i", wlan, "-c", "/etc/wpa_supplicant.conf"])
             .map_err(|e| format!("{e} - is wpa_supplicant in the image?"))?;
         run_ok("ip", &["addr", "flush", "dev", wlan]);
-        // without its script udhcpc gets a lease and throws it away: the interface keeps no address
-        ensure_udhcpc_script();
         let wpid = format!("/var/run/udhcpc.{wlan}.pid");
         // -A 3: the client asks at once, before the dongle has joined (a dongle starting cold takes ten seconds
         // and more), and its own pause before it asks again is twenty seconds - the address came half a minute late
@@ -650,7 +633,7 @@ mod linux {
         run_ok("ip", &["link", "set", wlan, "down"]);
     }
 
-    /// Written by the boot when it has set the wire up (initramfs.sh).
+    /// Written by the boot when it has set the wire up (rcS).
     const BOOT_SETTLED: &str = "/var/run/opendm858-wire";
     /// One hand on the network at a time: Apply (a worker thread) and the cable's follower.
     static BUSY: std::sync::Mutex<()> = std::sync::Mutex::new(());
@@ -686,8 +669,7 @@ mod linux {
         run_ok("ip", &["link", "set", iface, "up"]);
         match cfg.mode {
             NetMode::Dhcp => {
-                ensure_udhcpc_script();
-                // as the boot asks (initramfs.sh): under the meter's name, and for the network's NTP servers
+                // as the boot asks (rcS): under the meter's name, and for the network's NTP servers
                 let name = std::fs::read_to_string("/proc/sys/kernel/hostname").unwrap_or_default();
                 let name = format!("hostname:{}", name.trim());
                 let pid = format!("/var/run/udhcpc.{iface}.pid");
@@ -746,7 +728,7 @@ mod linux {
     pub(super) fn watch_wire(cfg: NetConfig, tx: std::sync::mpsc::Sender<super::NetEvent>) {
         *IN_FORCE.lock().unwrap_or_else(|e| e.into_inner()) = Some(cfg);
         let _ = std::thread::Builder::new().name("wire".into()).spawn(move || {
-            // The boot gives the wire its settings itself, beside the meter's start (initramfs.sh), and says so
+            // The boot gives the wire its settings itself, beside the meter's start (rcS), and says so
             // with this file. Until then the wire is the boot's: two that set it up at once leave two DHCP
             // clients on it. No file after half a minute: another kind of boot, and the wire is ours.
             let settled = std::path::Path::new(BOOT_SETTLED);
@@ -879,8 +861,6 @@ mod linux {
         let _ = std::fs::create_dir_all("/etc/dropbear");
         let _ = std::fs::create_dir_all("/root");
         let _ = std::fs::create_dir_all("/var/log");
-        // ensure root account allows login in minimal env
-        ensure_root_auth_files();
         // host keys
         if !std::path::Path::new("/etc/dropbear/dropbear_ed25519_host_key").exists() && !dropbearkey.is_empty() {
             run_ok(dropbearkey, &["-t", "ed25519", "-f", "/etc/dropbear/dropbear_ed25519_host_key"]);
@@ -898,15 +878,6 @@ mod linux {
         } else {
             Err("failed to start dropbear".into())
         }
-    }
-
-    fn ensure_root_auth_files() {
-        // Minimal passwd/group/shadow entries so dropbear can resolve root; best-effort.
-        let _ = std::fs::write("/etc/passwd", "root::0:0:root:/root:/bin/sh\n");
-        let _ = std::fs::write("/etc/group", "root:x:0:\n");
-        let _ = std::fs::write("/etc/shadow", "root::19000:0:99999:7:::\n");
-        let _ = std::fs::write("/etc/shells", "/bin/sh\n");
-        let _ = std::fs::create_dir_all("/root/.ssh");
     }
 
     pub fn status_text(cfg: &NetConfig) -> String {
