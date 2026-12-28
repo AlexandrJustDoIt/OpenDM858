@@ -18,8 +18,8 @@ keeps this table as it is. How a meter boots from it, and what an install writes
   stock kernel says `p1 size 21512192 extends beyond EOD, truncated`, which does no harm.
 
 ![The whole eMMC of a DM858 with OpenDM858 installed, part by part: its sectors, its size, what is in it, whose it is,
-and what OpenDM858 writes there. OpenDM858 writes its loader before the first partition, 8 bytes in p6, 14 bytes in
-p9, its image in p10, and its own folder in p8; every other part stays as Rigol wrote
+and what OpenDM858 writes there. OpenDM858 writes its loader before the first partition, its settings and copies in p8
+and its image in p10; if asked, a message in p9 and backups in p1. Everything else stays as Rigol delivered
 it](images/dm858-emmc-map.svg)
 
 `src/install/draw-sectors.py` draws it from the table below and from the installs' own numbers.
@@ -52,8 +52,9 @@ same starts after rounding.
 
 ## What OpenDM858 does with it
 
-- **p10 (recovery)** takes OpenDM858's boot image. **p9 (misc)** and the first bytes of **p6 (boot)** hold the flags
-  that tell the stock loader which system to start. The stock system itself, in p6 and p7, stays whole.
+- **p10 (recovery)** takes OpenDM858's boot image. The stock system, in p6 and p7, stays whole.
+- **p9 (misc)** can hold a command for the stock loader: `boot-recovery` starts p10. It is written only on a meter that
+  keeps that loader and starts OpenDM858 with it.
 - **The unpartitioned area** holds the stock's boot0 and U-Boot, and in U-Boot the **stock device tree**: the boot image
   in p6 has none. OpenDM858's loader replaces only the stock boot0 at sector 16 (32 KiB), after keeping the first 4 MiB;
   the spare copy of that boot0 stays. **p5 (env)** holds the stock loader's commands and is only read.

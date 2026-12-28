@@ -1,6 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="889" viewBox="0 0 1000 889">
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="850" viewBox="0 0 1000 850">
 <defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 L10 5 L0 10 z" fill="#57606a"/></marker><pattern id="w-ours" width="8" height="8" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="8" height="8" fill="#ffffff"/><rect width="3" height="8" fill="#0969da" opacity="0.35"/></pattern><pattern id="w-rigol" width="8" height="8" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="8" height="8" fill="#ffffff"/><rect width="3" height="8" fill="#c65d09" opacity="0.35"/></pattern><pattern id="w-meter" width="8" height="8" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="8" height="8" fill="#ffffff"/><rect width="3" height="8" fill="#57606a" opacity="0.35"/></pattern></defs>
-<rect x="0.5" y="0.5" width="999" height="888" rx="10" fill="#ffffff" stroke="#d0d7de"/>
+<rect x="0.5" y="0.5" width="999" height="849" rx="10" fill="#ffffff" stroke="#d0d7de"/>
 <text x="24.0" y="34.0" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="17" font-weight="700" fill="#1f2328" text-anchor="start">What OpenDM858 changes on the eMMC, sector by sector</text>
 <text x="24.0" y="55.0" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" font-weight="400" fill="#57606a" text-anchor="start">Two boxes: as Rigol delivers a DM858, and with OpenDM858. One box: the same on both, byte for byte.</text>
 <rect x="24.0" y="74.0" width="22.0" height="14.0" rx="3" fill="#d7ebff" stroke="#0969da"/>
@@ -80,76 +80,60 @@
 <text x="24.0" y="547.0" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="13" font-weight="700" fill="#1f2328" text-anchor="start">In the partitions</text>
 <text x="252.0" y="547.0" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="11" font-weight="400" fill="#57606a" text-anchor="start">as Rigol delivers it</text>
 <text x="634.0" y="547.0" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="11" font-weight="400" fill="#57606a" text-anchor="start">with OpenDM858</text>
-<text x="24.0" y="572.0" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="11.5" font-weight="400" fill="#1f2328" text-anchor="start">172 032</text>
-<text x="24.0" y="586.0" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="10.5" font-weight="400" fill="#57606a" text-anchor="start">p6, its first 8 bytes: a flag</text>
-<rect x="252.0" y="558.0" width="342.0" height="34.0" rx="3" fill="#ffe6cf" stroke="#c65d09"/>
-<rect x="252.0" y="558.0" width="5" height="34.0" rx="2" fill="#c65d09"/>
-<text x="266.0" y="571.7" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" font-weight="600" fill="#1f2328" text-anchor="start">“ANDROID!”</text>
-<text x="266.0" y="586.7" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="11" font-weight="400" fill="#57606a" text-anchor="start">the mark of a kernel that can start</text>
+<text x="24.0" y="572.0" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="11.5" font-weight="400" fill="#1f2328" text-anchor="start">3 383 296 – 36 937 727</text>
+<text x="24.0" y="586.0" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="10.5" font-weight="400" fill="#57606a" text-anchor="start">p8, one folder in it</text>
+<rect x="252.0" y="558.0" width="342.0" height="34.0" rx="3" fill="#ffffff" stroke="#d0d7de" stroke-dasharray="4 3"/>
+<text x="266.0" y="579.2" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" font-weight="400" fill="#1f2328" text-anchor="start">nothing</text>
 <path d="M600 575.0 H628" fill="none" stroke="#57606a" stroke-width="1.4" marker-end="url(#a)"/>
 <rect x="634.0" y="558.0" width="342.0" height="34.0" rx="3" fill="#d7ebff" stroke="#0969da"/>
 <rect x="634.0" y="558.0" width="5" height="34.0" rx="2" fill="#0969da"/>
-<text x="648.0" y="571.7" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" font-weight="600" fill="#1f2328" text-anchor="start">“OPEN858!”</text>
-<text x="648.0" y="586.7" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="11" font-weight="400" fill="#57606a" text-anchor="start">Rigol's U-Boot cannot start this one</text>
-<text x="24.0" y="611.0" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="11.5" font-weight="400" fill="#1f2328" text-anchor="start">3 383 296 – 36 937 727</text>
-<text x="24.0" y="625.0" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="10.5" font-weight="400" fill="#57606a" text-anchor="start">p8, one folder in it</text>
-<rect x="252.0" y="597.0" width="342.0" height="34.0" rx="3" fill="#ffffff" stroke="#d0d7de" stroke-dasharray="4 3"/>
-<text x="266.0" y="618.2" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" font-weight="400" fill="#1f2328" text-anchor="start">nothing</text>
-<path d="M600 614.0 H628" fill="none" stroke="#57606a" stroke-width="1.4" marker-end="url(#a)"/>
-<rect x="634.0" y="597.0" width="342.0" height="34.0" rx="3" fill="#d7ebff" stroke="#0969da"/>
-<rect x="634.0" y="597.0" width="5" height="34.0" rx="2" fill="#0969da"/>
-<text x="648.0" y="610.7" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" font-weight="600" fill="#1f2328" text-anchor="start">/data/opendm858</text>
-<text x="648.0" y="625.7" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="11" font-weight="400" fill="#57606a" text-anchor="start">settings, a copy of the calibration, both loaders</text>
-<text x="24.0" y="650.0" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="11.5" font-weight="400" fill="#1f2328" text-anchor="start">36 937 728</text>
-<text x="24.0" y="664.0" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="10.5" font-weight="400" fill="#57606a" text-anchor="start">p9, its first 14 bytes: a flag</text>
+<text x="648.0" y="571.7" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" font-weight="600" fill="#1f2328" text-anchor="start">/data/opendm858</text>
+<text x="648.0" y="586.7" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="11" font-weight="400" fill="#57606a" text-anchor="start">settings, a copy of the calibration, both loaders</text>
+<text x="24.0" y="611.0" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="11.5" font-weight="400" fill="#1f2328" text-anchor="start">36 937 728</text>
+<text x="24.0" y="625.0" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="10.5" font-weight="400" fill="#57606a" text-anchor="start">p9, its first 14 bytes</text>
+<rect x="252.0" y="597.0" width="724.0" height="34.0" rx="3" fill="#ffe6cf" stroke="#c65d09"/>
+<rect x="252.0" y="597.0" width="5" height="34.0" rx="2" fill="#c65d09"/>
+<text x="266.0" y="610.7" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" font-weight="600" fill="#1f2328" text-anchor="start">No message</text>
+<text x="266.0" y="625.7" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="11" font-weight="400" fill="#57606a" text-anchor="start">one, “boot-recovery”, only on a meter that keeps Rigol's loader and starts OpenDM858 with it</text>
+<text x="24.0" y="650.0" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="11.5" font-weight="400" fill="#1f2328" text-anchor="start">36 970 496 – 37 036 031</text>
+<text x="24.0" y="664.0" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="10.5" font-weight="400" fill="#57606a" text-anchor="start">p10, the recovery slot</text>
 <rect x="252.0" y="636.0" width="342.0" height="34.0" rx="3" fill="#ffe6cf" stroke="#c65d09"/>
 <rect x="252.0" y="636.0" width="5" height="34.0" rx="2" fill="#c65d09"/>
-<text x="266.0" y="649.7" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" font-weight="600" fill="#1f2328" text-anchor="start">no message</text>
-<text x="266.0" y="664.7" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="11" font-weight="400" fill="#57606a" text-anchor="start">Rigol's U-Boot starts p6</text>
+<text x="266.0" y="657.2" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" font-weight="400" fill="#1f2328" text-anchor="start">Rigol's recovery system</text>
 <path d="M600 653.0 H628" fill="none" stroke="#57606a" stroke-width="1.4" marker-end="url(#a)"/>
 <rect x="634.0" y="636.0" width="342.0" height="34.0" rx="3" fill="#d7ebff" stroke="#0969da"/>
 <rect x="634.0" y="636.0" width="5" height="34.0" rx="2" fill="#0969da"/>
-<text x="648.0" y="649.7" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" font-weight="600" fill="#1f2328" text-anchor="start">“boot-recovery”</text>
-<text x="648.0" y="664.7" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="11" font-weight="400" fill="#57606a" text-anchor="start">Rigol's U-Boot starts p10</text>
-<text x="24.0" y="689.0" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="11.5" font-weight="400" fill="#1f2328" text-anchor="start">36 970 496 – 37 036 031</text>
-<text x="24.0" y="703.0" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="10.5" font-weight="400" fill="#57606a" text-anchor="start">p10, the recovery slot</text>
-<rect x="252.0" y="675.0" width="342.0" height="34.0" rx="3" fill="#ffe6cf" stroke="#c65d09"/>
-<rect x="252.0" y="675.0" width="5" height="34.0" rx="2" fill="#c65d09"/>
-<text x="266.0" y="696.2" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" font-weight="400" fill="#1f2328" text-anchor="start">Rigol's recovery system</text>
-<path d="M600 692.0 H628" fill="none" stroke="#57606a" stroke-width="1.4" marker-end="url(#a)"/>
-<rect x="634.0" y="675.0" width="342.0" height="34.0" rx="3" fill="#d7ebff" stroke="#0969da"/>
-<rect x="634.0" y="675.0" width="5" height="34.0" rx="2" fill="#0969da"/>
-<text x="648.0" y="688.7" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" font-weight="600" fill="#1f2328" text-anchor="start">OpenDM858's image</text>
-<text x="648.0" y="703.7" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="11" font-weight="400" fill="#57606a" text-anchor="start">below, part by part</text>
-<text x="24.0" y="728.0" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="11.5" font-weight="400" fill="#1f2328" text-anchor="start">38 675 456 – 39 461 887</text>
-<text x="24.0" y="742.0" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="10.5" font-weight="400" fill="#57606a" text-anchor="start">p15</text>
-<rect x="252.0" y="714.0" width="724.0" height="34.0" rx="3" fill="#e7eaee" stroke="#57606a"/>
-<rect x="252.0" y="714.0" width="5" height="34.0" rx="2" fill="#57606a"/>
-<text x="266.0" y="727.7" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" font-weight="600" fill="#1f2328" text-anchor="start">This meter's calibration, licence and serial number</text>
-<text x="266.0" y="742.7" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="11" font-weight="400" fill="#57606a" text-anchor="start">OpenDM858 reads them and never writes here</text>
-<text x="24.0" y="767.0" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" font-weight="400" fill="#57606a" text-anchor="start">p1, p2, p5, p7, p11 to p14, p16 and p17: OpenDM858 changes nothing in them. A backup of p10 that you ask for goes to p1.</text>
-<text x="24.0" y="799.0" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="13" font-weight="700" fill="#1f2328" text-anchor="start">Inside p10, and where the loader puts each part in the RAM</text>
-<rect x="24.0" y="811.0" width="150.0" height="42.0" rx="3" fill="#d7ebff" stroke="#0969da"/>
-<rect x="24.0" y="811.0" width="5" height="42.0" rx="2" fill="#0969da"/>
-<text x="38.0" y="828.7" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" font-weight="600" fill="#1f2328" text-anchor="start">Header</text>
-<text x="38.0" y="843.7" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="11" font-weight="400" fill="#57606a" text-anchor="start">4 sectors</text>
-<text x="30.0" y="869.0" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="10.5" font-weight="400" fill="#57606a" text-anchor="start">from 36 970 496</text>
-<rect x="178.0" y="811.0" width="236.0" height="42.0" rx="3" fill="#d7ebff" stroke="#0969da"/>
-<rect x="178.0" y="811.0" width="5" height="42.0" rx="2" fill="#0969da"/>
-<text x="192.0" y="828.7" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" font-weight="600" fill="#1f2328" text-anchor="start">Kernel</text>
-<text x="192.0" y="843.7" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="11" font-weight="400" fill="#57606a" text-anchor="start">with its device tree behind it</text>
-<text x="184.0" y="869.0" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="10.5" font-weight="400" fill="#57606a" text-anchor="start">to 0x42000000</text>
-<rect x="418.0" y="811.0" width="236.0" height="42.0" rx="3" fill="#d7ebff" stroke="#0969da"/>
-<rect x="418.0" y="811.0" width="5" height="42.0" rx="2" fill="#0969da"/>
-<text x="432.0" y="828.7" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" font-weight="600" fill="#1f2328" text-anchor="start">Initramfs</text>
-<text x="432.0" y="843.7" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="11" font-weight="400" fill="#57606a" text-anchor="start">the whole OpenDM858 system</text>
-<text x="424.0" y="869.0" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="10.5" font-weight="400" fill="#57606a" text-anchor="start">to 0x43400000</text>
-<rect x="658.0" y="811.0" width="160.0" height="42.0" rx="3" fill="#d7ebff" stroke="#0969da"/>
-<rect x="658.0" y="811.0" width="5" height="42.0" rx="2" fill="#0969da"/>
-<text x="672.0" y="828.7" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" font-weight="600" fill="#1f2328" text-anchor="start">Device tree</text>
-<text x="672.0" y="843.7" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="11" font-weight="400" fill="#57606a" text-anchor="start">passed on by our loader</text>
-<text x="664.0" y="869.0" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="10.5" font-weight="400" fill="#57606a" text-anchor="start">to 0x43000000</text>
-<rect x="822.0" y="811.0" width="154.0" height="42.0" rx="3" fill="#ffffff" stroke="#d0d7de" stroke-dasharray="4 3"/>
-<text x="836.0" y="836.2" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" font-weight="400" fill="#1f2328" text-anchor="start">room to grow</text>
-<text x="828.0" y="869.0" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="10.5" font-weight="400" fill="#57606a" text-anchor="start">up to 37 036 031</text>
+<text x="648.0" y="649.7" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" font-weight="600" fill="#1f2328" text-anchor="start">OpenDM858's image</text>
+<text x="648.0" y="664.7" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="11" font-weight="400" fill="#57606a" text-anchor="start">below, part by part</text>
+<text x="24.0" y="689.0" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="11.5" font-weight="400" fill="#1f2328" text-anchor="start">38 675 456 – 39 461 887</text>
+<text x="24.0" y="703.0" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="10.5" font-weight="400" fill="#57606a" text-anchor="start">p15</text>
+<rect x="252.0" y="675.0" width="724.0" height="34.0" rx="3" fill="#e7eaee" stroke="#57606a"/>
+<rect x="252.0" y="675.0" width="5" height="34.0" rx="2" fill="#57606a"/>
+<text x="266.0" y="688.7" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" font-weight="600" fill="#1f2328" text-anchor="start">This meter's calibration, licence and serial number</text>
+<text x="266.0" y="703.7" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="11" font-weight="400" fill="#57606a" text-anchor="start">OpenDM858 reads them and never writes here</text>
+<text x="24.0" y="728.0" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" font-weight="400" fill="#57606a" text-anchor="start">p1, p2, p5 to p7, p11 to p14, p16 and p17: OpenDM858 changes nothing in them. A backup of p10 that you ask for goes to p1.</text>
+<text x="24.0" y="760.0" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="13" font-weight="700" fill="#1f2328" text-anchor="start">Inside p10, and where the loader puts each part in the RAM</text>
+<rect x="24.0" y="772.0" width="150.0" height="42.0" rx="3" fill="#d7ebff" stroke="#0969da"/>
+<rect x="24.0" y="772.0" width="5" height="42.0" rx="2" fill="#0969da"/>
+<text x="38.0" y="789.7" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" font-weight="600" fill="#1f2328" text-anchor="start">Header</text>
+<text x="38.0" y="804.7" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="11" font-weight="400" fill="#57606a" text-anchor="start">4 sectors</text>
+<text x="30.0" y="830.0" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="10.5" font-weight="400" fill="#57606a" text-anchor="start">from 36 970 496</text>
+<rect x="178.0" y="772.0" width="236.0" height="42.0" rx="3" fill="#d7ebff" stroke="#0969da"/>
+<rect x="178.0" y="772.0" width="5" height="42.0" rx="2" fill="#0969da"/>
+<text x="192.0" y="789.7" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" font-weight="600" fill="#1f2328" text-anchor="start">Kernel</text>
+<text x="192.0" y="804.7" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="11" font-weight="400" fill="#57606a" text-anchor="start">with its device tree behind it</text>
+<text x="184.0" y="830.0" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="10.5" font-weight="400" fill="#57606a" text-anchor="start">to 0x42000000</text>
+<rect x="418.0" y="772.0" width="236.0" height="42.0" rx="3" fill="#d7ebff" stroke="#0969da"/>
+<rect x="418.0" y="772.0" width="5" height="42.0" rx="2" fill="#0969da"/>
+<text x="432.0" y="789.7" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" font-weight="600" fill="#1f2328" text-anchor="start">Initramfs</text>
+<text x="432.0" y="804.7" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="11" font-weight="400" fill="#57606a" text-anchor="start">the whole OpenDM858 system</text>
+<text x="424.0" y="830.0" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="10.5" font-weight="400" fill="#57606a" text-anchor="start">to 0x43400000</text>
+<rect x="658.0" y="772.0" width="160.0" height="42.0" rx="3" fill="#d7ebff" stroke="#0969da"/>
+<rect x="658.0" y="772.0" width="5" height="42.0" rx="2" fill="#0969da"/>
+<text x="672.0" y="789.7" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" font-weight="600" fill="#1f2328" text-anchor="start">Device tree</text>
+<text x="672.0" y="804.7" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="11" font-weight="400" fill="#57606a" text-anchor="start">passed on by our loader</text>
+<text x="664.0" y="830.0" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="10.5" font-weight="400" fill="#57606a" text-anchor="start">to 0x43000000</text>
+<rect x="822.0" y="772.0" width="154.0" height="42.0" rx="3" fill="#ffffff" stroke="#d0d7de" stroke-dasharray="4 3"/>
+<text x="836.0" y="797.2" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" font-weight="400" fill="#1f2328" text-anchor="start">room to grow</text>
+<text x="828.0" y="830.0" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="10.5" font-weight="400" fill="#57606a" text-anchor="start">up to 37 036 031</text>
 </svg>

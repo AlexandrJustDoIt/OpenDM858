@@ -65,10 +65,8 @@
 <text x="397.0" y="260.5" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="11" font-weight="400" fill="#1f2328" text-anchor="middle">–</text>
 <text x="476.0" y="260.5" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="11" font-weight="400" fill="#1f2328" text-anchor="end">237 567</text>
 <text x="536.0" y="260.5" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" font-weight="400" fill="#1f2328" text-anchor="end">32 MiB</text>
-<text x="556.0" y="254.0" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" font-weight="400" fill="#1f2328" text-anchor="start">Rigol's kernel</text>
-<text x="556.0" y="267.5" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="10.5" font-weight="400" fill="#57606a" text-anchor="start">the first 8 bytes are one of the flags</text>
-<text x="846.0" y="260.5" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" font-weight="600" fill="#1f2328" text-anchor="start">8 bytes: a flag</text>
-<rect x="830" y="251.5" width="9" height="9" rx="1.5" fill="#0969da"/>
+<text x="556.0" y="260.5" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" font-weight="400" fill="#1f2328" text-anchor="start">Rigol's kernel</text>
+<text x="846.0" y="260.5" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" font-weight="400" fill="#57606a" text-anchor="start">nothing</text>
 <path d="M106 128.3 C140 128.3 136 278 170 278 V311 C136 311 140 159.4 106 159.4 Z" fill="#ffe6cf" stroke="#d0d7de" stroke-width="0.6" opacity="0.55"/>
 <rect x="66" y="128.35" width="40" height="31.06" fill="#c65d09"/>
 <rect x="170.0" y="278.0" width="806.0" height="33.0" rx="3" fill="#ffe6cf" stroke="#c65d09"/>
@@ -105,9 +103,8 @@
 <text x="397.0" y="374.5" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="11" font-weight="400" fill="#1f2328" text-anchor="middle">–</text>
 <text x="476.0" y="374.5" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="11" font-weight="400" fill="#1f2328" text-anchor="end">36 970 495</text>
 <text x="536.0" y="374.5" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" font-weight="400" fill="#1f2328" text-anchor="end">16 MiB</text>
-<text x="556.0" y="368.0" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" font-weight="400" fill="#1f2328" text-anchor="start">Messages to Rigol's loader</text>
-<text x="556.0" y="381.5" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="10.5" font-weight="400" fill="#57606a" text-anchor="start">the first 14 bytes are the other flag</text>
-<text x="846.0" y="374.5" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" font-weight="600" fill="#1f2328" text-anchor="start">14 bytes: a flag</text>
+<text x="556.0" y="374.5" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" font-weight="400" fill="#1f2328" text-anchor="start">Messages to Rigol's loader</text>
+<text x="846.0" y="374.5" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" font-weight="600" fill="#1f2328" text-anchor="start">a message, if asked</text>
 <rect x="830" y="365.5" width="9" height="9" rx="1.5" fill="#0969da"/>
 <path d="M106 491.0 C140 491.0 136 392 170 392 V425 C136 425 140 491.7 106 491.7 Z" fill="#d7ebff" stroke="#d0d7de" stroke-width="0.6" opacity="0.55"/>
 <rect x="66" y="491.04" width="40" height="0.65" fill="#0969da"/>

@@ -1060,7 +1060,7 @@ Network) to use the mouse as its touch screen.</p>
   <span id="resp"></span>
 </div>
 <div class="row">
-  <input id="up" type="file" accept=".gel,.img,.gz,.GEL,.IMG,.GZ" hidden>
+  <input id="up" type="file" accept=".gel,.gz,.GEL,.GZ" hidden>
   <button id="uppick">Choose file</button>
   <span id="upname">No file chosen</span>
   <button id="upgo">Upload &amp; install</button>

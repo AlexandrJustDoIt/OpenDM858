@@ -545,7 +545,7 @@ impl App {
         if app.state_file.is_some() {
             app.restore_saved_state();
             app.restore_user_sensor();
-            // the boot choice is what the meter boots at power-on (its loader and flags), not what was saved
+            // the boot choice is what the meter boots at power-on, not what was saved
             app.boot_default = boots_opendm858(&BootDisk::meter());
         }
         // what the settings file has is what the start applied

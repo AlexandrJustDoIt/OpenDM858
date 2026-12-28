@@ -4,18 +4,15 @@
 //! What the meter starts at power-on: the choice between the two systems (System > Starts with), and the update that
 //! replaces ours, written so that the meter starts one system or the other wherever the power goes.
 //!
-//! Two things decide it (docs/dm858-boot.md):
-//! - the loader the R40's boot ROM starts: the one at user-area sector 16, or the spare copy at sector 256 when that
-//!   one fails its check. The stock loader (Allwinner's boot0) reads the flags below and boots the stock system (p6) or
-//!   the recovery slot (p10, OpenDM858); our falcon loader (a mainline U-Boot SPL) boots the recovery slot whatever the
-//!   flags say, and can start nothing else;
-//! - the flags the stock loader goes by: the boot-recovery command at the start of misc (p9) sends it to the recovery
-//!   slot, and the magic of the stock boot image in p6 ("ANDROID!", or "OPEN858!") keeps it from the stock system.
-//!   Without the command and with the magic broken it starts nothing at all ([`set_flags`]).
+//! The loader decides it (docs/dm858-boot.md). The R40's boot ROM starts the one at user-area sector 16, or the spare
+//! copy at sector 256 when that one fails its check:
+//! - our falcon loader (a mainline U-Boot SPL) boots the recovery slot (p10, OpenDM858), and can start nothing else;
+//! - the stock loader (Allwinner's boot0) boots the stock system (p6), or the recovery slot where the start of misc
+//!   (p9) holds the boot-recovery command ([`set_command`]): only a meter whose owner keeps that loader has it.
 //!
 //! So every write goes in with a whole system to start behind it: a loader to sector 16 only with the stock one whole
 //! in the spare place ([`put_loader`]), and an image into the recovery slot only with the stock loader at sector 16 as
-//! well and the flags at the stock ([`update`]). Stopped anywhere, the meter starts OpenDM858 by our loader, or the
+//! well and no command in misc ([`update`]). Stopped anywhere, the meter starts OpenDM858 by our loader, or the
 //! stock by its own; never one system by the other's loader, unless the owner has it so.
 //!
 //! The stock loader comes from a backup: the first 4 MiB of the user area as they were before. It is written back only
@@ -25,8 +22,6 @@
 
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
-
-use log::warn;
 
 use super::update::blkdev;
 
@@ -155,13 +150,11 @@ impl BootDisk {
     }
 }
 
-/// What the meter boots at power-on: OpenDM858 (`true`) when our loader is at sector 16, or when the flags send the
-/// stock loader to the recovery slot; the stock otherwise. A meter that cannot be read boots the stock, as far as the
-/// menu knows.
+/// What the meter boots at power-on: OpenDM858 (`true`) when our loader is at sector 16, or when the command in misc
+/// sends the stock loader to the recovery slot; the stock otherwise. A meter that cannot be read boots the stock, as
+/// far as the menu knows.
 pub(super) fn boots_opendm858(d: &BootDisk) -> bool {
-    loader_on(&d.disk).ok().flatten() == Some(Loader::Ours)
-        || read_at(&d.misc, 0, 13).is_ok_and(|b| b == b"boot-recovery")
-        || read_at(&d.boot, 0, 8).is_ok_and(|b| b == b"OPEN858!")
+    loader_on(&d.disk).ok().flatten() == Some(Loader::Ours) || command_on(d).unwrap_or(false)
 }
 
 /// The USB sticks, mounted and listed: asked only when the stock loader has to come from one.
@@ -170,7 +163,6 @@ pub(super) type Sticks<'a> = &'a dyn Fn() -> Vec<PathBuf>;
 /// Makes the meter boot OpenDM858 (`on`) or the stock at power-on; says what it did, for the toast.
 pub(super) fn switch(d: &BootDisk, on: bool, sticks: Sticks) -> Result<String, String> {
     let now = loader_on(&d.disk)?;
-    flags_can_change(d)?;
     if on {
         to_opendm858(d, now, sticks)
     } else {
@@ -178,9 +170,10 @@ pub(super) fn switch(d: &BootDisk, on: bool, sticks: Sticks) -> Result<String, S
     }
 }
 
-/// Our loader from its kept copy, then the flags; and before it replaces the stock loader, a copy of that in the meter.
-/// Stopped before our loader is whole, the stock one starts the stock. A slot without an image our loader boots, as a
-/// failed update can leave it, is refused: the screen would stay dark.
+/// Our loader from its kept copy; and before it replaces the stock loader, a copy of that in the meter. A command in
+/// misc goes once our loader is in, which reads none. Stopped before it is whole, the stock one starts what it started
+/// before. A slot without an image our loader boots, as a failed update can leave it, is refused: the screen would stay
+/// dark.
 fn to_opendm858(d: &BootDisk, now: Option<Loader>, sticks: Sticks) -> Result<String, String> {
     let path = d.keep.join(OUR_LOADER);
     let file = std::fs::read(&path).map_err(|_| format!("no {} (the install keeps one)", path.display()))?;
@@ -194,19 +187,20 @@ fn to_opendm858(d: &BootDisk, now: Option<Loader>, sticks: Sticks) -> Result<Str
     if !holds(&d.disk, LOADER_AT, ours) {
         put_loader(d, ours, &find_stock_backup(d, sticks)?.1)?;
     }
-    set_flags(d, true)?;
+    set_command(d, false)?;
     Ok("OpenDM858".into())
 }
 
-/// The flags, and with our loader at sector 16, or one the boot ROM would refuse, the stock loader from a backup.
-/// Stopped before that one is in, our loader starts OpenDM858 whatever the flags say.
+/// No command in misc, and with our loader at sector 16, or one the boot ROM would refuse, the stock loader from a
+/// backup. Stopped before that one is in, our loader starts OpenDM858.
 fn to_stock(d: &BootDisk, now: Option<Loader>, sticks: Sticks) -> Result<String, String> {
+    stock_boots(d)?;
     if now == Some(Loader::Stock) {
-        set_flags(d, false)?;
+        set_command(d, false)?;
         return Ok("Stock".into());
     }
     let (from, backup) = find_stock_backup(d, sticks)?;
-    set_flags(d, false)?;
+    set_command(d, false)?;
     put_loader(d, stock_in(&backup), &backup)?;
     // one from elsewhere stays in the meter, so the next switch needs no stick
     if !from.starts_with(&d.keep) && stock_backup(&d.keep.join(STOCK_LOADER)).is_err() {
@@ -216,53 +210,35 @@ fn to_stock(d: &BootDisk, now: Option<Loader>, sticks: Sticks) -> Result<String,
 }
 
 /// An update: `img` into the recovery slot, which holds `old`, and the update's `loader` to sector 16 when ours is
-/// there, or one the boot ROM would refuse; an image that comes without one keeps ours. A stock loader at sector 16
-/// stays: that was the owner's choice. Says whether sector 16 got another loader.
+/// there, or one the boot ROM would refuse. A stock loader at sector 16 stays: that was the owner's choice. Says
+/// whether sector 16 got another loader.
 ///
 /// Our loader has nothing to start while the slot is written, so the stock system stands in. Stopped by a power cut,
 /// the meter starts
-/// 1. the version before, by our loader, while the flags go to the stock and its loader into the spare place;
-/// 2. the stock, while its loader goes to sector 16, the image into the slot and our loader back to sector 16;
-/// 3. the new version, once our loader is whole there and while the flags follow.
+/// 1. the version before, by our loader, until the first write of the stock's to sector 16;
+/// 2. the stock, while its loader goes there, the image into the slot and our loader back to sector 16;
+/// 3. the new version, once our loader is whole there.
 ///
-/// A write that fails while the system runs is undone: the image before, our loader and the flags are back. Where that
-/// fails too, the meter starts the stock.
-pub(super) fn update(
-    d: &BootDisk,
-    loader: Option<&[u8]>,
-    img: &[u8],
-    old: &[u8],
-    sticks: Sticks,
-) -> Result<bool, String> {
+/// Where the stock loader stays and starts the slot by the command in misc, that command is cleared before the image is
+/// written and set again after it.
+///
+/// A write that fails while the system runs is undone: the image before, and our loader or the command, are back. Where
+/// that fails too, the meter starts the stock.
+pub(super) fn update(d: &BootDisk, loader: &[u8], img: &[u8], old: &[u8], sticks: Sticks) -> Result<bool, String> {
     if img.len() <= 512 || !img.starts_with(b"ANDROID!") {
         return Err("not a boot image".into());
     }
+    let new = ours_in(loader).ok_or(format!("the {OUR_LOADER} of the update is not the OpenDM858 loader"))?;
+    stock_boots(d)?;
     let now = loader_on(&d.disk)?;
     let stays = now == Some(Loader::Stock);
-    let flags = !stays || flags_on(d)?;
-    if flags {
-        flags_can_change(d)?;
-    }
+    let command = stays && command_on(d)?;
     let before = read_fresh(&d.disk, LOADER_AT, PLACE_LEN)?;
-    let kept = std::fs::read(d.keep.join(OUR_LOADER)).unwrap_or_default();
-    let new = match loader {
-        Some(l) => ours_in(l).ok_or(format!("the {OUR_LOADER} of the update is not the OpenDM858 loader"))?,
-        None if stays => &[],
-        None if !falcon_takes(img) => {
-            return Err(format!(
-                "OpenDM858's loader does not boot this image - put the {OUR_LOADER} of its release next to it"
-            ))
-        }
-        None => (ours_in(&before).or(ours_in(&kept)))
-            .ok_or(format!("no loader for this image - put its {OUR_LOADER} next to it"))?,
-    };
     let backup = if stays { Vec::new() } else { find_stock_backup(d, sticks)?.1 };
-    if let Some(l) = loader {
-        keep_file(&d.keep.join(OUR_LOADER), l).map_err(|e| format!("cannot keep the update's loader: {e}"))?;
-    }
+    keep_file(&d.keep.join(OUR_LOADER), loader).map_err(|e| format!("cannot keep the update's loader: {e}"))?;
 
     // the stock stands in, then the image
-    let mut result = if flags { set_flags(d, false) } else { Ok(()) };
+    let mut result = set_command(d, false);
     if !stays {
         result = result.and_then(|()| put_loader(d, stock_in(&backup), &backup));
     }
@@ -271,7 +247,7 @@ pub(super) fn update(
         result = put_whole(&d.recovery, 0, img);
         whole = result.is_ok() || whole && (holds(&d.recovery, 0, old) || put_whole(&d.recovery, 0, old).is_ok());
     }
-    // with a whole image in the slot again, the new one or the one before: our loader, then the flags
+    // with a whole image in the slot again, the new one or the one before: our loader, or the command
     let ours = match result {
         Ok(()) => Some(new),
         Err(_) => (now == Some(Loader::Ours)).then_some(&before[..]),
@@ -284,27 +260,22 @@ pub(super) fn update(
         let e = result.err().unwrap_or("its loader did not take".into());
         return Err(format!("{e}: the meter starts the stock until an update is installed"));
     }
-    let flagged = if flags { set_flags(d, true) } else { Ok(()) };
+    let sent = if command { set_command(d, true) } else { Ok(()) };
     result.map_err(|e| format!("nothing installed: {e}"))?;
-    if let Err(e) = flagged {
-        if stays {
-            return Err(format!("installed, but the meter may start the stock: {e}"));
-        }
-        // (our loader starts the slot whatever they say)
-        warn!("update: the start flags did not take: {e}");
-    }
+    sent.map_err(|e| format!("installed, but the meter may start the stock: {e}"))?;
     for name in LEFTOVERS {
         let _ = std::fs::remove_file(d.keep.join(name));
     }
     Ok(!stays && before != new)
 }
 
-/// `loader` to sector 16, unless it is there; before that everything behind its place as `backup`, the stock's, has it:
-/// with the stock loader whole in the spare place the boot ROM finds one whole loader at every moment.
+/// `loader` to sector 16, unless it is there; before that everything behind its place as `backup`, the stock's, has it,
+/// and p6 with its magic: the boot ROM finds one whole loader at every moment, and the stock one its system.
 fn put_loader(d: &BootDisk, loader: &[u8], backup: &[u8]) -> Result<(), String> {
     if holds(&d.disk, LOADER_AT, loader) {
         return Ok(());
     }
+    mend_p6(d)?;
     let behind = LOADER_AT + PLACE_LEN;
     put(&d.disk, behind, &backup[behind..])?;
     put_whole(&d.disk, LOADER_AT, loader)
@@ -415,31 +386,39 @@ fn keep_file(path: &Path, data: &[u8]) -> Result<(), String> {
     read_back(path, 0, data)
 }
 
-/// The flags at the recovery slot (`on`: the boot-recovery command at the start of misc, the p6 magic broken) or at the
-/// stock (misc cleared, "ANDROID!" back). The magic breaks last and comes back first: broken without the command it
-/// leaves the stock loader nothing to start. The zero belongs to the command: the loader compares it whole, and what
-/// it clears itself it fills with 0xff.
-fn set_flags(d: &BootDisk, on: bool) -> Result<(), String> {
-    // a second command at 16 KiB, where the stock loader does not look, goes
+/// p6 gets the magic of the stock boot image back where it reads "OPEN858!": without it the stock loader starts nothing
+/// when no command in misc sends it to the recovery slot.
+fn mend_p6(d: &BootDisk) -> Result<(), String> {
+    if read_at(&d.boot, 0, 8)? == b"OPEN858!" {
+        put(&d.boot, 0, b"ANDROID!")?;
+    }
+    Ok(())
+}
+
+/// The command at the start of misc that sends the stock loader to the recovery slot, written (`on`) or cleared. Its
+/// zero belongs to it: the loader compares it whole, and what it clears itself it fills with 0xff. A second command at
+/// 16 KiB, where it does not look, goes.
+fn set_command(d: &BootDisk, on: bool) -> Result<(), String> {
+    mend_p6(d)?;
     if read_at(&d.misc, 16 * 1024, 13)? == b"boot-recovery" {
         put(&d.misc, 16 * 1024, &[0; 512])?;
     }
     if on {
-        put(&d.misc, 0, b"boot-recovery\0")?;
-        put(&d.boot, 0, b"OPEN858!")
-    } else {
-        put(&d.boot, 0, b"ANDROID!")?;
+        put(&d.misc, 0, b"boot-recovery\0")
+    } else if command_on(d)? {
         put(&d.misc, 0, &[0; 512])
+    } else {
+        Ok(())
     }
 }
 
-/// Whether the flags send the stock loader to the recovery slot: the command in misc, or the broken p6 magic.
-fn flags_on(d: &BootDisk) -> Result<bool, String> {
-    Ok(read_at(&d.misc, 0, 13)? == b"boot-recovery" || read_at(&d.boot, 0, 8)? == b"OPEN858!")
+/// Whether the command stands at the start of misc.
+fn command_on(d: &BootDisk) -> Result<bool, String> {
+    Ok(read_at(&d.misc, 0, 13)? == b"boot-recovery")
 }
 
-/// The flags are written in place: p6 must hold the stock boot image.
-fn flags_can_change(d: &BootDisk) -> Result<(), String> {
+/// The stock is about to be what the meter starts: p6 must hold its boot image, whole or as [`mend_p6`] finds it.
+fn stock_boots(d: &BootDisk) -> Result<(), String> {
     match &read_at(&d.boot, 0, 8)?[..] {
         b"ANDROID!" | b"OPEN858!" => Ok(()),
         _ => Err(format!("{} holds no stock boot image", d.boot.display())),
@@ -555,13 +534,22 @@ mod tests {
             (read(&self.d.disk), read(&self.d.boot), read(&self.d.misc), read(&self.d.recovery))
         }
 
-        /// The whole file of our loader from sector 16 on, over the stock loader's spare copy, and the flags set, with
-        /// no copy of the stock loader in the meter; returns the stock loader's backup.
+        /// Everything a switch or an update may have to clean up: the whole file of our loader from sector 16 on, over
+        /// the stock loader's spare copy, the command in misc, a second one, and p6 without its magic. With no copy of
+        /// the stock loader in the meter; returns the stock loader's backup.
         fn installed_whole(&self) -> Vec<u8> {
             let backup = std::fs::read(&self.d.disk).unwrap()[..BACKUP_LEN].to_vec();
             write_at(&self.d.disk, LOADER_AT, &ours()).unwrap();
-            set_flags(&self.d, true).unwrap();
+            self.spoil();
+            for at in [0, 16 * 1024] {
+                write_at(&self.d.misc, at, b"boot-recovery\0").unwrap();
+            }
             backup
+        }
+
+        /// p6 without the magic of the stock boot image, which the stock loader does not start.
+        fn spoil(&self) {
+            write_at(&self.d.boot, 0, b"OPEN858!").unwrap();
         }
 
         /// The same meter with that backup in it.
@@ -747,11 +735,9 @@ mod tests {
         assert_eq!(switch(&m.d, true, &no_sticks).unwrap(), "OpenDM858");
         // the stock loader was kept before ours went in
         assert_eq!(std::fs::read(m.d.keep.join(STOCK_LOADER)).unwrap(), before.0[..BACKUP_LEN]);
-        let (disk, boot, misc, _) = m.state();
+        let (disk, boot, misc, slot) = m.state();
         assert!(disk == m.disk_with(&before.0[..BACKUP_LEN], &ours()), "sector 16's place and nothing else");
-        assert_eq!(&boot[..8], b"OPEN858!");
-        assert_eq!(&misc[..14], b"boot-recovery\0");
-        assert_eq!(misc[14..], before.2[14..], "one command, and nothing else in misc");
+        assert!((boot, misc, slot) == (before.1.clone(), before.2.clone(), before.3.clone()));
         assert!(boots_opendm858(&m.d));
         // and back: every byte as it was
         let what = switch(&m.d, false, &no_sticks).unwrap();
@@ -766,21 +752,36 @@ mod tests {
     }
 
     #[test]
-    fn the_command_in_misc_ends_with_its_zero() {
+    fn the_command_in_misc_ends_with_its_zero_and_nothing_else_is_written() {
         let m = Meter::new("command");
-        std::fs::write(&m.d.misc, vec![0xff; 32 * 1024]).unwrap();
-        switch(&m.d, true, &no_sticks).unwrap();
-        assert_eq!(&m.state().2[..15], b"boot-recovery\0\xff");
+        let blank = vec![0xff; 32 * 1024];
+        std::fs::write(&m.d.misc, &blank).unwrap();
+        let before = m.state();
+        // no command to clear: misc stays as it is, whatever it holds
+        set_command(&m.d, false).unwrap();
+        assert!(m.state() == before);
+        set_command(&m.d, true).unwrap();
+        let (disk, boot, misc, slot) = m.state();
+        assert!(misc.starts_with(b"boot-recovery\0") && misc[14..] == blank[14..]);
+        assert!((disk, boot, slot) == (before.0, before.1, before.3));
+        set_command(&m.d, false).unwrap();
+        let misc = m.state().2;
+        assert!(misc[..512] == [0; 512] && misc[512..] == blank[512..]);
     }
 
     #[test]
-    fn a_second_command_in_misc_goes() {
-        let m = Meter::new("second-command");
+    fn p6_gets_its_magic_back_and_a_second_command_goes() {
+        let m = Meter::new("mend");
+        let before = m.state();
         for on in [true, false] {
+            m.spoil();
             write_at(&m.d.misc, 16 * 1024, b"boot-recovery").unwrap();
-            switch(&m.d, on, &no_sticks).unwrap();
-            assert!(m.state().2[14..].iter().all(|&b| b == 0));
+            set_command(&m.d, on).unwrap();
+            let (_, boot, misc, _) = m.state();
+            assert!(boot == before.1 && misc[14..].iter().all(|&b| b == 0));
+            assert_eq!(command_on(&m.d), Ok(on));
         }
+        assert!(m.state() == before);
     }
 
     #[test]
@@ -788,10 +789,7 @@ mod tests {
         let m = Meter::new("gel");
         let before = m.state();
         let backup = m.installed_whole();
-        // our loader with the flags cleared: it boots OpenDM858 all the same, and says so
-        set_flags(&m.d, false).unwrap();
         assert!(boots_opendm858(&m.d));
-        set_flags(&m.d, true).unwrap();
         let installed = m.state();
         // no stick: refused, and nothing written
         let e = switch(&m.d, false, &no_sticks).unwrap_err();
@@ -836,18 +834,21 @@ mod tests {
     }
 
     #[test]
-    fn the_flags_alone_bring_the_stock_back_when_its_loader_is_still_there() {
+    fn with_the_stock_loader_in_place_the_command_alone_decides() {
         // installed without our loader (opendm858-no-loader.txt, or emmc-install.sh install): no backup is needed
-        let m = Meter::new("flags");
-        set_flags(&m.d, true).unwrap();
+        let m = Meter::new("by-command");
+        let before = m.state();
+        set_command(&m.d, true).unwrap();
         assert!(boots_opendm858(&m.d));
-        let (disk_before, ..) = m.state();
         assert_eq!(switch(&m.d, false, &no_sticks).unwrap(), "Stock");
-        let (disk, boot, misc, _) = m.state();
-        assert_eq!(disk, disk_before);
-        assert_eq!(&boot[..8], b"ANDROID!");
-        assert!(misc.iter().all(|&b| b == 0));
+        assert!(m.state() == before);
         assert!(!boots_opendm858(&m.d));
+        // our loader in its place needs no command
+        set_command(&m.d, true).unwrap();
+        switch(&m.d, true, &no_sticks).unwrap();
+        let (disk, _, misc, _) = m.state();
+        assert!(disk == m.disk_with(&before.0[..BACKUP_LEN], &ours()) && misc == before.2);
+        assert!(boots_opendm858(&m.d));
     }
 
     #[test]
@@ -880,14 +881,16 @@ mod tests {
     }
 
     #[test]
-    fn a_p6_without_the_stock_boot_image_is_not_written() {
+    fn without_the_stock_boot_image_nothing_makes_the_stock_start() {
         let m = Meter::new("p6");
+        m.installed_with_a_backup();
         write_at(&m.d.boot, 0, b"SOMETHNG").unwrap();
         let before = m.state();
-        for on in [true, false] {
-            let e = switch(&m.d, on, &no_sticks).unwrap_err();
+        let pkg = gel(&m, &image(), Some(&ours_next()));
+        for e in [switch(&m.d, false, &no_sticks), m.install(&pkg)] {
+            let e = e.unwrap_err();
             assert!(e.ends_with("holds no stock boot image"), "{e}");
-            assert_eq!(m.state(), before);
+            assert!(m.state() == before);
         }
     }
 
@@ -896,6 +899,7 @@ mod tests {
     /// A GEL as build-gel.py packs it: tools/opendm858-boot.img, and the loader.
     fn gel(m: &Meter, image: &[u8], loader: Option<&[u8]>) -> PathBuf {
         let dir = m.root.join("gel");
+        let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("tools")).unwrap();
         std::fs::write(dir.join("tools/opendm858-boot.img"), image).unwrap();
         if let Some(l) = loader {
@@ -915,17 +919,17 @@ mod tests {
     #[test]
     fn an_update_brings_its_loader_when_ours_is_at_sector_16() {
         let m = Meter::new("update-ours");
+        let (_, p6, no_command, _) = m.state();
         let backup = m.installed_with_a_backup();
         for name in LEFTOVERS {
             std::fs::write(m.d.keep.join(name), b"old").unwrap();
         }
-        let flags = (m.state().1, m.state().2);
         let pkg = gel(&m, &image(), Some(&ours_next()));
         let msg = m.install(&pkg).unwrap();
         assert!(msg.ends_with("new loader"), "{msg}");
         let (disk, boot, misc, _) = m.state();
         assert!(disk == m.disk_with(&backup, &ours_next()), "sector 16's place; the rest is the stock's again");
-        assert_eq!((boot, misc), flags);
+        assert!((boot, misc) == (p6, no_command), "our loader needs neither");
         assert_eq!(slot(&m), image());
         assert_eq!(std::fs::read(m.d.keep.join(OUR_LOADER)).unwrap(), ours_next(), "the whole file, for FEL boots");
         assert!(LEFTOVERS.iter().all(|name| !m.d.keep.join(name).exists()));
@@ -955,6 +959,7 @@ mod tests {
     #[test]
     fn a_write_that_fails_leaves_the_version_before() {
         let m = Meter::new("update-fails");
+        let (_, p6, no_command, old) = m.state();
         let backup = m.installed_with_a_backup();
         let pkg = gel(&m, &image(), Some(&ours_next()));
         // a file that refuses writes stands in for the failing eMMC (root writes it anyway)
@@ -968,49 +973,41 @@ mod tests {
             std::fs::set_permissions(p, rights).unwrap();
         };
         // the loader's place, then the slot: the system before starts as it did
-        let before = m.state();
-        for (place, disk) in [(&m.d.disk, before.0.clone()), (&m.d.recovery, m.disk_with(&backup, &ours()))] {
+        for (place, disk) in [(&m.d.disk, m.state().0), (&m.d.recovery, m.disk_with(&backup, &ours()))] {
             read_only(place, true);
             let e = m.install(&pkg).unwrap_err();
             read_only(place, false);
             assert!(e.starts_with("nothing installed: "), "{e}");
-            assert!(m.state() == (disk, before.1.clone(), before.2.clone(), before.3.clone()));
+            assert!(m.state() == (disk, p6.clone(), no_command.clone(), old.clone()));
         }
     }
 
     #[test]
     fn an_update_leaves_the_stock_loader_and_keeps_its_own() {
         let m = Meter::new("update-stock");
-        let (disk_before, ..) = m.state();
         let pkg = gel(&m, &image(), Some(&ours_next()));
-        m.install(&pkg).unwrap();
-        assert_eq!(m.state().0, disk_before);
-        assert_eq!(slot(&m), image());
-        assert_eq!(std::fs::read(m.d.keep.join(OUR_LOADER)).unwrap(), ours_next());
+        for by_command in [false, true] {
+            set_command(&m.d, by_command).unwrap();
+            write_at(&m.d.recovery, 0, &image_before()).unwrap();
+            let (disk, boot, misc, _) = m.state();
+            m.install(&pkg).unwrap();
+            let after = m.state();
+            assert!((after.0, after.1, after.2) == (disk, boot, misc), "the command as it was");
+            assert_eq!(slot(&m), image());
+            assert_eq!(std::fs::read(m.d.keep.join(OUR_LOADER)).unwrap(), ours_next());
+        }
     }
 
     #[test]
-    fn an_update_whose_loader_is_not_ours_writes_nothing() {
+    fn an_update_whose_loader_is_not_ours_or_missing_writes_nothing() {
         let m = Meter::new("update-wrong-loader");
         let before = (m.state(), std::fs::read(m.d.keep.join(OUR_LOADER)).unwrap());
-        let pkg = gel(&m, &image(), Some(&stock()));
-        let e = m.install(&pkg).unwrap_err();
-        assert!(e.ends_with("is not the OpenDM858 loader"), "{e}");
-        assert!((m.state(), std::fs::read(m.d.keep.join(OUR_LOADER)).unwrap()) == before);
-    }
-
-    #[test]
-    fn a_bare_image_takes_the_loader_next_to_it() {
-        let m = Meter::new("update-bare");
-        let (disk_before, ..) = m.state();
-        let dir = m.root.join("release");
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join("opendm858-boot.img"), image()).unwrap();
-        std::fs::write(dir.join(OUR_LOADER), ours_next()).unwrap();
-        m.install(&dir.join("opendm858-boot.img")).unwrap();
-        assert_eq!(m.state().0, disk_before);
-        assert_eq!(slot(&m), image());
-        assert_eq!(std::fs::read(m.d.keep.join(OUR_LOADER)).unwrap(), ours_next());
+        for (loader, why) in [(Some(stock()), "is not the OpenDM858 loader"), (None, "in the package")] {
+            let pkg = gel(&m, &image(), loader.as_deref());
+            let e = m.install(&pkg).unwrap_err();
+            assert!(e.contains(OUR_LOADER) && e.ends_with(why), "{e}");
+            assert!((m.state(), std::fs::read(m.d.keep.join(OUR_LOADER)).unwrap()) == before);
+        }
     }
 
     #[test]
@@ -1061,25 +1058,9 @@ mod tests {
     }
 
     #[test]
-    fn an_image_the_loader_would_not_boot_needs_its_own() {
-        let m = Meter::new("update-bounds");
-        m.installed_with_a_backup();
-        let before = m.state();
-        let dir = m.root.join("release");
-        std::fs::create_dir_all(&dir).unwrap();
-        // the initramfs above what our loader takes: refused without its loader
-        let img = dir.join("opendm858-boot.img");
-        std::fs::write(&img, image_at(0x4A40_0000)).unwrap();
-        let e = m.install(&img).unwrap_err();
-        assert!(e.contains("does not boot this image"), "{e}");
-        assert!(m.state() == before);
-        // inside them it goes in, and the loader that is there stays
-        std::fs::write(&img, image()).unwrap();
-        m.install(&img).unwrap();
-        assert_eq!(slot(&m), image());
-        assert_eq!(m.state().0[LOADER_AT..LOADER_AT + PLACE_LEN], ours()[..PLACE_LEN]);
-        assert!(
-            falcon_takes(&image()) && !falcon_takes(&image_at(0x4A40_0000)) && !falcon_takes(&image_at(0x4340_0800))
-        );
+    fn our_loader_takes_only_what_lies_inside_its_bounds() {
+        assert!(falcon_takes(&image()));
+        // the initramfs above them, and one that does not start on a page
+        assert!(!falcon_takes(&image_at(0x4A40_0000)) && !falcon_takes(&image_at(0x4340_0800)));
     }
 }

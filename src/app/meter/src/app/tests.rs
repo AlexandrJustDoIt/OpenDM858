@@ -407,10 +407,12 @@ fn a_network_install_asks_the_same_question_and_cancels_cleanly() {
     press(&mut app, Action::BrowseCancel);
     assert_eq!(app.install_confirm(), None);
     assert!(app.pending_install.is_none());
-    // backups are refused, as Files refuses them
-    let backup = dir.join("dm858-p10-stock-recovery.img");
-    std::fs::write(&backup, b"x").unwrap();
-    assert!(app.install_from(backup.to_str().unwrap()).is_err());
+    // backups are refused, as Files refuses them, and so is the boot image without its loader
+    for name in ["dm858-p10-stock-recovery.img", "opendm858-boot.img"] {
+        let file = dir.join(name);
+        std::fs::write(&file, b"x").unwrap();
+        assert!(app.install_from(file.to_str().unwrap()).is_err());
+    }
     let _ = std::fs::remove_dir_all(&dir);
 }
 

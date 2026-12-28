@@ -215,10 +215,10 @@ def boot(m):
             return "STOCK", by + ", normal boot"
         return "STUCK", by + " finds p6 without its magic, misc does not send it to p10"
     if img in RELEASES:
-        return "ODM:" + img, by + ", by the flags"
+        return "ODM:" + img, by + ", by the command in misc"
     if img == "stock-recovery":
-        return "STOCK-RECOVERY", by + ", the flags point at the stock recovery"
-    return "STUCK", by + ", the flags point at p10 without a whole image"
+        return "STOCK-RECOVERY", by + ", sent by misc to the stock recovery"
+    return "STUCK", by + ", sent by misc to a p10 without a whole image"
 
 
 COMMAND = b"boot-recovery\0"
@@ -328,7 +328,6 @@ class Ctx:
         make_shims(self.shims)
         for r, rel in RELEASES.items():
             put(self.pkg, f"{r}/tools/opendm858-boot.img", rel["img"])
-            put(self.pkg, f"{r}-alone/opendm858-boot.img", rel["img"])
             put(self.pkg, f"{r}/tools/{LOADER_NAME}", rel["loader"])
             with tarfile.open(os.path.join(self.pkg, r + ".GEL"), "w:gz", compresslevel=1) as t:
                 t.add(os.path.join(self.pkg, r, "tools"), "tools")
@@ -428,9 +427,7 @@ def do_op(ctx, m, op, fault):
     if kind == "app-default":
         return run_app(ctx, m, fault, op[1])
     if kind == "app-update":
-        what = {"gel": op[1] + ".GEL", "img+loader": op[1] + "/tools/opendm858-boot.img",
-                "img": op[1] + "-alone/opendm858-boot.img"}[op[2]]
-        return run_app(ctx, m, fault, os.path.join(os.path.abspath(ctx.pkg), what))
+        return run_app(ctx, m, fault, os.path.join(os.path.abspath(ctx.pkg), op[1] + ".GEL"))
     raise ValueError(op)
 
 
@@ -439,74 +436,82 @@ def available(outcome):
     if outcome.startswith("ODM:"):
         ops = []
         for r in ("A", "B", "X"):
-            ops += [("app-update", r, k) for k in ("gel", "img+loader", "img")]
-            ops += [("ssh-install", r, True), ("ssh-install", r, False), ("ssh-loader-install", r), ("ssh-restore", r)]
+            ops += [("app-update", r), ("ssh-install", r, True), ("ssh-install", r, False), ("ssh-loader-install", r),
+                    ("ssh-restore", r)]
         return ops + [("ssh-loader-restore",), ("ssh-default", "us"), ("ssh-default", "stock"), ("app-default", "us"),
                       ("app-default", "stock")]
     if outcome.startswith("STOCK"):
-        return [("gel", r, f) for r in ("A", "B", "X") for f in (None, "no-loader", "stock-default", "no-flag")]
+        return [("gel", r, f) for r in ("A", "B", "X") for f in (None, "no-loader", "stock-default")]
     return []
 
 
 def promise(op, start):
-    """What `op` leaves on a meter that was `start`: (the image in p10, the loader the boot ROM starts, the flags: True,
-    False, or None for as they were)."""
-    disk, p6, p9 = (get(start, f) for f in ("mmcblk0", "mmcblk0p6", "mmcblk0p9"))
-    there = which_loader(disk)[0]
+    """What `op` leaves on a meter that was `start`: (the image in p10, the loader the boot ROM starts, whether misc has
+    the command that sends the stock loader to p10)."""
+    there = which_loader(get(start, "mmcblk0"))[0]
     image = p10_image(get(start, "mmcblk0p10"))
+    misc = get(start, "mmcblk0p9")[:13] == COMMAND[:13]
     kind = op[0]
     if kind == "gel":
-        ours, flags = op[2] in (None, "no-flag"), op[2] in (None, "no-loader")
-        return op[1], op[1] if ours else "stock", flags or None
+        return op[1], op[1] if op[2] is None else "stock", op[2] == "no-loader"
     if kind in ("app-update", "ssh-install", "ssh-restore"):
-        with_loader = op[2] in ("gel", "img+loader", True) if len(op) > 2 else False
-        # the stock loader at sector 16 is the owner's choice: it stays
+        # the stock loader at sector 16 is the owner's choice: it stays, with what it starts
         if there == "stock":
-            return op[1], "stock", None
-        return op[1], op[1] if with_loader else there, True
+            return op[1], "stock", misc
+        return op[1], op[1] if kind == "app-update" or op[2:] == (True,) else there, False
     if kind == "ssh-loader-install":
-        return image, op[1], None
+        return image, op[1], misc
     if kind == "ssh-loader-restore":
-        return image, "stock", None
+        return image, "stock", misc
     kept = next(r for r, rel in RELEASES.items() if rel["loader"] == get(start, f"{KEEP}/{LOADER_NAME}"))
-    return (image, kept, True) if op[1] == "us" else (image, "stock", False)
+    return image, kept if op[1] == "us" else "stock", False
 
 
 def boots(op, start):
     """What the meter boots once `op` went through."""
-    image, loader, flags = promise(op, start)
-    if flags is None:
-        flags = get(start, "mmcblk0p6")[:8] == b"OPEN858!"
-    return "ODM:" + image if loader != "stock" or flags else "STOCK"
+    image, loader, _ = promise(op, start)
+    return "ODM:" + image if loader != "stock" or misc_after(op, start).startswith(COMMAND) else "STOCK"
+
+
+def misc_after(op, start):
+    """misc once `op` went through: the command alone, or none, and nothing written where nothing has to change."""
+    misc = bytearray(get(start, "mmcblk0p9"))
+    if op[0].startswith("ssh-loader"):
+        return misc  # (that is the loader alone)
+    if misc[16 * KiB:][:13] == COMMAND[:13]:
+        misc[16 * KiB:16 * KiB + 512] = bytes(512)
+    if promise(op, start)[2]:
+        misc[:512] = COMMAND.ljust(512, b"\0")
+    elif misc[:13] == COMMAND[:13]:
+        misc[:512] = bytes(512)
+    return misc
 
 
 def broken_promises(op, start, m):
     """What is not as `op` promises, byte by byte: the loader in its place and everything else in the user area as the
-    stock had it, the flags, the slot, and what an install leaves in the meter."""
-    image, loader, flags = promise(op, start)
+    stock had it, p6 whole, misc, the slot, and what an install leaves in the meter."""
+    image, loader, _ = promise(op, start)
     wrong = []
     out = boot(m)[0]
     if out != boots(op, start):
         wrong.append(f"boots {out}, not {boots(op, start)}")
-    # (with our loader there already, a switch to it has nothing to write)
+    # (a loader that is there already is not written)
     there = which_loader(get(start, "mmcblk0"))[0]
     disk = bytearray(get(start, "mmcblk0") if op[-1] == "us" and there != "stock" else stock_disk())
     disk[LOADER_AT:LOADER_AT + PLACE_LEN] = STOCK_BOOT0 if loader == "stock" else RELEASES[loader]["loader"][:PLACE_LEN]
     if get(m, "mmcblk0") != disk:
         wrong.append("the user area")
-    p6, p9, p10 = (bytearray(get(start, f)) for f in ("mmcblk0p6", "mmcblk0p9", "mmcblk0p10"))
-    if flags is not None:
-        p6[:8] = b"OPEN858!" if flags else b"ANDROID!"
-        p9[:512] = COMMAND.ljust(512, b"\0") if flags else bytes(512)
-        p9[16 * KiB:16 * KiB + 512] = bytes(512)  # (where the stock U-Boot reads no command)
+    p6, p10 = (bytearray(get(start, f)) for f in ("mmcblk0p6", "mmcblk0p10"))
+    if op[0] != "ssh-loader-restore" or there != "stock":
+        p6[:8] = b"ANDROID!"
     if op[0] in ("gel", "app-update", "ssh-install", "ssh-restore"):
         p10[:IMG_LEN] = RELEASES[image]["img"]
     wrong += [f for f, want in (("mmcblk0p6", p6), ("mmcblk0p10", p10)) if get(m, f) != want]
-    if commands(get(m, "mmcblk0p9")) != commands(p9):
+    if commands(get(m, "mmcblk0p9")) != commands(misc_after(op, start)):
         wrong.append("mmcblk0p9")
     if op[0] in ("gel", "app-update", "ssh-install"):
         wrong += [f for f in OLD_FILES if get(m, f"{KEEP}/{f}") is not None]
-        if op[2] not in ("img", False) and get(m, f"{KEEP}/{LOADER_NAME}") != RELEASES[op[1]]["loader"]:
+        if op[2:] != (False,) and get(m, f"{KEEP}/{LOADER_NAME}") != RELEASES[op[1]]["loader"]:
             wrong.append("the kept loader")
     return wrong
 
@@ -516,13 +521,11 @@ def ways_out(op, m, said):
     without it on purpose, and the scripts say so."""
     stock = which_loader(get(m, "mmcblk0"))[0] == "stock"
     may = set(OLD_FILES)  # (nothing reads them)
-    if op[0] == "app-update" and not stock:
-        may |= {"mmcblk0p6", "mmcblk0p9"}  # our loader starts the slot whatever the flags say
     if op[0] in ("gel", "ssh-install") and re.search("cannot keep|did not take", said):
         if stock and get(m, f"{KEEP}/{LOADER_NAME}") is None:
             may.add("the kept loader")  # the boot choice asks for one; another release's might not start the image
         if op[0] == "gel" and get(m, "mmcblk0") == stock_disk():
-            may.add("the user area")  # the stock loader, whole in both places, starts the slot by the flags
+            may |= {"the user area", "mmcblk0p9"}  # the stock loader, whole in both places, starts the slot by misc
     return may
 
 
@@ -548,7 +551,7 @@ def quick_op(op):
     """--quick: the next release (B) on every path that writes in its own way, and the one out of A's bounds (X) where
     its image comes alone."""
     if op[0] in ("gel", "app-update", "ssh-install", "ssh-loader-install"):
-        return op[1] == "B" and op[2:] != ("img+loader",) or op[1:] in (("X", "img"), ("X", False))
+        return op[1] == "B" or op == ("ssh-install", "X", False)
     return op[0] != "ssh-restore"
 
 
@@ -571,13 +574,13 @@ def one_case(args):
     refused = NO_COPY in what and (op[0] in ("app-update", "ssh-install", "ssh-restore", "ssh-loader-install")
                                    or promise(op, start)[1] != which_loader(get(start, "mmcblk0"))[0])
     # and an image out of A's bounds alone only where the stock loader starts it, an earlier slot not even there
-    refused |= op in (("app-update", "X", "img"), ("ssh-install", "X", False)) and promise(op, start)[1] != "stock"
+    refused |= op == ("ssh-install", "X", False) and promise(op, start)[1] != "stock"
     refused |= op == ("ssh-restore", "X") and boots(op, start) != "STOCK"
     if bad(out):
         res["verdict"] = "FAIL"
     elif mode == "none":
         # an operation that goes through gives what it promises; one that is refused writes nothing
-        res["wrong"] = ["the user area, the flags or the slot, though it is refused"] if not ok and any(
+        res["wrong"] = ["the user area, p6, misc or the slot, though it is refused"] if not ok and any(
             get(m, f) != get(start, f) for f in DEVICES) else broken_promises(op, start, m) if ok else []
         if ok == refused or res["wrong"]:
             res["verdict"] = "FAIL"
@@ -592,9 +595,7 @@ def one_case(args):
         if out == "STOCK" and op[0] != "gel":
             again = ("gel", op[1] if op[0] in ("app-update", "ssh-install", "ssh-restore") else "A", None)
         elif out != "STOCK" and op[0] == "gel":
-            again = ("app-update", op[1], "gel")
-            if op[2] == "no-flag":
-                op = ("gel", op[1], None)  # the app's update sets the flags along with our loader
+            again = ("app-update", op[1])
         ok2, msg2, _ = do_op(ctx, m, again, NO_FAULT)
         wrong = broken_promises(again if again[0] == "gel" else op, start, m) if ok2 else ["it did not go through"]
         res["retry"] = dict(op=opname(again), completed=ok2, outcome=boot(m)[0], why=boot(m)[1], msg=msg2[-200:],
@@ -627,16 +628,25 @@ def build_starts(ctx):
 
     fresh = start("fresh", None, "a stock meter")
     gel = start("gel", fresh, "installed by the GEL", None)
-    for flag, what in (("no-loader", "stock loader kept"), ("stock-default", "stock default"), ("no-flag", "no flag")):
+    for flag, what in (("no-loader", "stock loader kept"), ("stock-default", "stock default")):
         start(flag, fresh, "installed by the GEL, " + what, flag)
-    # a loader written whole, U-Boot proper and all, covers the spare copy at sector 256; a second command in misc
-    whole = start("whole", gel, "installed, the loader written whole")
+
+    def spoil(d, *commands_at):
+        """What an install or a switch may have to clean up: p6 without its magic, and at these places in misc a command
+        without its zero."""
+        for f, at, data in [("mmcblk0p6", 0, b"OPEN858!")] + [("mmcblk0p9", c, COMMAND[:13]) for c in commands_at]:
+            b = bytearray(get(d, f))
+            b[at:at + len(data)] = data
+            put(d, f, bytes(b))
+
+    by_misc = os.path.join(ctx.work, "start-no-loader")
+    spoil(start("spoilt", by_misc, "installed, stock loader kept, p6 without its magic"), 16 * KiB)
+    # a loader written whole, U-Boot proper and all, covers the spare copy at sector 256
+    whole = start("whole", gel, "installed, the loader written whole, p6 without its magic")
     disk = bytearray(get(whole, "mmcblk0"))
     disk[LOADER_AT:LOADER_AT + OUR_LEN] = RELEASES["A"]["loader"]
     put(whole, "mmcblk0", bytes(disk))
-    misc = bytearray(get(whole, "mmcblk0p9"))
-    misc[16 * KiB:16 * KiB + 13] = COMMAND[:13]
-    put(whole, "mmcblk0p9", bytes(misc))
+    spoil(whole, 0, 16 * KiB)
     for f in OLD_FILES:
         put(whole, f"{KEEP}/{f}", b"from an earlier update")
     bare = start("bare", whole, "installed, the loader written whole, " + NO_COPY)

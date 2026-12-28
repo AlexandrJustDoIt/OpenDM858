@@ -1,7 +1,7 @@
 // Copyright (C) 2026 Julian Decker
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-//! Installing an update - a file on the USB stick picked in Files, an upload, a script's - and the default-boot flag.
+//! Installing an update: a download, a file on the USB stick picked in Files, an upload or a script's.
 
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -9,9 +9,9 @@ use std::path::{Path, PathBuf};
 use super::boot::{self, BootDisk, Sticks, OUR_LOADER};
 use super::{App, Overlay};
 
-/// Install an update package the user picked: a GEL (the stock updater's gzip tar) or a boot image, with the loader
-/// of its release (in the GEL, or next to the image); see `install_package_on`. `OPEN_DM_NO_INSTALL=1` refuses every
-/// install, whoever answers the question: for trying the update flow on a meter that must not be written.
+/// Install an update package the user picked: a GEL, the stock updater's gzip tar, with the boot image and the loader
+/// of its release; see `install_package_on`. `OPEN_DM_NO_INSTALL=1` refuses every install, whoever answers the
+/// question: for trying the update flow on a meter that must not be written.
 pub(super) fn install_package(pkg: &Path) -> Result<String, String> {
     if std::env::var_os("OPEN_DM_NO_INSTALL").is_some() {
         return Err("installs are off in this run (OPEN_DM_NO_INSTALL)".into());
@@ -22,30 +22,24 @@ pub(super) fn install_package(pkg: &Path) -> Result<String, String> {
     install()
 }
 
-/// Install an update on the meter `d`, unpacking a package in `tmp`: `boot::update` writes it. A GEL holds the image as
-/// tools/opendm858-boot.img, next to the loader; a bare image takes the loader next to it.
+/// Install an update on the meter `d`, unpacked in `tmp`: the image, tools/opendm858-boot.img in the package, and the
+/// loader next to it. `boot::update` writes them.
 pub(super) fn install_package_on(d: &BootDisk, pkg: &Path, tmp: &Path, sticks: Sticks) -> Result<String, String> {
-    let name = pkg.to_string_lossy().to_lowercase();
-    let (img, loader) = if name.ends_with(".img") {
-        let next_to = pkg.with_file_name(OUR_LOADER);
-        (pkg.to_path_buf(), next_to.is_file().then_some(next_to))
-    } else {
-        let _ = std::fs::remove_dir_all(tmp);
-        std::fs::create_dir_all(tmp).map_err(|e| format!("{}: {e}", tmp.display()))?;
-        let status = std::process::Command::new("tar")
-            .args(["-xzf"])
-            .arg(pkg)
-            .args(["-C"])
-            .arg(tmp)
-            .status()
-            .map_err(|e| format!("tar: {e}"))?;
-        if !status.success() {
-            return Err(format!("{}: unpack failed", pkg.display()));
-        }
-        let img =
-            find_file(tmp, &|p| p.extension().is_some_and(|x| x == "img")).ok_or("no boot image in the package")?;
-        (img, find_file(tmp, &|p| p.file_name().is_some_and(|n| n == OUR_LOADER)))
-    };
+    let _ = std::fs::remove_dir_all(tmp);
+    std::fs::create_dir_all(tmp).map_err(|e| format!("{}: {e}", tmp.display()))?;
+    let status = std::process::Command::new("tar")
+        .args(["-xzf"])
+        .arg(pkg)
+        .args(["-C"])
+        .arg(tmp)
+        .status()
+        .map_err(|e| format!("tar: {e}"))?;
+    if !status.success() {
+        return Err(format!("{}: unpack failed", pkg.display()));
+    }
+    let img = find_file(tmp, &|p| p.extension().is_some_and(|x| x == "img")).ok_or("no boot image in the package")?;
+    let loader = find_file(tmp, &|p| p.file_name().is_some_and(|n| n == OUR_LOADER))
+        .ok_or(format!("no {OUR_LOADER} in the package"))?;
     let read = |p: &Path| std::fs::read(p).map_err(|e| format!("{}: {e}", p.display()));
     let data = read(&img)?;
     if !data.starts_with(b"ANDROID!") {
@@ -60,8 +54,7 @@ pub(super) fn install_package_on(d: &BootDisk, pkg: &Path, tmp: &Path, sticks: S
     std::fs::File::open(&d.recovery)
         .and_then(|f| f.take(slot).read_to_end(&mut old))
         .map_err(|e| format!("{}: {e}", d.recovery.display()))?;
-    let loader = loader.as_deref().map(read).transpose()?;
-    let new_loader = boot::update(d, loader.as_deref(), &data, &old, sticks)?;
+    let new_loader = boot::update(d, &read(&loader)?, &data, &old, sticks)?;
     Ok(format!("Update installed: {} ({len} bytes){}", img.display(), if new_loader { ", new loader" } else { "" }))
 }
 
@@ -131,14 +124,13 @@ impl App {
     }
 }
 
-/// What may be installed, by a file's name: the update files, never the backups that sit next to them (picking a
-/// backup would install the old system back - the report of an update that changed nothing).
+/// What may be installed, by a file's name: the update files, never the backups that sit next to them.
 pub(super) fn update_file_kind(name: &str) -> Result<(), String> {
     let lower = name.to_lowercase();
     if lower.contains("backup") || lower.contains("stock-loader") || lower.starts_with("dm858-") {
         return Err(format!("{name}: this is a backup, not an update"));
     }
-    if lower.ends_with(".gel") || lower.ends_with(".img") || lower.ends_with(".tar.gz") {
+    if lower.ends_with(".gel") || lower.ends_with(".tar.gz") {
         Ok(())
     } else {
         Err(format!("{name}: not an update file"))
