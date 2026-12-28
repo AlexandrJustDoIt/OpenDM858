@@ -476,8 +476,7 @@ Display. In the rail's row the title - a section's name, a page's after it - wit
   taken), and its slope, -2 mV/K as it starts. Each row's note says what the sensor reads now, in the Sensor
   function.
 - **Tone** (Sound): the beeper's tone - 1, 2, 3 or 4 kHz, the stock's 2 kHz as it starts; a pick beeps once in it.
-  The driver's own ioctl sets it (`src/kernel/sunxi/modules/ord_gpio_ctl`, `0x40047809`, the stock's duty kept at every
-  tone); a driver without it beeps at 2 kHz whatever is picked.
+  The stock's duty cycle, 90 %, is kept at every tone (`src/app/meter/src/app/beep.rs`).
 - **dB and dBm** (Measurement): the dB reference (a power in dBm, -120 to 120, 0 as the DM858 starts; SET 0 dB in
   the reading card takes it from the reading) and the reference resistance (2 to 8000 Ω, 600 Ω as it starts) that dBm
   and dB take the power in.

@@ -1,0 +1,88 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: OpenDM858 <opendm858@example.invalid>
+Date: Mon, 28 Dec 2026 00:00:00 +0000
+Subject: [PATCH] drm/sun4i: tcon: add the R40's TCON-LCD
+
+The R40 drives a DSI panel through the CPU (trigger) interface of its
+TCON-LCD, as the A64 does. The mixers reach it through TCON-TOP. Three
+things differ from what the driver does today; they come from
+Allwinner's BSP, and the registers of the DM858's stock firmware have
+the same values:
+
+- The FIFO flush stays set until it is cleared (CPU_IF 0x10000005).
+- The start delay counts the R40's 297 MHz DE clock (TRI2 0x4a85000a).
+- The block space is written as it is, where the block size is written
+  less one (TRI0 0x03b803ff).
+
+The driver's only board with a DSI in this tree is the R40's, so the
+three are not made conditional.
+---
+ drivers/gpu/drm/sun4i/sun4i_tcon.c | 20 ++++++++++++++++++--
+ drivers/gpu/drm/sun4i/sun4i_tcon.h |  2 +-
+ 2 files changed, 19 insertions(+), 3 deletions(-)
+
+diff --git a/drivers/gpu/drm/sun4i/sun4i_tcon.c b/drivers/gpu/drm/sun4i/sun4i_tcon.c
+index ab4409dcbf30..498631ee6a73 100644
+--- a/drivers/gpu/drm/sun4i/sun4i_tcon.c
++++ b/drivers/gpu/drm/sun4i/sun4i_tcon.c
+@@ -109,6 +109,14 @@ static void sun4i_tcon_channel_set_status(struct sun4i_tcon *tcon, int channel,
+ 	if (enabled) {
+ 		clk_prepare_enable(clk);
+ 		clk_rate_exclusive_get(clk);
++
++		/*
++		 * The FIFO flush that sun4i_tcon0_mode_set_cpu() asks for does
++		 * not end by itself on the R40: end it once the TCON runs.
++		 */
++		if (channel == 0)
++			regmap_update_bits(tcon->regs, SUN4I_TCON0_CPU_IF_REG,
++					   SUN4I_TCON0_CPU_IF_TRI_FIFO_FLUSH, 0);
+ 	} else {
+ 		clk_rate_exclusive_put(clk);
+ 		clk_disable_unprepare(clk);
+@@ -402,8 +410,9 @@ static void sun4i_tcon0_mode_set_cpu(struct sun4i_tcon *tcon,
+ 	regmap_write(tcon->regs, SUN4I_TCON0_CPU_TRI1_REG,
+ 		     SUN4I_TCON0_CPU_TRI1_BLOCK_NUM(mode->vdisplay));
+ 
+-	start_delay = (mode->crtc_vtotal - mode->crtc_vdisplay - 10 - 1);
+-	start_delay = start_delay * mode->crtc_htotal * 149;
++	/* as the Allwinner BSP has it, with the R40's 297 MHz DE clock */
++	start_delay = (mode->crtc_vtotal - mode->crtc_vdisplay - 8 - 1);
++	start_delay = start_delay * mode->crtc_htotal * 297;
+ 	start_delay = start_delay / (mode->crtc_clock / 1000) / 8;
+ 	regmap_write(tcon->regs, SUN4I_TCON0_CPU_TRI2_REG,
+ 		     SUN4I_TCON0_CPU_TRI2_TRANS_START_SET(10) |
+@@ -1522,6 +1531,12 @@ static const struct sun4i_tcon_quirks sun8i_r40_tv_quirks = {
+ 	.set_mux		= sun8i_r40_tcon_tv_set_mux,
+ };
+ 
++static const struct sun4i_tcon_quirks sun8i_r40_lcd_quirks = {
++	.has_channel_0		= true,
++	.dclk_min_div		= 1,
++	.set_mux		= sun8i_r40_tcon_tv_set_mux,
++};
++
+ static const struct sun4i_tcon_quirks sun8i_v3s_quirks = {
+ 	.has_channel_0		= true,
+ 	.dclk_min_div		= 1,
+@@ -1557,6 +1572,7 @@ const struct of_device_id sun4i_tcon_of_table[] = {
+ 	{ .compatible = "allwinner,sun8i-a33-tcon", .data = &sun8i_a33_quirks },
+ 	{ .compatible = "allwinner,sun8i-a83t-tcon-lcd", .data = &sun8i_a83t_lcd_quirks },
+ 	{ .compatible = "allwinner,sun8i-a83t-tcon-tv", .data = &sun8i_a83t_tv_quirks },
++	{ .compatible = "allwinner,sun8i-r40-tcon-lcd", .data = &sun8i_r40_lcd_quirks },
+ 	{ .compatible = "allwinner,sun8i-r40-tcon-tv", .data = &sun8i_r40_tv_quirks },
+ 	{ .compatible = "allwinner,sun8i-v3s-tcon", .data = &sun8i_v3s_quirks },
+ 	{ .compatible = "allwinner,sun9i-a80-tcon-lcd", .data = &sun9i_a80_tcon_lcd_quirks },
+diff --git a/drivers/gpu/drm/sun4i/sun4i_tcon.h b/drivers/gpu/drm/sun4i/sun4i_tcon.h
+index fa23aa23fe4a..49f4df31a2fa 100644
+--- a/drivers/gpu/drm/sun4i/sun4i_tcon.h
++++ b/drivers/gpu/drm/sun4i/sun4i_tcon.h
+@@ -183,7 +183,7 @@
+ #define SUN4I_TCON_CEU_RANGE_B_REG		0x148
+ 
+ #define SUN4I_TCON0_CPU_TRI0_REG		0x160
+-#define SUN4I_TCON0_CPU_TRI0_BLOCK_SPACE(space)		((((space) - 1) & 0xfff) << 16)
++#define SUN4I_TCON0_CPU_TRI0_BLOCK_SPACE(space)		(((space) & 0xfff) << 16)
+ #define SUN4I_TCON0_CPU_TRI0_BLOCK_SIZE(size)		(((size) - 1) & 0xfff)
+ 
+ #define SUN4I_TCON0_CPU_TRI1_REG		0x164

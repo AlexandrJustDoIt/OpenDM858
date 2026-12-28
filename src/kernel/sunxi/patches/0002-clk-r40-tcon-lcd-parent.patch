@@ -1,29 +1,31 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: OpenDM858 <opendm858@example.invalid>
+Date: Mon, 28 Dec 2026 00:00:00 +0000
 Subject: [PATCH] clk: sunxi-ng: r40: the TCON-LCDs keep their parent
 
 With CLK_SET_RATE_PARENT and reparenting allowed, a rate request on a
 TCON-LCD clock moves it to whichever PLL gives the rate most exactly and
-retunes that PLL, pll-video0, which other display clocks share. Keep the
-parent the device tree assigns (pll-mipi on the DM858, as its stock firmware
-runs it).
+retunes that PLL: pll-video0, which other display clocks share.
 
+Keep the parent the device tree assigns: pll-mipi on the DM858, as its
+stock firmware runs it.
 ---
+ drivers/clk/sunxi-ng/ccu-sun8i-r40.c | 11 +++++++++--
+ 1 file changed, 9 insertions(+), 2 deletions(-)
+
 diff --git a/drivers/clk/sunxi-ng/ccu-sun8i-r40.c b/drivers/clk/sunxi-ng/ccu-sun8i-r40.c
-index 2f51cea..7c06229 100644
+index 2f51ceab8016..d1c2b1c1a677 100644
 --- a/drivers/clk/sunxi-ng/ccu-sun8i-r40.c
 +++ b/drivers/clk/sunxi-ng/ccu-sun8i-r40.c
-@@ -666,13 +666,20 @@ static SUNXI_CCU_M_WITH_MUX_GATE(de_clk, "de", de_parents,
- static SUNXI_CCU_M_WITH_MUX_GATE(mp_clk, "mp", de_parents,
- 				 0x108, 0, 4, 24, 3, BIT(31), 0);
- 
-+/*
-+ * The TCON-LCDs keep the parent the device tree assigns (pll-mipi on the DM858, as its stock firmware runs it): the
-+ * clock core would otherwise move them to whichever PLL gives the rate most exactly, and retune pll-video0, which
-+ * other display clocks share.
-+ */
+@@ -669,10 +669,17 @@ static SUNXI_CCU_M_WITH_MUX_GATE(mp_clk, "mp", de_parents,
  static const char * const tcon_parents[] = { "pll-video0", "pll-video1",
  					     "pll-video0-2x", "pll-video1-2x",
  					     "pll-mipi" };
++/*
++ * The TCON-LCDs keep the parent the device tree gives them: a rate request
++ * would otherwise move them to pll-video0 and retune it, and other display
++ * clocks run from it.
++ */
  static SUNXI_CCU_MUX_WITH_GATE(tcon_lcd0_clk, "tcon-lcd0", tcon_parents,
 -			       0x110, 24, 3, BIT(31), CLK_SET_RATE_PARENT);
 +			       0x110, 24, 3, BIT(31),

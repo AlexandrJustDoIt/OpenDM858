@@ -75,7 +75,6 @@ jobs:
         run: |
           for f in src/kernel/sunxi/*.sh src/kernel/sunxi/uboot/*.sh; do sh -n "$f" || exit 1; done
           bash -n src/kernel/sunxi/gel/do_extract.sh
-          python3 -m py_compile src/kernel/sunxi/mkboot.py
       - name: The boot layout, the image packer and the falcon address check
         run: |
           sh src/kernel/sunxi/check-layout.sh

@@ -20,7 +20,6 @@ out="$here/out/release"
 
 git -C "$root" diff --quiet HEAD || {
 	echo "release.sh: the tree has changes; a release is built from a clean checkout" >&2
-	echo "  (the initramfs packed again counts: git checkout src/kernel/sunxi/initramfs.cpio.zst)" >&2
 	exit 1
 }
 version=$(sed -n 's/^version = "\(.*\)"/\1/p' "$root/src/app/meter/Cargo.toml" | head -1)

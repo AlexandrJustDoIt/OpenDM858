@@ -112,7 +112,7 @@ def cells(table, indent):
     return "\n".join(indent + " ".join(f"0x{w:06x}" for w in words[k:k + 8]) for k in range(0, 256, 8))
 
 
-def block(indent="\t\t"):
+def block(indent):
     """the DTS text: the table in use, then the others commented out"""
     out = [f"{indent}/* the gamma tables: src/kernel/sunxi/panel/gamma.py --write, docs/components/LCD.md */"]
     for name in [IN_USE] + [w for w in WHITES if w != IN_USE]:
@@ -129,10 +129,10 @@ def block(indent="\t\t"):
 
 if len(sys.argv) == 3 and sys.argv[1] == "--write":
     dts = open(sys.argv[2]).read()
-    pat = re.compile(r"[ \t]*/\* the gamma tables: .*?/\* end of the gamma tables \*/", re.S)
+    pat = re.compile(r"([ \t]*)/\* the gamma tables: .*?/\* end of the gamma tables \*/", re.S)
     if len(pat.findall(dts)) != 1:
         sys.exit(f"{sys.argv[2]}: no single block of gamma tables")
-    open(sys.argv[2], "w").write(pat.sub(lambda m: block(), dts))
+    open(sys.argv[2], "w").write(pat.sub(lambda m: block(m[1]), dts))
     print(f"{sys.argv[2]}: the gamma tables written, {WHITES[IN_USE][1]} in use")
 else:
     name = sys.argv[1] if len(sys.argv) > 1 else IN_USE

@@ -18,8 +18,7 @@ switches the relays and the front end like an installed one (section 8).
     (`src/kernel/sunxi/uart-capture.sh`).
   - To rebuild userspace/initramfs: Rust target `armv7-unknown-linux-musleabihf`, `arm-linux-gnueabihf-gcc`, `python3`
     (see `src/kernel/sunxi/initramfs.sh`).
-  - To rebuild the kernel/modules: `docker` and the scripts `src/kernel/sunxi/build.sh` /
-    `src/kernel/sunxi/build-fast.sh`.
+  - To rebuild the kernel/modules: `docker` (`src/kernel/sunxi/build.sh`).
 - Permissions for USB/UART (udev, or run with the required privileges). FEL uses the USB device `1f3a:efe8`.
 
 ## 2. USB device states (how to tell them apart)
@@ -47,23 +46,23 @@ cd src/app/meter && cargo build --release --target armv7-unknown-linux-musleabih
 Artifact: `src/app/target/armv7-unknown-linux-musleabihf/release/opendm858`
 
 ### 3.2 Initramfs (required after changing `opendm858`/rcS)
-`fel-boot.sh` loads an initramfs that contains `opendm858` and the display modules (from `out/base/modules.tar.gz`). If
+`fel-boot.sh` loads an initramfs that contains `opendm858` and the kernel's modules (from `out/base/modules.tar.gz`). If
 the initramfs is older than the built modules, `fel-boot.sh` (by default) refuses to run.
 ```bash
 src/kernel/sunxi/initramfs.sh
-# result: src/kernel/sunxi/initramfs.cpio.zst (fel-boot.sh loads it and the install image carries it) and .cpio.gz
+# result: src/kernel/sunxi/initramfs.cpio.zst (fel-boot.sh loads it and the install image carries it)
 ```
-The `rcS` in the initramfs sets up the environment, sets PE5 (analog_power), waits for the display (`/dev/fb0`, its
+The `rcS` in the initramfs sets up the environment, loads the display modules, waits for the display (`/dev/fb0`, its
 console), then starts `/opendm858 --live --display --device /dev/spidev0.0 --actuate-hy3131 --actuate-595`: the meter
 with its real front end and relays. Without a spidev it starts the simulated front end instead. Extra arguments:
 `OPEN_DM_EXTRA_ARGS`.
 
 ### 3.3 Kernel/DTB/modules (if kernel/patches/dts changed)
 - First full build (once, fills the docker volume): `src/kernel/sunxi/build.sh`
-- Incremental cycle (rebuilds and updates the initramfs): `src/kernel/sunxi/build-fast.sh`
+- Incremental cycle (rebuilds what changed and updates the initramfs): `src/kernel/sunxi/build.sh fast`
 
 Default artifacts: `src/kernel/sunxi/out/base/zImage`, `src/kernel/sunxi/out/base/sun8i-r40-rigol-dm858.dtb`,
-`src/kernel/sunxi/out/base/System.map`, modules in `src/kernel/sunxi/out/base/modules/`.
+`src/kernel/sunxi/out/base/System.map`, modules in `src/kernel/sunxi/out/base/modules.tar.gz`.
 
 ## 4. Entering FEL from stock (main method - ADB)
 
@@ -71,21 +70,17 @@ Default artifacts: `src/kernel/sunxi/out/base/zImage`, `src/kernel/sunxi/out/bas
 1. Connect the DM858 to the host over USB; make sure the instrument is in stock: `lsusb` shows `1ab1:210a`.
 2. Connect ADB (the project scripts use network ADB):  
    ```bash
-   adb connect 192.168.50.147:55555
+   adb connect <meter>:55555
    adb devices
    ```  
-   Expected: `192.168.50.147:55555    device`.
+   Expected: `<meter>:55555    device`, `<meter>` being the instrument's address.
 3. If ADB does not come up: check that the instrument is in stock, that the address/network are reachable, that the ADB
-   server is fine (`adb kill-server && adb start-server`), and that network ADB is enabled on the instrument. The
-   address may differ from the one given in `src/kernel/sunxi/fel-cycle.sh`.
-
-> Note: `src/kernel/sunxi/fel-cycle.sh` hard-codes `192.168.50.147:55555`. If the IP is different, do the steps by hand
-> (see below) or adapt the script temporarily.
+   server is fine (`adb kill-server && adb start-server`), and that network ADB is enabled on the instrument.
 
 ### 4.2 Switching stock to FEL
 From stock over ADB:
 ```bash
-adb -s 192.168.50.147:55555 shell reboot efex
+adb -s <meter>:55555 shell reboot efex
 ```
 After a few seconds the USB device should change to FEL:
 ```bash
@@ -122,9 +117,9 @@ It does: wait for the device (Android/FEL), recovery from a stale FEL if needed,
 a ready FEL, start UART capture, `fel-boot.sh`, log stream/summary.
 ```bash
 # from the repository root
-src/kernel/sunxi/fel-cycle.sh /tmp/uart.log
+METER=<meter> src/kernel/sunxi/fel-cycle.sh /tmp/uart.log
 ```
-- Requires ADB reachable at `192.168.50.147:55555` when the device is in stock.
+- Requires ADB reachable at `<meter>:55555` when the device is in stock (`METER=<meter>:PORT` for another port).
 - On completion/idle it prints the log tail with markers (`opendm858 init`, `disp_init finish`, panic/trace, etc.).
 
 ### 5.2 Option B - FEL boot only (the device is already in `1f3a:efe8`)
@@ -214,17 +209,17 @@ Default parameters (see `src/kernel/sunxi/initramfs.sh` / `src/app/meter/src/net
 
 Connecting from the host:
 ```bash
-ssh root@192.168.50.147
+ssh root@<meter>
 ```
 
 If the SSH client rejects an empty password or tries keys first:
 ```bash
-ssh -o PreferredAuthentications=password -o PubkeyAuthentication=no root@192.168.50.147
+ssh -o PreferredAuthentications=password -o PubkeyAuthentication=no root@<meter>
 ```
 
 Notes:
-- The host must have a route to the network `192.168.50.0/24` (for example, an IP `192.168.50.x/24` on a host
-  interface).
+- The host must have a route to the meter's network (with the template's address, for example, an IP
+  `192.168.50.x/24` on a host interface).
 - The ed25519 host key is generated at boot if it is not in `/etc/dropbear`; with a FEL/RAM boot and no saved state the
   key may change between boots, so the SSH client may warn about a changed key.
 - SSH can be disabled/enabled and the network configured in Settings > Network; the settings are saved to the OpenDM858
@@ -232,9 +227,8 @@ Notes:
 
 ## 6. What should happen after boot
 - U-Boot -> kernel (6.12, `-opendm858`) -> initramfs `/init` (busybox) load in turn.
-- `rcS`: mount proc/sys/dev(/devtmpfs/debugfs), reset the display path and modprobe the display modules (mainline DRM),
-  `devmem` PE5=HIGH, wait for `/dev/fb0`, `kdgraphics`, start the UI. With `OPEN_DM_HY_PROBE_DEBUG=1` set in it, it
-  first reads the HY3131's registers onto the UART.
+- `rcS`: mount proc/sys/dev(/devtmpfs/debugfs) and the meter's partitions, modprobe the display modules (mainline DRM)
+  and those of the USB adapters, wait for `/dev/fb0`, `kdgraphics`, start the UI.
 - On UART: boot messages, `opendm858 init: ...` logs, the marker `opendm858 init: shell available on ttyS0` and an
   interactive shell available on `ttyS0` (see 5.4). On the screen (if the display works) the UI starts.
 - If a spidev is present, the UI starts with the hardware front end (`/dev/spidev0.0`, `actuate-hy3131`, `actuate-595`).
@@ -243,13 +237,13 @@ Notes:
   `readad` (over the command FIFO) prints the raw AD1, AD2 and low-pass registers.
 
 ## 7. Common problems
-- **`adb devices` is empty / `Connection refused` to `192.168.50.147:55555`**: no connection to the instrument's ADB;
+- **`adb devices` is empty / `Connection refused` to `<meter>:55555`**: no connection to the instrument's ADB;
   `fel-cycle.sh` cannot do `reboot efex`. Connect ADB to the right address/transport or enter FEL in hardware, then run
   `fel-boot.sh`.
 - **`no usable FEL` / stale FEL**: the device is in `1f3a:efe8`, but `sunxi-fel version` does not succeed - a USB
   reset/reconnect is needed (see the `fel-cycle.sh` logic), then retry.
 - **`error: initramfs.cpio.zst is older than .../modules.tar.gz`**: rebuild the initramfs
-  (`src/kernel/sunxi/initramfs.sh` or `src/kernel/sunxi/build-fast.sh`).
+  (`src/kernel/sunxi/initramfs.sh`).
 - **`missing .../u-boot-sunxi-with-spl.bin` / `zImage` / `dtb` / `initramfs`**: build the missing artifacts (see section
   3 and `src/kernel/sunxi/README.md`).
 - **No `/dev/ttyUSB0` or an empty UART log**: set `UART=/dev/ttyUSBx`, check permissions/cable/the 115200 speed.

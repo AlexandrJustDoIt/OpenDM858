@@ -1,25 +1,29 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: dekajoule <10848788+dekajoule@users.noreply.github.com>
-Subject: input: edt-ft5x06: add focaltech,ft5422, a part on FocalTech firmware
+Date: Mon, 28 Dec 2026 00:00:00 +0000
+Subject: [PATCH] input: edt-ft5x06: add focaltech,ft5422, a part on FocalTech
+ firmware
 
 The driver takes every part for an EDT design and guesses the model from
-registers 0xbb and 0xa8. On FocalTech's own firmware those registers hold
-other things, 0xa8 for one is the panel maker's id, so the guess can pick
-the M06 protocol or the Evervision variant with its swapped axes. The
-tuning registers the driver then reads and writes do not exist on these
-parts either.
+registers 0xbb and 0xa8. On FocalTech's own firmware those registers
+hold other things, 0xa8 for one is the panel maker's id, so the guess
+can pick the M06 protocol or the Evervision variant with its swapped
+axes. The tuning registers the driver then reads and writes do not exist
+on these parts either.
 
 Add the compatible with chip data that names the expected chip id, and a
 new version for it. Such a part is identified by registers 0xa3 and 0x9f
-alone. The id is 0x5422, as in FocalTech's chip table in this tree, and the
-read is retried for about a second because the part may still be coming
-out of reset. If the id never shows up the probe fails instead of driving
-an unknown part.
+alone. The id is 0x5422, as in FocalTech's chip table in this tree, and
+the read is retried for about a second because the part may still be
+coming out of reset. If the id never shows up the probe fails instead of
+driving an unknown part.
 
-The new version has no tuning registers at all, so threshold and gain now
-get the NO_REGISTER test the other registers already had. That test is true
-for every other version, so they behave as before. The sysfs attributes
-answer -ENODEV for the new version and factory mode stays M06 only, which
-leaves the hibernate command on suspend as the only write to the part.
+The new version has no tuning registers at all, so threshold and gain
+now get the NO_REGISTER test the other registers already had. That test
+is true for every other version, so they behave as before. The sysfs
+attributes answer -ENODEV for the new version and factory mode stays M06
+only, which leaves the hibernate command on suspend as the only write to
+the part.
 
 The touch report itself has the layout of the other non-M06 parts. Ten
 points are read: slots a five point part does not use read as reserved
@@ -27,8 +31,12 @@ events and are skipped.
 
 An i2c id goes in beside the OF one, so the module also matches a client
 instantiated by name.
-
 ---
+ drivers/input/touchscreen/edt-ft5x06.c | 88 ++++++++++++++++++++++++--
+ 1 file changed, 81 insertions(+), 7 deletions(-)
+
+diff --git a/drivers/input/touchscreen/edt-ft5x06.c b/drivers/input/touchscreen/edt-ft5x06.c
+index 85c6d8ce003f..2bd2ad567dc1 100644
 --- a/drivers/input/touchscreen/edt-ft5x06.c
 +++ b/drivers/input/touchscreen/edt-ft5x06.c
 @@ -57,6 +57,9 @@
@@ -50,7 +58,7 @@ instantiated by name.
  
  #define EDT_DEFAULT_NUM_X		1024
  #define EDT_DEFAULT_NUM_Y		1024
-@@ -92,6 +97,7 @@
+@@ -92,6 +97,7 @@ enum edt_ver {
  	EDT_M12,
  	EV_FT,
  	GENERIC_FT,
@@ -58,7 +66,7 @@ instantiated by name.
  };
  
  struct edt_reg_addr {
-@@ -151,6 +157,7 @@
+@@ -151,6 +157,7 @@ struct edt_ft5x06_ts_data {
  
  struct edt_i2c_chip_data {
  	int  max_support_points;
@@ -66,7 +74,7 @@ instantiated by name.
  };
  
  static const struct regmap_config edt_ft5x06_i2c_regmap_config = {
-@@ -587,8 +594,11 @@
+@@ -587,8 +594,11 @@ static void edt_ft5x06_restore_reg_parameters(struct edt_ft5x06_ts_data *tsdata)
  	struct edt_reg_addr *reg_addr = &tsdata->reg_addr;
  	struct regmap *regmap = tsdata->regmap;
  
@@ -80,7 +88,7 @@ instantiated by name.
  	if (reg_addr->reg_offset != NO_REGISTER)
  		regmap_write(regmap, reg_addr->reg_offset, tsdata->offset);
  	if (reg_addr->reg_offset_x != NO_REGISTER)
-@@ -976,6 +986,43 @@
+@@ -976,6 +986,43 @@ static int edt_ft5x06_ts_identify(struct i2c_client *client,
  	return 0;
  }
  
@@ -124,7 +132,7 @@ instantiated by name.
  static void edt_ft5x06_ts_get_defaults(struct device *dev,
  				       struct edt_ft5x06_ts_data *tsdata)
  {
-@@ -986,13 +1033,15 @@
+@@ -986,13 +1033,15 @@ static void edt_ft5x06_ts_get_defaults(struct device *dev,
  
  	error = device_property_read_u32(dev, "threshold", &val);
  	if (!error) {
@@ -142,7 +150,7 @@ instantiated by name.
  		tsdata->gain = val;
  	}
  
-@@ -1024,8 +1073,11 @@
+@@ -1024,8 +1073,11 @@ static void edt_ft5x06_ts_get_parameters(struct edt_ft5x06_ts_data *tsdata)
  	struct regmap *regmap = tsdata->regmap;
  	unsigned int val;
  
@@ -156,7 +164,7 @@ instantiated by name.
  	if (reg_addr->reg_offset != NO_REGISTER)
  		regmap_read(regmap, reg_addr->reg_offset, &tsdata->offset);
  	if (reg_addr->reg_offset_x != NO_REGISTER)
-@@ -1118,6 +1170,18 @@
+@@ -1118,6 +1170,18 @@ static void edt_ft5x06_ts_set_regs(struct edt_ft5x06_ts_data *tsdata)
  		reg_addr->reg_num_x = NO_REGISTER;
  		reg_addr->reg_num_y = NO_REGISTER;
  		break;
@@ -175,7 +183,7 @@ instantiated by name.
  	}
  }
  
-@@ -1273,7 +1337,10 @@
+@@ -1273,7 +1337,10 @@ static int edt_ft5x06_ts_probe(struct i2c_client *client)
  	tsdata->factory_mode = false;
  	i2c_set_clientdata(client, tsdata);
  
@@ -187,7 +195,7 @@ instantiated by name.
  	if (error) {
  		dev_err(&client->dev, "touchscreen probe failed\n");
  		return error;
-@@ -1479,6 +1546,11 @@
+@@ -1479,6 +1546,11 @@ static const struct edt_i2c_chip_data edt_ft5x06_data = {
  	.max_support_points = 5,
  };
  
@@ -199,7 +207,7 @@ instantiated by name.
  static const struct edt_i2c_chip_data edt_ft5452_data = {
  	.max_support_points = 5,
  };
-@@ -1503,6 +1575,7 @@
+@@ -1503,6 +1575,7 @@ static const struct i2c_device_id edt_ft5x06_ts_id[] = {
  	{ .name = "edt-ft5x06", .driver_data = (long)&edt_ft5x06_data },
  	{ .name = "edt-ft5506", .driver_data = (long)&edt_ft5506_data },
  	{ .name = "ev-ft5726", .driver_data = (long)&edt_ft5506_data },
@@ -207,7 +215,7 @@ instantiated by name.
  	{ .name = "ft5452", .driver_data = (long)&edt_ft5452_data },
  	/* Note no edt- prefix for compatibility with the ft6236.c driver */
  	{ .name = "ft6236", .driver_data = (long)&edt_ft6236_data },
-@@ -1518,6 +1591,7 @@
+@@ -1518,6 +1591,7 @@ static const struct of_device_id edt_ft5x06_of_match[] = {
  	{ .compatible = "edt,edt-ft5406", .data = &edt_ft5x06_data },
  	{ .compatible = "edt,edt-ft5506", .data = &edt_ft5506_data },
  	{ .compatible = "evervision,ev-ft5726", .data = &edt_ft5506_data },

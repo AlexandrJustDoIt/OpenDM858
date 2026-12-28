@@ -23,6 +23,8 @@ numbers as source and as destination:
 
 Lines 19 and 20 are not the EMAC's: a transfer on them waits for the audio codec or the IR receiver.
 
+As nothing uses it, its driver is not among the kernel's settings (`src/kernel/sunxi/dm858_defconfig`).
+
 ## Ethernet (EMAC)
 
 ### The CPU copy is not a bottleneck

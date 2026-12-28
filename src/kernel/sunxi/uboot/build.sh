@@ -24,10 +24,6 @@ out="$here/out"
 # the kernel build image, and both are tagged by the hash of their Dockerfile (../docker.sh)
 . "$here/../docker.sh"
 image=$(opendm858_uboot_image) || exit 1
-# the kernel build image is this one's base and must survive the prune too.
-# It is asked for here because the variable opendm858_uboot_image sets for it lives only in the $(...) subshell above.
-base=$(opendm858_kbuild_image) || exit 1
-opendm858_prune "$image" "$base"
 mkdir -p "$out"
 docker run --rm -e VER="$ver" -v "$src:/u" -v "$here:/k:ro" -v "$out:/out" -w /u "$image" sh -euc '
   stamp=$(cat /k/patches/*.patch 2>/dev/null | sha256sum | cut -c1-12)

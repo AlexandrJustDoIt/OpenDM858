@@ -20,17 +20,16 @@ the thermal sensors and the watchdog. What it lacks for this board is small enou
 
 | Patches | For |
 |---|---|
-| `0001`, `0002`, `0004`-`0007`, `0016`-`0018`, `0020`-`0022` | the display: the R40's TCON-LCD and DSI, their clocks, the panel's driver; [dm858-display.md](dm858-display.md) says what each one does |
-| `0003` | the R40's PWM controller: the backlight and the beeper |
-| `0009`-`0011` | the EMAC on the R40: the block out of reset and the MDIO clock set before the PHY is looked for; the SRAM mapping optional |
-| `0012` | `reboot efex` and `reboot fel`: a restart into the boot ROM's USB mode, by a flag the stock's boot0 reads ([dm858-boot.md](dm858-boot.md#the-pieces)) |
-| `0013` | the touch controller on FocalTech's own firmware (`focaltech,ft5422`); the OOS project's, for the same panel in the DHO |
-| `0015` | the kernel starts cores 1-3 itself: it runs in secure mode, where there is no PSCI to ask |
-| `0019` | Motorcomm's YT8512 PHY negotiates again after its set-up (that driver is not in the build, see [Still open](#still-open)) |
-| `0023` | the DRAM controller's bus gate stays on, as on the stock, so its registers read true |
+| `0001`, `0002`, `0004`-`0009` | the display: the R40's TCON-LCD and DSI, their clocks, the panel's driver; [dm858-display.md](dm858-display.md) says what each one does |
+| `0003` | the DRAM controller's bus gate stays on, as on the stock, so its registers read true |
+| `0010` | the R40's PWM controller: the backlight and the beeper |
+| `0011` | the EMAC out of reset, where a boot loader that did not use the network leaves it |
+| `0012` | the touch controller on FocalTech's own firmware (`focaltech,ft5422`); the OOS project's, for the same panel in the DHO |
+| `0013` | the kernel starts cores 1-3 itself: it runs in secure mode, where there is no PSCI to ask |
+| `0014` | the HY3131, the front end's converter, as a device for `spidev` |
 
-`src/kernel/sunxi/modules/` holds the modules built beside the kernel: `ord_gpio_ctl` (the beeper, behind the stock's
-device and its ioctls) and `rtw88` and `rtw89` (Realtek's Wi-Fi drivers of a newer kernel).
+`src/kernel/sunxi/modules/` holds the modules built beside the kernel: `rtw88` and `rtw89`, Realtek's Wi-Fi drivers of a
+newer kernel.
 
 U-Boot follows the same decision: mainline, with a falcon SPL that starts Linux by itself
 ([src/kernel/sunxi/uboot/README.md](../src/kernel/sunxi/uboot/README.md), [dm858-boot.md](dm858-boot.md)).
@@ -56,13 +55,17 @@ read on a running meter, and its device tree. The stock calls the board `sun8iw1
 | Front end: relays | a 74HC595 shift register on PE8-PE10, driven from userspace through the GPIOs' sysfs | `sn74ahc.ko` ([dm858-595-map.md](dm858-595-map.md)) |
 | Display | DE2, TCON-TOP, TCON-LCD0, MIPI DSI, the JD9365 panel | `lcd0`, below |
 | Backlight | PWM0 on PB2, 25 kHz | `lcd_pwm_ch`, `lcd_pwm_freq` |
-| Beeper | PWM6 on PB9, `/dev/ord_gpio_ctl` | `ordinary_io_ctl.ko` |
-| Ethernet | the EMAC (`1c0b000`) on PH8-PH26, its PHY at MDIO address 0, the PHY's reset on PH13 | `sun4i-emac`, `phy_id=0x00000128` (Motorcomm YT8512B); the R40's other MAC, the GMAC, is not used |
+| Beeper | PWM6 on PB9, driven from userspace through the PWM's sysfs | `ordinary_io_ctl.ko` |
+| Ethernet | the EMAC (`1c0b000`) on PH8-PH26, its PHY, on the kernel's generic driver, at MDIO address 0, the PHY's reset on PH13 | `sun4i-emac`, `phy_id=0x00000128` (Motorcomm YT8512B); the R40's other MAC, the GMAC, is not used |
 | USB | EHCI and OHCI 1 and 2; the meter's port is on `ehci1`, its supply always on | `ehci`, `ohci` probe |
 
 The SD controller (MMC0, `1c0f000`) is off: the stock probes it at every boot and gets no answer (`RTO`), as no card
 slot is fitted. The generic timer's 24 MHz is in the device tree, as the stock loader does not set it, and the kernel
 counts on the physical timer, as nothing sets the virtual counter's offset.
+
+`reboot efex` and `reboot fel` restart into the boot ROM's USB mode while the stock loader is in place: the kernel's
+`nvmem-reboot-mode` driver leaves the flag that the stock's boot0 reads in the SoC's RTC
+([dm858-boot.md](dm858-boot.md#the-pieces)). The device tree has the flag and its register.
 
 Allwinner's GPIO numbers, as the stock's drivers print them, count 32 to a bank from PA: 44 is PB12, 133 is PE5, 237 is
 PH13, 271 is PI15.
@@ -128,19 +131,14 @@ with the wrong gate-in-panel map. Details are in [dm858-display.md](dm858-displa
 
 ## Kernel configuration
 
-`sunxi_defconfig` is the base. It enables the SoC, the eMMC, the UARTs, DRM, the watchdog, thermal, GPIO, SPI, the PMIC,
-ext4, VFAT, the initramfs and devtmpfs. `src/kernel/sunxi/config.fragment` adds what is missing, with the reason beside
-each option:
+`src/kernel/sunxi/dm858_defconfig` holds all of the kernel's settings, in groups with their reasons: the SoC, the boot,
+the PMIC and the CPU's speed, the front end, the display as modules, the touch controller, the clock, the eMMC and the
+file systems, the network, and the drivers of the USB adapters. What is not on the board, and what no adapter needs, is
+off.
 
-- USB storage (with the SCSI core it needs), and the drivers of USB Wi-Fi sticks and Ethernet adapters,
-- the display path as modules, the R40's PWM, and the framebuffer console that shows the boot messages on the panel,
-- the touch controller, the RX8010, and `spidev` and the GPIOs' sysfs for the front end,
-- how the kernel starts: the device tree appended to it without the loader's ATAGs merged in, LZ4, no HYP stub,
-- the restart into FEL.
-
-The fragment is appended to `sunxi_defconfig` and resolved with `olddefconfig`, so the built config in
-`out/base/config` is the authoritative one. No full config is checked in: it would be stale the moment the defconfig
-or a dependency changes.
+A setting is there only when it differs from the kernel's own default: the build compares the file with what
+`make savedefconfig` writes and stops when a line has no effect or one is missing, so an update of the kernel shows
+every default that moved. `out/base/config` is the resolved configuration of a build.
 
 ## USB network adapters
 
@@ -172,9 +170,5 @@ device as under the stock. An adapter keeps its own MAC, and gets another addres
 
 ## Still open
 
-- **The Ethernet PHY's ID reads 0** (`phy_id` in `/sys/class/net/eth0/phydev/`) where the stock read `0x00000128`. The
-  kernel takes it for an unknown PHY and runs it on the generic driver, which brings the link up at 100 Mbit/s, full
-  duplex. Motorcomm's driver is not in the build (`CONFIG_MOTORCOMM_PHY`), so patch `0019`, which changes that driver,
-  does nothing there.
 - **The DRAM controller's timing and PHY values** differ from the stock's
   ([src/kernel/sunxi/uboot/README.md](../src/kernel/sunxi/uboot/README.md)).

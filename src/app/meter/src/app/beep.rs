@@ -2,9 +2,8 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 //! The buzzer. The core's beeper decides when it sounds (continuity and a diode from each conversion), the app plays
-//! the limit test's tunes; here a thread of its own switches the stock driver, /dev/ord_gpio_ctl, as they say. The
-//! driver's ioctls may sleep - switching the PWM off waits out its period - so neither the core nor the screen calls
-//! them.
+//! the limit test's tunes; here a thread of its own switches the buzzer's PWM as they say, so that neither the core
+//! nor the screen waits for it.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -99,61 +98,122 @@ static TONE_HZ: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new
 /// A short beep asked for ([`Mute::chirp`]).
 static CHIRP: AtomicBool = AtomicBool::new(false);
 
-/// The buzzer's tone from its next beep: `hz` (the driver keeps 50 Hz to 20 kHz), or 0 for the stock's 2 kHz.
+/// The buzzer's tone from its next beep: `hz` (50 Hz to 20 kHz), or 0 for the stock's 2 kHz.
 pub fn set_tone(hz: u32) {
     TONE_HZ.store(hz, Ordering::Relaxed);
 }
 
-/// The stock ioctls: the beeper's state (the driver switches nothing while it is off), the beeper on or off, a
-/// 100 ms test pulse.
-#[cfg(target_os = "linux")]
-const STATE_SET: libc::c_ulong = 0x4004_7804;
-#[cfg(target_os = "linux")]
-const SWITCH: libc::c_ulong = 0x4004_7808;
-#[cfg(target_os = "linux")]
-const TEST: libc::c_ulong = 0x7807;
-/// OpenDM858's own: the beeper's tone in Hz, 0 for the stock's 2 kHz (src/kernel/sunxi/modules/ord_gpio_ctl). A driver
-/// without it takes it as one of the stock's other ioctls, and does nothing.
-#[cfg(target_os = "linux")]
-const FREQ: libc::c_ulong = 0x4004_7809;
+/// A tone's period in ns: `hz` from 50 Hz to 20 kHz, or 0 for the stock's 2 kHz.
+fn period_ns(hz: u32) -> u64 {
+    1_000_000_000 / u64::from(if hz == 0 { 2_000 } else { hz.clamp(50, 20_000) })
+}
 
-/// The driver's file while the buzzer thread holds it, for the signal handler; -1 when there is none.
-#[cfg(target_os = "linux")]
-static DEVICE: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(-1);
+/// What the PWM's files are given, in this order, for the buzzer on or off in a tone: the stock's duty cycle, 90 %, at
+/// every tone. The kernel takes no period shorter than the duty cycle, so that one is 0 while the period changes.
+fn writes(period_ns: u64, on: bool) -> [(File, u64); 4] {
+    let duty_ns = if on { period_ns * 9 / 10 } else { 0 };
+    [(File::DutyCycle, 0), (File::Period, period_ns), (File::DutyCycle, duty_ns), (File::Enable, on.into())]
+}
 
-/// SIGTERM, SIGINT: the buzzer off, then the exit the signal would have made. The driver keeps the PWM as it was
-/// told, so an app stopped while it sounded left it sounding.
+/// A file of a PWM channel in the kernel's sysfs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum File {
+    Period,
+    DutyCycle,
+    Enable,
+}
+
+/// The buzzer's PWM, channel 6 of the SoC's controller, through the kernel's sysfs.
+#[cfg(target_os = "linux")]
+struct Pwm {
+    period: std::fs::File,
+    duty_cycle: std::fs::File,
+    enable: std::fs::File,
+    period_ns: u64,
+    on: bool,
+}
+
+#[cfg(target_os = "linux")]
+impl Pwm {
+    /// `None` where there is no such controller: anywhere but on the meter.
+    fn open() -> Option<Pwm> {
+        // the controller's one chip: its number depends on what else the kernel found
+        let chip = std::fs::read_dir("/sys/bus/platform/devices/1c23400.pwm/pwm").ok()?.flatten().next()?.path();
+        let channel = chip.join("pwm6");
+        // an app before this one leaves it there
+        if !channel.exists() {
+            std::fs::write(chip.join("export"), "6").ok()?;
+        }
+        let file = |name: &str| std::fs::OpenOptions::new().write(true).open(channel.join(name)).ok();
+        let pwm = Pwm {
+            period: file("period")?,
+            duty_cycle: file("duty_cycle")?,
+            enable: file("enable")?,
+            period_ns: period_ns(0),
+            on: false,
+        };
+        // off, whatever an app before this one left on; then its pulses high: after a reset the controller's are low
+        pwm.apply();
+        std::fs::write(channel.join("polarity"), "normal").ok()?;
+        Some(pwm)
+    }
+
+    /// The tone ([`period_ns`]), at once while it sounds.
+    fn tone(&mut self, hz: u32) {
+        self.period_ns = period_ns(hz);
+        self.apply();
+    }
+
+    fn switch(&mut self, on: bool) {
+        self.on = on;
+        self.apply();
+    }
+
+    fn apply(&self) {
+        use std::os::unix::fs::FileExt;
+        for (file, value) in writes(self.period_ns, self.on) {
+            let file = match file {
+                File::Period => &self.period,
+                File::DutyCycle => &self.duty_cycle,
+                File::Enable => &self.enable,
+            };
+            let _ = file.write_all_at(value.to_string().as_bytes(), 0);
+        }
+    }
+}
+
+/// The PWM's enable file while the buzzer's thread holds it, for the signal handler; -1 when there is none.
+#[cfg(target_os = "linux")]
+static ENABLE: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(-1);
+
+/// SIGTERM, SIGINT: the buzzer off, then the exit the signal would have made. The PWM runs on by itself, so an app
+/// stopped while it sounds would leave it sounding.
 #[cfg(target_os = "linux")]
 extern "C" fn silence_and_exit(signal: libc::c_int) {
-    let fd = DEVICE.load(std::sync::atomic::Ordering::Relaxed);
-    // SAFETY: ioctl and _exit are async-signal-safe; the driver reads the argument as a value
+    let fd = ENABLE.load(std::sync::atomic::Ordering::Relaxed);
+    // SAFETY: write and _exit are async-signal-safe; the byte written is a constant
     unsafe {
         if fd >= 0 {
-            libc::ioctl(fd, SWITCH as _, 0 as libc::c_ulong);
+            libc::write(fd, b"0".as_ptr().cast(), 1);
         }
         libc::_exit(128 + signal);
     }
 }
 
-/// The buzzer: a thread that switches /dev/ord_gpio_ctl as the core's beeper says; `None` without the driver. It
-/// starts off, and a SIGTERM or SIGINT leaves it off.
+/// The buzzer: a thread that switches its PWM as the core's beeper says; `None` without the PWM. It starts off, and a
+/// SIGTERM or SIGINT leaves it off.
 #[cfg(target_os = "linux")]
 pub fn buzzer() -> Option<Sound> {
     use std::os::unix::io::AsRawFd;
-    let dev = std::fs::OpenOptions::new().read(true).write(true).open("/dev/ord_gpio_ctl").ok()?;
+    use std::thread::sleep;
+    use std::time::Duration;
+    let mut pwm = Pwm::open()?;
     let (tx, rx) = std::sync::mpsc::channel::<Word>();
-    let fd = dev.as_raw_fd();
-    let ioctl = move |cmd: libc::c_ulong, arg: libc::c_ulong| {
-        // SAFETY: the driver reads `arg` as an int value, nothing through it; `dev` stays open for the thread's life
-        unsafe { libc::ioctl(dev.as_raw_fd(), cmd as _, arg) }
-    };
+    let fd = pwm.enable.as_raw_fd();
     std::thread::Builder::new()
         .name("buzzer".into())
         .spawn(move || {
             super::meter::fifo(30, "the buzzer");
-            ioctl(STATE_SET, 1);
-            // whatever an app before this one left on
-            ioctl(SWITCH, 0);
             // what the core's beeper asks for, and what the buzzer does
             let (mut want, mut on) = (false, false);
             let mut tone = u32::MAX;
@@ -170,7 +230,7 @@ pub fn buzzer() -> Option<Sound> {
                 // the tone set, before the next beep
                 let hz = TONE_HZ.load(Ordering::Relaxed);
                 if hz != tone {
-                    ioctl(FREQ, libc::c_ulong::from(hz));
+                    pwm.tone(hz);
                     tone = hz;
                 }
                 // a tune of the limit test, over whatever sounds: each note at its pitch, then the tone again and the
@@ -178,29 +238,31 @@ pub fn buzzer() -> Option<Sound> {
                 let tune = std::mem::take(&mut *TUNE.lock().unwrap_or_else(|e| e.into_inner()));
                 if !tune.is_empty() {
                     for n in &tune {
-                        ioctl(FREQ, libc::c_ulong::from(n.hz));
-                        ioctl(SWITCH, 1);
-                        std::thread::sleep(std::time::Duration::from_millis(u64::from(n.ms)));
-                        ioctl(SWITCH, 0);
-                        std::thread::sleep(std::time::Duration::from_millis(u64::from(n.rest_ms)));
+                        pwm.tone(n.hz);
+                        pwm.switch(true);
+                        sleep(Duration::from_millis(u64::from(n.ms)));
+                        pwm.switch(false);
+                        sleep(Duration::from_millis(u64::from(n.rest_ms)));
                     }
                     on = false;
-                    ioctl(FREQ, libc::c_ulong::from(tone));
+                    pwm.tone(tone);
                     newest(&mut want, &mut rx.try_iter());
                 }
                 if want != on {
-                    ioctl(SWITCH, libc::c_ulong::from(want));
+                    pwm.switch(want);
                     on = want;
                 }
                 if CHIRP.swap(false, Ordering::Relaxed) && !on {
-                    ioctl(TEST, 0);
+                    pwm.switch(true);
+                    sleep(Duration::from_millis(100));
+                    pwm.switch(false);
                 }
             }
-            DEVICE.store(-1, std::sync::atomic::Ordering::Relaxed);
-            ioctl(SWITCH, 0);
+            ENABLE.store(-1, std::sync::atomic::Ordering::Relaxed);
+            pwm.switch(false);
         })
         .ok()?;
-    DEVICE.store(fd, std::sync::atomic::Ordering::Relaxed);
+    ENABLE.store(fd, std::sync::atomic::Ordering::Relaxed);
     *WAKE.lock().unwrap_or_else(|e| e.into_inner()) = Some(tx.clone());
     // SAFETY: the handler only switches the buzzer off and exits (async-signal-safe calls)
     unsafe {
@@ -249,6 +311,17 @@ mod tests {
         let none = Mute::default();
         none.set(false);
         none.set(true);
+    }
+
+    /// The stock's tone is 2 kHz at 450 of 500 us. A tone set while another sounds may have a period shorter than that
+    /// one's duty cycle, which the kernel refuses: the duty cycle is 0 first.
+    #[test]
+    fn the_pwm_gets_the_stocks_duty_cycle_at_every_tone() {
+        use File::{DutyCycle, Enable, Period};
+        assert_eq!(writes(period_ns(0), true), [(DutyCycle, 0), (Period, 500_000), (DutyCycle, 450_000), (Enable, 1)]);
+        assert_eq!(writes(period_ns(0), false), [(DutyCycle, 0), (Period, 500_000), (DutyCycle, 0), (Enable, 0)]);
+        assert_eq!(writes(period_ns(2_700), true)[2], (DutyCycle, 333_333));
+        assert_eq!((period_ns(1), period_ns(1_000_000)), (20_000_000, 50_000), "50 Hz to 20 kHz");
     }
 
     /// A tone is heard when it is picked, and a limit test's tune when it is due: each waits for the buzzer's thread,

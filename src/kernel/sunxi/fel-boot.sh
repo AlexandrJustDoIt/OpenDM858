@@ -1,7 +1,7 @@
 #!/bin/sh
 # Copyright (C) 2026 Julian Decker
 # SPDX-License-Identifier: GPL-2.0-or-later
-# fel-boot.sh: boot the DM858 (kernel + opendm858) over the Allwinner FEL USB mode, without writing anything to the eMMC.
+# fel-boot.sh: boot the DM858 (kernel + opendm858) over the Allwinner FEL USB mode, writing nothing to the eMMC.
 #
 #   src/kernel/sunxi/fel-boot.sh                       the development boot: zImage, DTB and initramfs from the build
 #   IMG=out/opendm858-boot.img src/kernel/sunxi/fel-boot.sh
@@ -30,8 +30,8 @@
 # archive where it was loaded, growing up from INITRD_ADDR as on an installed meter.
 # - The development boot passes the archive's exact range in U-Boot's bootz, which writes it into the DTB.
 # - IMG= loads each part of the install image to the address its header names and passes no range at all: the
-#   kernel takes it from the DTB appended to the zImage, as on an installed meter. Only the loader's reading of
-#   the recovery slot is not part of the test.
+#   kernel takes it from the DTB appended to the zImage, as on an installed meter. Not part of the test: the loader's
+#   reading of the recovery slot, and the kernel's start straight from the SPL (U-Boot runs here).
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 out="$here/out/base"
@@ -74,14 +74,14 @@ if [ -z "${IMG:-}" ] && [ "$(stat -c %s "$zimage")" -gt "$zend" ]; then
 	exit 1
 fi
 
-# The initramfs packs the display modules (from modules.tar.gz), so a stale one boots the
-# previous driver without any error.  Refuse the default initramfs when it predates the built
-# modules.  An explicit INITRAMFS= override is the caller's choice and is not checked.
+# The initramfs packs the kernel's modules (modules.tar.gz), so a stale one boots the previous
+# display driver without any error. Refuse the default initramfs when it predates the built
+# modules. An explicit INITRAMFS= override is the caller's choice and is not checked.
 if [ -z "${INITRAMFS:-}" ] && [ -z "${IMG:-}" ]; then
 	mod="$out/modules.tar.gz"
 	if [ -f "$mod" ] && [ "$initramfs" -ot "$mod" ]; then
 		echo "error: $initramfs is older than $mod" >&2
-		echo "       the FEL boot would load the previous display modules; run src/kernel/sunxi/initramfs.sh (or build-fast.sh)" >&2
+		echo "       the FEL boot would load the previous modules; run src/kernel/sunxi/initramfs.sh" >&2
 		exit 1
 	fi
 fi

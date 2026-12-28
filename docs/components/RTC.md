@@ -45,8 +45,8 @@ Both clocks hold UTC on the stock: `hwclock` without `-l` reads and writes UTC.
 (`src/kernel/sunxi/dts/sun8i-r40-rigol-dm858.dts`), so the kernel sets the time from it at boot
 (`CONFIG_RTC_HCTOSYS_DEVICE="rtc0"`) and writes it back every 11 minutes while the time is synced
 (`CONFIG_RTC_SYSTOHC_DEVICE="rtc0"`, chrony's `rtcsync`), in UTC - what the stock reads, so a stock boot after ours
-starts at the right time. The reboot into FEL (`patches/0012-sunxi-reboot-efex.patch`) writes its magic to the SoC
-RTC's register by address, whatever the numbering.
+starts at the right time. The reboot into FEL leaves its flag in a register of the SoC's RTC, which the device tree
+names (`reboot-mode`), whatever the numbering.
 
 **chronyd sets the time from NTP** (`src/kernel/sunxi/build-chrony.sh` builds it, static for ARMv7). `rcS` starts it
 once the network is configured, with `/etc/chrony.conf`:
