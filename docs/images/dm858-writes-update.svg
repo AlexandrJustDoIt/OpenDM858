@@ -1,0 +1,103 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="443" viewBox="0 0 1000 443">
+<defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 L10 5 L0 10 z" fill="#57606a"/></marker><pattern id="w-ours" width="8" height="8" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="8" height="8" fill="#ffffff"/><rect width="3" height="8" fill="#0969da" opacity="0.35"/></pattern><pattern id="w-rigol" width="8" height="8" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="8" height="8" fill="#ffffff"/><rect width="3" height="8" fill="#c65d09" opacity="0.35"/></pattern><pattern id="w-meter" width="8" height="8" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="8" height="8" fill="#ffffff"/><rect width="3" height="8" fill="#57606a" opacity="0.35"/></pattern></defs>
+<rect x="0.5" y="0.5" width="999" height="442" rx="10" fill="#ffffff" stroke="#d0d7de"/>
+<text x="24.0" y="34.0" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="17" font-weight="700" fill="#1f2328" text-anchor="start">What an update writes, and what the meter starts if the power goes</text>
+<text x="24.0" y="55.0" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" font-weight="400" fill="#57606a" text-anchor="start">From left to right, a column for each write. Rigol's software stands in while the image is replaced.</text>
+<rect x="24.0" y="74.0" width="22.0" height="14.0" rx="3" fill="#d7ebff" stroke="#0969da"/>
+<rect x="24.0" y="74.0" width="5" height="14.0" rx="2" fill="#0969da"/>
+<text x="53.0" y="85.0" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" font-weight="400" fill="#1f2328" text-anchor="start">OpenDM858's</text>
+<rect x="148.0" y="74.0" width="22.0" height="14.0" rx="3" fill="#ffe6cf" stroke="#c65d09"/>
+<rect x="148.0" y="74.0" width="5" height="14.0" rx="2" fill="#c65d09"/>
+<text x="177.0" y="85.0" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" font-weight="400" fill="#1f2328" text-anchor="start">Rigol's</text>
+<rect x="240" y="74" width="22" height="14" rx="3" fill="url(#w-meter)" stroke="#57606a"/>
+<text x="269.0" y="85.0" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" font-weight="400" fill="#1f2328" text-anchor="start">being written</text>
+<text x="287.2" y="108.0" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="11" font-weight="600" fill="#1f2328" text-anchor="middle">the new</text>
+<text x="287.2" y="121.0" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="11" font-weight="600" fill="#1f2328" text-anchor="middle">loader</text>
+<text x="287.2" y="134.0" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="11" font-weight="600" fill="#1f2328" text-anchor="middle">kept</text>
+<path d="M266.5 140 H308.0" fill="none" stroke="#57606a" stroke-width="1.2"/>
+<text x="358.5" y="121.0" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="11" font-weight="600" fill="#1f2328" text-anchor="middle">the flags</text>
+<text x="358.5" y="134.0" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="11" font-weight="600" fill="#1f2328" text-anchor="middle">to Rigol's</text>
+<path d="M314.0 140 H403.0" fill="none" stroke="#57606a" stroke-width="1.2"/>
+<text x="477.2" y="134.0" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="11" font-weight="600" fill="#1f2328" text-anchor="middle">Rigol's loader in</text>
+<path d="M409.0 140 H545.5" fill="none" stroke="#57606a" stroke-width="1.2"/>
+<text x="619.8" y="134.0" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="11" font-weight="600" fill="#1f2328" text-anchor="middle">the new version in</text>
+<path d="M551.5 140 H688.0" fill="none" stroke="#57606a" stroke-width="1.2"/>
+<text x="762.2" y="134.0" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="11" font-weight="600" fill="#1f2328" text-anchor="middle">our new loader in</text>
+<path d="M694.0 140 H830.5" fill="none" stroke="#57606a" stroke-width="1.2"/>
+<text x="881.0" y="121.0" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="11" font-weight="600" fill="#1f2328" text-anchor="middle">the flags</text>
+<text x="881.0" y="134.0" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="11" font-weight="600" fill="#1f2328" text-anchor="middle">to OpenDM858</text>
+<path d="M836.5 140 H925.5" fill="none" stroke="#57606a" stroke-width="1.2"/>
+<text x="287.2" y="153.0" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="10.5" font-weight="400" fill="#57606a" text-anchor="middle">1</text>
+<text x="334.8" y="153.0" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="10.5" font-weight="400" fill="#57606a" text-anchor="middle">2</text>
+<text x="382.2" y="153.0" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="10.5" font-weight="400" fill="#57606a" text-anchor="middle">3</text>
+<text x="429.8" y="153.0" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="10.5" font-weight="400" fill="#57606a" text-anchor="middle">4</text>
+<text x="477.2" y="153.0" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="10.5" font-weight="400" fill="#57606a" text-anchor="middle">5</text>
+<text x="524.8" y="153.0" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="10.5" font-weight="400" fill="#57606a" text-anchor="middle">6</text>
+<text x="572.2" y="153.0" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="10.5" font-weight="400" fill="#57606a" text-anchor="middle">7</text>
+<text x="619.8" y="153.0" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="10.5" font-weight="400" fill="#57606a" text-anchor="middle">8</text>
+<text x="667.2" y="153.0" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="10.5" font-weight="400" fill="#57606a" text-anchor="middle">9</text>
+<text x="714.8" y="153.0" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="10.5" font-weight="400" fill="#57606a" text-anchor="middle">10</text>
+<text x="762.2" y="153.0" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="10.5" font-weight="400" fill="#57606a" text-anchor="middle">11</text>
+<text x="809.8" y="153.0" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="10.5" font-weight="400" fill="#57606a" text-anchor="middle">12</text>
+<text x="857.2" y="153.0" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="10.5" font-weight="400" fill="#57606a" text-anchor="middle">13</text>
+<text x="904.8" y="153.0" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="10.5" font-weight="400" fill="#57606a" text-anchor="middle">14</text>
+<text x="239.8" y="153.0" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="10.5" font-weight="400" fill="#57606a" text-anchor="middle">before</text>
+<text x="952.2" y="153.0" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="10.5" font-weight="400" fill="#57606a" text-anchor="middle">after</text>
+<text x="24.0" y="174.0" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12.5" font-weight="600" fill="#1f2328" text-anchor="start">First place</text>
+<text x="24.0" y="187.0" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="10.5" font-weight="400" fill="#57606a" text-anchor="start">sectors 16 – 79</text>
+<rect x="217.5" y="162.0" width="187.0" height="29.0" rx="3" fill="#d7ebff" stroke="#0969da"/>
+<rect x="217.5" y="162.0" width="5" height="29.0" rx="2" fill="#0969da"/>
+<text x="313.0" y="180.5" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="11.5" font-weight="400" fill="#1f2328" text-anchor="middle">ours, as before</text>
+<rect x="407.5" y="162.0" width="139.5" height="29.0" rx="3" fill="url(#w-rigol)" stroke="#c65d09"/>
+<rect x="550.0" y="162.0" width="139.5" height="29.0" rx="3" fill="#ffe6cf" stroke="#c65d09"/>
+<rect x="550.0" y="162.0" width="5" height="29.0" rx="2" fill="#c65d09"/>
+<text x="621.8" y="180.5" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="11.5" font-weight="400" fill="#1f2328" text-anchor="middle">Rigol's loader</text>
+<rect x="692.5" y="162.0" width="139.5" height="29.0" rx="3" fill="url(#w-ours)" stroke="#0969da"/>
+<rect x="835.0" y="162.0" width="139.5" height="29.0" rx="3" fill="#d7ebff" stroke="#0969da"/>
+<rect x="835.0" y="162.0" width="5" height="29.0" rx="2" fill="#0969da"/>
+<text x="906.8" y="180.5" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="11.5" font-weight="400" fill="#1f2328" text-anchor="middle">ours, new</text>
+<text x="24.0" y="209.0" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12.5" font-weight="600" fill="#1f2328" text-anchor="start">Spare place</text>
+<text x="24.0" y="222.0" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="10.5" font-weight="400" fill="#57606a" text-anchor="start">sectors 256 – 319</text>
+<rect x="217.5" y="197.0" width="757.0" height="29.0" rx="3" fill="#ffe6cf" stroke="#c65d09"/>
+<rect x="217.5" y="197.0" width="5" height="29.0" rx="2" fill="#c65d09"/>
+<text x="598.0" y="215.5" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="11.5" font-weight="400" fill="#1f2328" text-anchor="middle">Rigol's loader</text>
+<text x="24.0" y="244.0" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12.5" font-weight="600" fill="#1f2328" text-anchor="start">p10</text>
+<text x="24.0" y="257.0" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="10.5" font-weight="400" fill="#57606a" text-anchor="start">from sector 36 970 496</text>
+<rect x="217.5" y="232.0" width="329.5" height="29.0" rx="3" fill="#d7ebff" stroke="#0969da"/>
+<rect x="217.5" y="232.0" width="5" height="29.0" rx="2" fill="#0969da"/>
+<text x="384.2" y="250.5" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="11.5" font-weight="400" fill="#1f2328" text-anchor="middle">OpenDM858, as before</text>
+<rect x="550.0" y="232.0" width="139.5" height="29.0" rx="3" fill="url(#w-ours)" stroke="#0969da"/>
+<rect x="692.5" y="232.0" width="282.0" height="29.0" rx="3" fill="#d7ebff" stroke="#0969da"/>
+<rect x="692.5" y="232.0" width="5" height="29.0" rx="2" fill="#0969da"/>
+<text x="835.5" y="250.5" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="11.5" font-weight="400" fill="#1f2328" text-anchor="middle">OpenDM858, new</text>
+<text x="24.0" y="279.0" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12.5" font-weight="600" fill="#1f2328" text-anchor="start">Flags</text>
+<text x="24.0" y="292.0" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="10.5" font-weight="400" fill="#57606a" text-anchor="start">p9 (14 bytes), p6 (8 bytes)</text>
+<rect x="217.5" y="267.0" width="92.0" height="29.0" rx="3" fill="#d7ebff" stroke="#0969da"/>
+<rect x="217.5" y="267.0" width="5" height="29.0" rx="2" fill="#0969da"/>
+<text x="265.5" y="285.5" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="11.5" font-weight="400" fill="#1f2328" text-anchor="middle">OpenDM858</text>
+<rect x="312.5" y="267.0" width="92.0" height="29.0" rx="3" fill="url(#w-rigol)" stroke="#c65d09"/>
+<rect x="407.5" y="267.0" width="424.5" height="29.0" rx="3" fill="#ffe6cf" stroke="#c65d09"/>
+<rect x="407.5" y="267.0" width="5" height="29.0" rx="2" fill="#c65d09"/>
+<text x="621.8" y="285.5" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="11.5" font-weight="400" fill="#1f2328" text-anchor="middle">Rigol's software</text>
+<rect x="835.0" y="267.0" width="92.0" height="29.0" rx="3" fill="url(#w-ours)" stroke="#0969da"/>
+<rect x="930.0" y="267.0" width="44.5" height="29.0" rx="3" fill="#d7ebff" stroke="#0969da"/>
+<rect x="930.0" y="267.0" width="5" height="29.0" rx="2" fill="#0969da"/>
+<text x="24.0" y="314.0" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12.5" font-weight="600" fill="#1f2328" text-anchor="start">Kept in the meter</text>
+<text x="24.0" y="327.0" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="10.5" font-weight="400" fill="#57606a" text-anchor="start">p8, /data/opendm858</text>
+<rect x="217.5" y="302.0" width="44.5" height="29.0" rx="3" fill="#d7ebff" stroke="#0969da"/>
+<rect x="217.5" y="302.0" width="5" height="29.0" rx="2" fill="#0969da"/>
+<rect x="265.0" y="302.0" width="44.5" height="29.0" rx="3" fill="url(#w-ours)" stroke="#0969da"/>
+<rect x="312.5" y="302.0" width="662.0" height="29.0" rx="3" fill="#d7ebff" stroke="#0969da"/>
+<rect x="312.5" y="302.0" width="5" height="29.0" rx="2" fill="#0969da"/>
+<text x="645.5" y="320.5" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="11.5" font-weight="400" fill="#1f2328" text-anchor="middle">Rigol's loader, and ours, new</text>
+<text x="24.0" y="363.0" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12.5" font-weight="700" fill="#1f2328" text-anchor="start">If the power goes now,</text>
+<text x="24.0" y="377.0" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12.5" font-weight="700" fill="#1f2328" text-anchor="start">the meter starts</text>
+<rect x="217.5" y="349" width="210.8" height="34" rx="3" fill="#0969da"/>
+<text x="322.9" y="370.5" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12.5" font-weight="700" fill="#ffffff" text-anchor="middle">OpenDM858, as before</text>
+<rect x="431.2" y="349" width="377.0" height="34" rx="3" fill="#c65d09"/>
+<text x="619.8" y="370.5" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12.5" font-weight="700" fill="#ffffff" text-anchor="middle">Rigol's software</text>
+<rect x="811.2" y="349" width="163.2" height="34" rx="3" fill="#0969da"/>
+<text x="892.9" y="370.5" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12.5" font-weight="700" fill="#ffffff" text-anchor="middle">OpenDM858, new</text>
+<text x="24.0" y="409.0" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" font-weight="400" fill="#57606a" text-anchor="start">Each loader, image and flag is read back before the next write. A loader and an image get their first sector blanked first and written last,</text>
+<text x="24.0" y="425.0" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" font-weight="400" fill="#57606a" text-anchor="start">so half of one never passes for a whole one.</text>
+</svg>

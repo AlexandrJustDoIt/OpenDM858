@@ -8,17 +8,21 @@ keeps this table as it is. How a meter boots from it, and what an install writes
 - `mmcblk0`: 31.2 GB **eMMC**, 61 071 360 sectors of 512 bytes.
 - Controller: `/dev/block/platform/soc.0/1c11000.sdmmc`, that is **SDC2** (`mmc@1c11000`), not MMC0 (SD, `1c0f000`).
   The device tree therefore enables `&mmc2` as 8-bit, and `mmc0` is aliased to it so the name is `mmcblk0`.
-- Hardware boot partitions: `mmcblk0boot0` and `mmcblk0boot1`, 4 MiB each: all zeros (read 2026-12-09), and the R40's
-  boot ROM never boots from them.
+- Hardware boot partitions: `mmcblk0boot0` and `mmcblk0boot1`, 4 MiB each: all zeros, and switched off as a place to
+  boot from (`PARTITION_CONFIG` is 0).
 - Partition table: **MBR (msdos)**, not GPT. Logical partitions 5..17 sit inside extended partition 3.
-- The area before partition 2 (sectors 1..73727, about 36 MiB) is not in any partition: the boot area. Read on the unit
-  (read-only, 2026-12-09): sectors 0-13 the partition table (the MBR and 13 extended records, one per logical
-  partition); the stock boot0 (32 KiB) at 8 KiB, where the boot ROM starts, and its spare copy at 128 KiB; the stock
-  U-Boot package (`sunxi-package`, ~1.1 MiB) at 12 MiB and its copy at ~16 MiB; 64 KiB of stock data at 20 MiB;
-  zeros in between and up to p2. Details and what OpenDM858 writes there:
+- The area before partition 2 (sectors 1..73727, about 36 MiB) is not in any partition: the boot area, with the
+  partition table, the stock's two loaders and a spare copy of each. What is in which sector:
   [dm858-boot.md](dm858-boot.md#back-to-the-stock-loader).
 - The partitions follow each other with no gaps, and p1 ends with the eMMC. The table gives p1 more than there is: the
   stock kernel says `p1 size 21512192 extends beyond EOD, truncated`, which does no harm.
+
+![The whole eMMC of a DM858 with OpenDM858 installed, part by part: its sectors, its size, what is in it, whose it is,
+and what OpenDM858 writes there. OpenDM858 writes its loader before the first partition, 8 bytes in p6, 14 bytes in
+p9, its image in p10, and its own folder in p8; every other part stays as Rigol wrote
+it](images/dm858-emmc-map.svg)
+
+`src/install/draw-sectors.py` draws it from the table below and from the installs' own numbers.
 
 ## Partitions
 
@@ -36,11 +40,11 @@ Sizes from `/proc/partitions` (KiB). `by-name` links are the names the stock ini
 | p9 | misc | 36 937 728 | 16 MiB | raw | | messages to the loader: `boot-recovery` sends it to p10 |
 | p10 | recovery | 36 970 496 | 32 MiB | raw | | the stock's recovery image; OpenDM858's boot image once installed |
 | p11 | cache | 37 036 032 | 768 MiB | ext4 | `/cache` | |
-| p12 | metadata | 38 608 896 | 16 MiB | raw | | |
-| p13 | private | 38 641 664 | 16 MiB | raw | | |
-| p14 | frp | 38 674 432 | 512 KiB | raw | | factory reset protection |
+| p12 | metadata | 38 608 896 | 16 MiB | raw | | all zeros |
+| p13 | private | 38 641 664 | 16 MiB | raw | | all zeros |
+| p14 | frp | 38 674 432 | 512 KiB | raw | | factory reset protection: all zeros |
 | p15 | rigol | 38 675 456 | 384 MiB | ext4, `rigol` | `/rigol` | Rigol data: app, calibration, licence (see below) |
-| p16 | empty | 39 461 888 | 15.5 MiB | raw | | |
+| p16 | empty | 39 461 888 | 15.5 MiB | raw | | all zeros |
 | p17 | alog | 39 493 632 | 80 MiB | ext4 | `/logger` | logs |
 
 Sectors are from `busybox fdisk -l` (the second listing, in 512-byte units). The first listing in cylinders gives the
@@ -51,9 +55,10 @@ same starts after rounding.
 - **p10 (recovery)** takes OpenDM858's boot image. **p9 (misc)** and the first bytes of **p6 (boot)** hold the flags
   that tell the stock loader which system to start. The stock system itself, in p6 and p7, stays whole.
 - **The unpartitioned area** holds the stock's boot0 and U-Boot, and in U-Boot the **stock device tree**: the boot image
-  in p6 has none. OpenDM858's loader replaces only the stock boot0 and its spare copy (8 KiB to 558 KiB), after keeping
-  the first 4 MiB. **p5 (env)** holds the stock loader's commands and is only read.
-- **p8 (data)** holds OpenDM858's settings, its copy of the calibration and its backups, all in `/data/opendm858`.
+  in p6 has none. OpenDM858's loader replaces only the stock boot0 at sector 16 (32 KiB), after keeping the first 4 MiB;
+  the spare copy of that boot0 stays. **p5 (env)** holds the stock loader's commands and is only read.
+- **p8 (data)** holds OpenDM858's settings, its copy of the calibration and the two loaders for the choice of what
+  starts, all in `/data/opendm858`.
 - **p15 (rigol)** holds what a return to the stock needs, and is mounted read-only: calibration and licence files,
   `data/productconfig.ini` with the model and serial number (`[PRODUCT]`, `SN = ...`, `MODEL = 8458` for the DM858 or
   `8459` for the DM858E), and `data/mac.conf` with the meter's factory MAC (Rigol's prefix `00:19:AF`) and a host name

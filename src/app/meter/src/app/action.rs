@@ -80,9 +80,7 @@ pub enum Action {
     Beeper,
     /// Sound > Tone: the beeper's tone in Hz, heard at once.
     BeeperTone(u32),
-    /// Boot OpenDM858 by default (`true`): sets the boot-recovery command in misc and breaks the magic of the stock
-    /// boot image in p6 so the loader falls through to the recovery slot (ours); `false` restores "ANDROID!" and clears
-    /// misc, so a normal boot gives the stock system (System > Starts with).
+    /// What the meter boots at power-on: OpenDM858 (`true`) or the stock (System > Starts with, boot.rs).
     BootDefaultSet(bool),
     /// Let a browser on the network use the meter - touches, commands, uploads (Remote control: the curtain's tile,
     /// Settings > Network); the screen itself is served either way. The server runs in `live`; on the PC and in
@@ -742,9 +740,10 @@ impl App {
                 if want == self.boot_default {
                     return Ok(());
                 }
-                match boot::switch(&BootDisk::meter(), want, &usb_roots) {
+                let done = boot::switch(&BootDisk::meter(), want, &usb_roots);
+                self.boot_default = boot::boots_opendm858(&BootDisk::meter());
+                match done {
                     Ok(what) => {
-                        self.boot_default = want;
                         self.toast = format!("Boot default: {what} - from the next start");
                         self.save_state();
                     }
@@ -777,6 +776,7 @@ impl App {
                             self.restart_meter();
                         }
                         Err(e) => {
+                            self.boot_default = boot::boots_opendm858(&BootDisk::meter());
                             self.toast = format!("Update: {e}");
                             self.screen = Screen::Main;
                         }

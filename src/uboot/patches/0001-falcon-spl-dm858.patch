@@ -7,7 +7,7 @@ boota reads it); dm858-falcon.h checks the addresses before anything is loaded.
 The kernel finds the
 initramfs's exact range in the DTB appended to the zImage; the DTB here goes to
 it in r2.
-Full U-Boot stays reachable with c at the SPL prompt.
+A c at the SPL prompt asks for full U-Boot, which the installs leave out.
 
 --- a/common/spl/spl_mmc.c
 +++ b/common/spl/spl_mmc.c
@@ -34,7 +34,7 @@ Full U-Boot stays reachable with c at the SPL prompt.
 +	 * kernel (the zImage with its DTB appended), the ramdisk and the DTB, each padded to the
 +	 * header's page. The header says where each goes, as the stock loader's boota reads it
 +	 * (kernel_addr at 12, ramdisk_addr at 20, second_addr at 28); dm858_falcon_layout_ok()
-+	 * keeps them inside the RAM the boot may use and apart, or full U-Boot takes over. The
++	 * keeps them inside the RAM the boot may use and apart, or Linux is not started. The
 +	 * kernel finds the initramfs's exact range in its appended DTB; the DTB here goes to it
 +	 * in r2 like bootz. The kernel sector points at the first kernel block; the header is
 +	 * the 4 blocks before it (page 2048). */

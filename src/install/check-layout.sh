@@ -10,9 +10,9 @@
 # exact range into the DTB it appends); the falcon SPL and our full U-Boot take the addresses from
 # the image header, so neither may name one of its own; the SPL's address check stops where
 # layout.env says U-Boot sits, and the installs check an image without its loader with the same
-# numbers; fel-boot.sh, mkbootimg.py and draw-layout.py (the picture in docs/dm858-boot.md) read
-# layout.env. After a build, the
-# unpacked kernel (System.map's _end) must end below the zImage it unpacks from.
+# numbers; fel-boot.sh, mkbootimg.py, draw-layout.py and draw-sectors.py (the pictures in
+# docs/dm858-boot.md and docs/dm858-storage.md) read layout.env. After a build, the unpacked kernel
+# (System.map's _end) must end below the zImage it unpacks from.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 src=$(cd "$here/.." && pwd)
@@ -56,8 +56,9 @@ if [ -f "$map" ]; then
 	[ "$end" -le $((KERNEL_ADDR)) ] || fail "the kernel unpacks to $(hex "$end"), past the zImage at $KERNEL_ADDR: give it room in layout.env"
 	echo "check-layout: the kernel ends at $(hex "$end"), $(((KERNEL_ADDR - end) / 1024)) KiB below the zImage"
 fi
-# the layout picture in the docs is drawn from layout.env: it must be the one draw-layout.py draws now
+# the pictures in the docs are drawn from layout.env and the installs: they must be the ones drawn now
 if command -v python3 >/dev/null 2>&1; then
 	python3 "$here/draw-layout.py" --check || fail "the layout picture is stale: run src/install/draw-layout.py"
+	python3 "$here/draw-sectors.py" --check || fail "the sector pictures are stale: run src/install/draw-sectors.py"
 fi
 echo "check-layout: every boot address agrees with layout.env"

@@ -1,0 +1,155 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="889" viewBox="0 0 1000 889">
+<defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 L10 5 L0 10 z" fill="#57606a"/></marker><pattern id="w-ours" width="8" height="8" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="8" height="8" fill="#ffffff"/><rect width="3" height="8" fill="#0969da" opacity="0.35"/></pattern><pattern id="w-rigol" width="8" height="8" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="8" height="8" fill="#ffffff"/><rect width="3" height="8" fill="#c65d09" opacity="0.35"/></pattern><pattern id="w-meter" width="8" height="8" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="8" height="8" fill="#ffffff"/><rect width="3" height="8" fill="#57606a" opacity="0.35"/></pattern></defs>
+<rect x="0.5" y="0.5" width="999" height="888" rx="10" fill="#ffffff" stroke="#d0d7de"/>
+<text x="24.0" y="34.0" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="17" font-weight="700" fill="#1f2328" text-anchor="start">What OpenDM858 changes on the eMMC, sector by sector</text>
+<text x="24.0" y="55.0" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" font-weight="400" fill="#57606a" text-anchor="start">Two boxes: as Rigol delivers a DM858, and with OpenDM858. One box: the same on both, byte for byte.</text>
+<rect x="24.0" y="74.0" width="22.0" height="14.0" rx="3" fill="#d7ebff" stroke="#0969da"/>
+<rect x="24.0" y="74.0" width="5" height="14.0" rx="2" fill="#0969da"/>
+<text x="53.0" y="85.0" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" font-weight="400" fill="#1f2328" text-anchor="start">OpenDM858's</text>
+<rect x="148.0" y="74.0" width="22.0" height="14.0" rx="3" fill="#ffe6cf" stroke="#c65d09"/>
+<rect x="148.0" y="74.0" width="5" height="14.0" rx="2" fill="#c65d09"/>
+<text x="177.0" y="85.0" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" font-weight="400" fill="#1f2328" text-anchor="start">Rigol's</text>
+<rect x="240.0" y="74.0" width="22.0" height="14.0" rx="3" fill="#e7eaee" stroke="#57606a"/>
+<rect x="240.0" y="74.0" width="5" height="14.0" rx="2" fill="#57606a"/>
+<text x="269.0" y="85.0" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" font-weight="400" fill="#1f2328" text-anchor="start">this meter's own data</text>
+<rect x="412.0" y="74.0" width="22.0" height="14.0" rx="3" fill="#ffffff" stroke="#d0d7de" stroke-dasharray="4 3"/>
+<text x="441.0" y="85.0" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" font-weight="400" fill="#1f2328" text-anchor="start">empty</text>
+<text x="24.0" y="124.0" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="13" font-weight="700" fill="#1f2328" text-anchor="start">Before the first partition</text>
+<text x="252.0" y="124.0" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="11" font-weight="400" fill="#57606a" text-anchor="start">as Rigol delivers it</text>
+<text x="634.0" y="124.0" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="11" font-weight="400" fill="#57606a" text-anchor="start">with OpenDM858</text>
+<text x="24.0" y="152.0" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="11.5" font-weight="400" fill="#1f2328" text-anchor="start">0 – 13</text>
+<rect x="252.0" y="135.0" width="724.0" height="26.0" rx="3" fill="#ffe6cf" stroke="#c65d09"/>
+<rect x="252.0" y="135.0" width="5" height="26.0" rx="2" fill="#c65d09"/>
+<text x="266.0" y="152.2" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" font-weight="400" fill="#1f2328" text-anchor="start">The partition table: the MBR, and a record for each of p5 to p17</text>
+<text x="24.0" y="177.0" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="10.5" font-weight="400" fill="#57606a" text-anchor="start">14 – 15</text>
+<rect x="252.0" y="166.0" width="724.0" height="14.0" rx="3" fill="#ffffff" stroke="#d0d7de" stroke-dasharray="4 3"/>
+<text x="266.0" y="176.8" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="10.5" font-weight="400" fill="#57606a" text-anchor="start">empty</text>
+<text x="24.0" y="199.0" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="11.5" font-weight="400" fill="#1f2328" text-anchor="start">16 – 79</text>
+<text x="24.0" y="213.0" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="10.5" font-weight="400" fill="#57606a" text-anchor="start">8 KiB: the boot ROM starts this</text>
+<rect x="252.0" y="185.0" width="342.0" height="34.0" rx="3" fill="#ffe6cf" stroke="#c65d09"/>
+<rect x="252.0" y="185.0" width="5" height="34.0" rx="2" fill="#c65d09"/>
+<text x="266.0" y="206.2" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" font-weight="400" fill="#1f2328" text-anchor="start">Rigol's loader (boot0)</text>
+<path d="M600 202.0 H628" fill="none" stroke="#57606a" stroke-width="1.4" marker-end="url(#a)"/>
+<rect x="634.0" y="185.0" width="342.0" height="34.0" rx="3" fill="#d7ebff" stroke="#0969da"/>
+<rect x="634.0" y="185.0" width="5" height="34.0" rx="2" fill="#0969da"/>
+<text x="648.0" y="206.2" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" font-weight="400" fill="#1f2328" text-anchor="start">OpenDM858's loader</text>
+<text x="24.0" y="235.0" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="10.5" font-weight="400" fill="#57606a" text-anchor="start">80 – 255</text>
+<rect x="252.0" y="224.0" width="724.0" height="14.0" rx="3" fill="#ffffff" stroke="#d0d7de" stroke-dasharray="4 3"/>
+<text x="266.0" y="234.8" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="10.5" font-weight="400" fill="#57606a" text-anchor="start">empty</text>
+<text x="24.0" y="257.0" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="11.5" font-weight="400" fill="#1f2328" text-anchor="start">256 – 319</text>
+<text x="24.0" y="271.0" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="10.5" font-weight="400" fill="#57606a" text-anchor="start">128 KiB: or this, if the first is broken</text>
+<rect x="252.0" y="243.0" width="724.0" height="34.0" rx="3" fill="#ffe6cf" stroke="#c65d09"/>
+<rect x="252.0" y="243.0" width="5" height="34.0" rx="2" fill="#c65d09"/>
+<text x="266.0" y="256.7" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" font-weight="600" fill="#1f2328" text-anchor="start">Rigol's loader once more, the same bytes</text>
+<text x="266.0" y="271.7" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="11" font-weight="400" fill="#57606a" text-anchor="start">never replaced: it starts the meter when the place above is only half written</text>
+<text x="24.0" y="293.0" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="10.5" font-weight="400" fill="#57606a" text-anchor="start">320 – 24 511</text>
+<rect x="252.0" y="282.0" width="724.0" height="14.0" rx="3" fill="#ffffff" stroke="#d0d7de" stroke-dasharray="4 3"/>
+<text x="266.0" y="292.8" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="10.5" font-weight="400" fill="#57606a" text-anchor="start">empty</text>
+<text x="24.0" y="318.0" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="11.5" font-weight="400" fill="#1f2328" text-anchor="start">24 512 – 24 521</text>
+<rect x="252.0" y="301.0" width="724.0" height="26.0" rx="3" fill="#ffe6cf" stroke="#c65d09"/>
+<rect x="252.0" y="301.0" width="5" height="26.0" rx="2" fill="#c65d09"/>
+<text x="266.0" y="318.2" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" font-weight="400" fill="#1f2328" text-anchor="start">A test pattern, for the timing of the eMMC</text>
+<text x="24.0" y="343.0" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="10.5" font-weight="400" fill="#57606a" text-anchor="start">24 522 – 24 575</text>
+<rect x="252.0" y="332.0" width="724.0" height="14.0" rx="3" fill="#ffffff" stroke="#d0d7de" stroke-dasharray="4 3"/>
+<text x="266.0" y="342.8" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="10.5" font-weight="400" fill="#57606a" text-anchor="start">empty</text>
+<text x="24.0" y="365.0" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="11.5" font-weight="400" fill="#1f2328" text-anchor="start">24 576 – 26 783</text>
+<text x="24.0" y="379.0" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="10.5" font-weight="400" fill="#57606a" text-anchor="start">12 MiB</text>
+<rect x="252.0" y="351.0" width="724.0" height="34.0" rx="3" fill="#ffe6cf" stroke="#c65d09"/>
+<rect x="252.0" y="351.0" width="5" height="34.0" rx="2" fill="#c65d09"/>
+<text x="266.0" y="372.2" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" font-weight="400" fill="#1f2328" text-anchor="start">Rigol's U-Boot, the spare copy</text>
+<text x="24.0" y="401.0" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="10.5" font-weight="400" fill="#57606a" text-anchor="start">26 784 – 32 799</text>
+<rect x="252.0" y="390.0" width="724.0" height="14.0" rx="3" fill="#ffffff" stroke="#d0d7de" stroke-dasharray="4 3"/>
+<text x="266.0" y="400.8" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="10.5" font-weight="400" fill="#57606a" text-anchor="start">empty</text>
+<text x="24.0" y="423.0" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="11.5" font-weight="400" fill="#1f2328" text-anchor="start">32 800 – 35 007</text>
+<text x="24.0" y="437.0" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="10.5" font-weight="400" fill="#57606a" text-anchor="start">16 MiB</text>
+<rect x="252.0" y="409.0" width="724.0" height="34.0" rx="3" fill="#ffe6cf" stroke="#c65d09"/>
+<rect x="252.0" y="409.0" width="5" height="34.0" rx="2" fill="#c65d09"/>
+<text x="266.0" y="430.2" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" font-weight="400" fill="#1f2328" text-anchor="start">Rigol's U-Boot: Rigol's loader starts this one</text>
+<text x="24.0" y="459.0" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="10.5" font-weight="400" fill="#57606a" text-anchor="start">35 008 – 40 959</text>
+<rect x="252.0" y="448.0" width="724.0" height="14.0" rx="3" fill="#ffffff" stroke="#d0d7de" stroke-dasharray="4 3"/>
+<text x="266.0" y="458.8" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="10.5" font-weight="400" fill="#57606a" text-anchor="start">empty</text>
+<text x="24.0" y="481.0" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="11.5" font-weight="400" fill="#1f2328" text-anchor="start">40 960 – 41 087</text>
+<text x="24.0" y="495.0" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="10.5" font-weight="400" fill="#57606a" text-anchor="start">20 MiB</text>
+<rect x="252.0" y="467.0" width="724.0" height="34.0" rx="3" fill="#ffe6cf" stroke="#c65d09"/>
+<rect x="252.0" y="467.0" width="5" height="34.0" rx="2" fill="#c65d09"/>
+<text x="266.0" y="480.7" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" font-weight="600" fill="#1f2328" text-anchor="start">The names and places of the partitions, four copies</text>
+<text x="266.0" y="495.7" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="11" font-weight="400" fill="#57606a" text-anchor="start">Rigol's U-Boot finds p6 and p10 by them</text>
+<text x="24.0" y="517.0" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="10.5" font-weight="400" fill="#57606a" text-anchor="start">41 088 – 73 727</text>
+<rect x="252.0" y="506.0" width="724.0" height="14.0" rx="3" fill="#ffffff" stroke="#d0d7de" stroke-dasharray="4 3"/>
+<text x="266.0" y="516.8" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="10.5" font-weight="400" fill="#57606a" text-anchor="start">empty up to p2</text>
+<text x="24.0" y="547.0" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="13" font-weight="700" fill="#1f2328" text-anchor="start">In the partitions</text>
+<text x="252.0" y="547.0" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="11" font-weight="400" fill="#57606a" text-anchor="start">as Rigol delivers it</text>
+<text x="634.0" y="547.0" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="11" font-weight="400" fill="#57606a" text-anchor="start">with OpenDM858</text>
+<text x="24.0" y="572.0" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="11.5" font-weight="400" fill="#1f2328" text-anchor="start">172 032</text>
+<text x="24.0" y="586.0" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="10.5" font-weight="400" fill="#57606a" text-anchor="start">p6, its first 8 bytes: a flag</text>
+<rect x="252.0" y="558.0" width="342.0" height="34.0" rx="3" fill="#ffe6cf" stroke="#c65d09"/>
+<rect x="252.0" y="558.0" width="5" height="34.0" rx="2" fill="#c65d09"/>
+<text x="266.0" y="571.7" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" font-weight="600" fill="#1f2328" text-anchor="start">“ANDROID!”</text>
+<text x="266.0" y="586.7" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="11" font-weight="400" fill="#57606a" text-anchor="start">the mark of a kernel that can start</text>
+<path d="M600 575.0 H628" fill="none" stroke="#57606a" stroke-width="1.4" marker-end="url(#a)"/>
+<rect x="634.0" y="558.0" width="342.0" height="34.0" rx="3" fill="#d7ebff" stroke="#0969da"/>
+<rect x="634.0" y="558.0" width="5" height="34.0" rx="2" fill="#0969da"/>
+<text x="648.0" y="571.7" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" font-weight="600" fill="#1f2328" text-anchor="start">“OPEN858!”</text>
+<text x="648.0" y="586.7" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="11" font-weight="400" fill="#57606a" text-anchor="start">Rigol's U-Boot cannot start this one</text>
+<text x="24.0" y="611.0" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="11.5" font-weight="400" fill="#1f2328" text-anchor="start">3 383 296 – 36 937 727</text>
+<text x="24.0" y="625.0" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="10.5" font-weight="400" fill="#57606a" text-anchor="start">p8, one folder in it</text>
+<rect x="252.0" y="597.0" width="342.0" height="34.0" rx="3" fill="#ffffff" stroke="#d0d7de" stroke-dasharray="4 3"/>
+<text x="266.0" y="618.2" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" font-weight="400" fill="#1f2328" text-anchor="start">nothing</text>
+<path d="M600 614.0 H628" fill="none" stroke="#57606a" stroke-width="1.4" marker-end="url(#a)"/>
+<rect x="634.0" y="597.0" width="342.0" height="34.0" rx="3" fill="#d7ebff" stroke="#0969da"/>
+<rect x="634.0" y="597.0" width="5" height="34.0" rx="2" fill="#0969da"/>
+<text x="648.0" y="610.7" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" font-weight="600" fill="#1f2328" text-anchor="start">/data/opendm858</text>
+<text x="648.0" y="625.7" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="11" font-weight="400" fill="#57606a" text-anchor="start">settings, a copy of the calibration, both loaders</text>
+<text x="24.0" y="650.0" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="11.5" font-weight="400" fill="#1f2328" text-anchor="start">36 937 728</text>
+<text x="24.0" y="664.0" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="10.5" font-weight="400" fill="#57606a" text-anchor="start">p9, its first 14 bytes: a flag</text>
+<rect x="252.0" y="636.0" width="342.0" height="34.0" rx="3" fill="#ffe6cf" stroke="#c65d09"/>
+<rect x="252.0" y="636.0" width="5" height="34.0" rx="2" fill="#c65d09"/>
+<text x="266.0" y="649.7" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" font-weight="600" fill="#1f2328" text-anchor="start">no message</text>
+<text x="266.0" y="664.7" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="11" font-weight="400" fill="#57606a" text-anchor="start">Rigol's U-Boot starts p6</text>
+<path d="M600 653.0 H628" fill="none" stroke="#57606a" stroke-width="1.4" marker-end="url(#a)"/>
+<rect x="634.0" y="636.0" width="342.0" height="34.0" rx="3" fill="#d7ebff" stroke="#0969da"/>
+<rect x="634.0" y="636.0" width="5" height="34.0" rx="2" fill="#0969da"/>
+<text x="648.0" y="649.7" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" font-weight="600" fill="#1f2328" text-anchor="start">“boot-recovery”</text>
+<text x="648.0" y="664.7" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="11" font-weight="400" fill="#57606a" text-anchor="start">Rigol's U-Boot starts p10</text>
+<text x="24.0" y="689.0" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="11.5" font-weight="400" fill="#1f2328" text-anchor="start">36 970 496 – 37 036 031</text>
+<text x="24.0" y="703.0" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="10.5" font-weight="400" fill="#57606a" text-anchor="start">p10, the recovery slot</text>
+<rect x="252.0" y="675.0" width="342.0" height="34.0" rx="3" fill="#ffe6cf" stroke="#c65d09"/>
+<rect x="252.0" y="675.0" width="5" height="34.0" rx="2" fill="#c65d09"/>
+<text x="266.0" y="696.2" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" font-weight="400" fill="#1f2328" text-anchor="start">Rigol's recovery system</text>
+<path d="M600 692.0 H628" fill="none" stroke="#57606a" stroke-width="1.4" marker-end="url(#a)"/>
+<rect x="634.0" y="675.0" width="342.0" height="34.0" rx="3" fill="#d7ebff" stroke="#0969da"/>
+<rect x="634.0" y="675.0" width="5" height="34.0" rx="2" fill="#0969da"/>
+<text x="648.0" y="688.7" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" font-weight="600" fill="#1f2328" text-anchor="start">OpenDM858's image</text>
+<text x="648.0" y="703.7" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="11" font-weight="400" fill="#57606a" text-anchor="start">below, part by part</text>
+<text x="24.0" y="728.0" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="11.5" font-weight="400" fill="#1f2328" text-anchor="start">38 675 456 – 39 461 887</text>
+<text x="24.0" y="742.0" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="10.5" font-weight="400" fill="#57606a" text-anchor="start">p15</text>
+<rect x="252.0" y="714.0" width="724.0" height="34.0" rx="3" fill="#e7eaee" stroke="#57606a"/>
+<rect x="252.0" y="714.0" width="5" height="34.0" rx="2" fill="#57606a"/>
+<text x="266.0" y="727.7" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" font-weight="600" fill="#1f2328" text-anchor="start">This meter's calibration, licence and serial number</text>
+<text x="266.0" y="742.7" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="11" font-weight="400" fill="#57606a" text-anchor="start">OpenDM858 reads them and never writes here</text>
+<text x="24.0" y="767.0" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" font-weight="400" fill="#57606a" text-anchor="start">p1, p2, p5, p7, p11 to p14, p16 and p17: OpenDM858 changes nothing in them. A backup of p10 that you ask for goes to p1.</text>
+<text x="24.0" y="799.0" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="13" font-weight="700" fill="#1f2328" text-anchor="start">Inside p10, and where the loader puts each part in the RAM</text>
+<rect x="24.0" y="811.0" width="150.0" height="42.0" rx="3" fill="#d7ebff" stroke="#0969da"/>
+<rect x="24.0" y="811.0" width="5" height="42.0" rx="2" fill="#0969da"/>
+<text x="38.0" y="828.7" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" font-weight="600" fill="#1f2328" text-anchor="start">Header</text>
+<text x="38.0" y="843.7" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="11" font-weight="400" fill="#57606a" text-anchor="start">4 sectors</text>
+<text x="30.0" y="869.0" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="10.5" font-weight="400" fill="#57606a" text-anchor="start">from 36 970 496</text>
+<rect x="178.0" y="811.0" width="236.0" height="42.0" rx="3" fill="#d7ebff" stroke="#0969da"/>
+<rect x="178.0" y="811.0" width="5" height="42.0" rx="2" fill="#0969da"/>
+<text x="192.0" y="828.7" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" font-weight="600" fill="#1f2328" text-anchor="start">Kernel</text>
+<text x="192.0" y="843.7" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="11" font-weight="400" fill="#57606a" text-anchor="start">with its device tree behind it</text>
+<text x="184.0" y="869.0" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="10.5" font-weight="400" fill="#57606a" text-anchor="start">to 0x42000000</text>
+<rect x="418.0" y="811.0" width="236.0" height="42.0" rx="3" fill="#d7ebff" stroke="#0969da"/>
+<rect x="418.0" y="811.0" width="5" height="42.0" rx="2" fill="#0969da"/>
+<text x="432.0" y="828.7" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" font-weight="600" fill="#1f2328" text-anchor="start">Initramfs</text>
+<text x="432.0" y="843.7" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="11" font-weight="400" fill="#57606a" text-anchor="start">the whole OpenDM858 system</text>
+<text x="424.0" y="869.0" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="10.5" font-weight="400" fill="#57606a" text-anchor="start">to 0x43400000</text>
+<rect x="658.0" y="811.0" width="160.0" height="42.0" rx="3" fill="#d7ebff" stroke="#0969da"/>
+<rect x="658.0" y="811.0" width="5" height="42.0" rx="2" fill="#0969da"/>
+<text x="672.0" y="828.7" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" font-weight="600" fill="#1f2328" text-anchor="start">Device tree</text>
+<text x="672.0" y="843.7" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="11" font-weight="400" fill="#57606a" text-anchor="start">passed on by our loader</text>
+<text x="664.0" y="869.0" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="10.5" font-weight="400" fill="#57606a" text-anchor="start">to 0x43000000</text>
+<rect x="822.0" y="811.0" width="154.0" height="42.0" rx="3" fill="#ffffff" stroke="#d0d7de" stroke-dasharray="4 3"/>
+<text x="836.0" y="836.2" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" font-weight="400" fill="#1f2328" text-anchor="start">room to grow</text>
+<text x="828.0" y="869.0" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="10.5" font-weight="400" fill="#57606a" text-anchor="start">up to 37 036 031</text>
+</svg>

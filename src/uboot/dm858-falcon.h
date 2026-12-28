@@ -8,6 +8,10 @@
  * on FEL boots (src/install/layout.env) - and apart from the others, and the zImage lies below
  * 0x48000000: from there AUTO_ZRELADDR would unpack the kernel 128 MiB up. 32-bit arithmetic, the same
  * on the PC as in the SPL: test-falcon.c runs it there.
+ *
+ * The bounds are the same for every release: an update that was stopped or undone leaves the new
+ * loader kept in the meter beside the old image, and the next choice of what boots puts the two
+ * together.
  */
 #ifndef DM858_FALCON_H
 #define DM858_FALCON_H
@@ -16,7 +20,7 @@
 #define DM858_RAM_HI	0x4a000000U
 #define DM858_ZIMAGE_HI	0x48000000U
 
-/* printed when the check fails; full U-Boot takes over then */
+/* printed when the check fails: Linux is not started then */
 #define DM858_FALCON_BAD_ADDRESSES	"falcon: header addresses out of range\n"
 
 static inline int dm858_inside(unsigned int at, unsigned int len, unsigned int hi)
