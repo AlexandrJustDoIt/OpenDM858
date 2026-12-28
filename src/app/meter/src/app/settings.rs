@@ -2220,6 +2220,21 @@ impl App {
     /// touched - the settings are only kept.
     pub(super) fn apply_net(&mut self) {
         self.network.applied = self.network.config.clone();
+        self.send_net();
+    }
+
+    /// The Wi-Fi network forgotten: its name and password gone, Wi-Fi off, at once - and nothing else applied that is
+    /// still waiting for APPLY.
+    pub(super) fn forget_wifi(&mut self) {
+        for net in [&mut self.network.config, &mut self.network.applied] {
+            net.wifi_ssid.clear();
+            net.wifi_psk.clear();
+            net.wifi_on = false;
+        }
+        self.send_net();
+    }
+
+    fn send_net(&mut self) {
         self.save_state();
         if self.meter.is_sim() {
             self.toast = "Network settings kept: the simulated front end applies nothing".into();
@@ -2228,7 +2243,7 @@ impl App {
         // wpa_supplicant, udhcpc and dropbear take seconds: off the UI thread
         self.network.busy = true;
         self.toast = "Applying network settings...".into();
-        crate::net::spawn_apply(self.network.config.clone(), self.network.tx.clone());
+        crate::net::spawn_apply(self.network.applied.clone(), self.network.tx.clone());
     }
 
     /// A touch on the screen, which may have been left alone long enough to dim: true when it only woke the screen

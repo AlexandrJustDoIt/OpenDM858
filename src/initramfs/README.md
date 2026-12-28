@@ -12,9 +12,10 @@ The meter's file system as it lies there:
 |---|---|---|
 | `etc/init.d/rcS` | the start: mounts, the display's modules, the program, then the network, ssh and the clock | here |
 | `etc/inittab`, `etc/profile` | what init runs; the shell's settings | here |
-| `etc/udhcpc.script` | what a DHCP lease sets: the address, the route, the name and time servers | here |
+| `etc/udhcpc.script` | what a DHCP lease or a static address sets: the address, the route, the name and time servers | here |
 | `etc/passwd`, `etc/shadow`, `etc/group`, `etc/shells` | the one user, `root`, without a password | here |
 | `sbin/hotplug` | loads the module of a USB adapter that is plugged in later | here |
+| `sbin/ssh-server` | starts and stops the ssh server, and keeps its key | here |
 | `sbin/reboot`, `sbin/poweroff`, `sbin/meter-power` | the shutdown: init stops the program, releases the network and unmounts, then `meter-power` restarts or switches off the whole meter through the front-panel MCU, so the panel restarts too | here |
 | `bin/busybox` | the shell and its tools, `init` among them | BusyBox 1.31.0, the ready-made `busybox-armv7l` of [busybox.net](https://busybox.net/downloads/binaries/1.31.0-defconfig-multiarch-musl/) |
 | `usr/sbin/dropbear`, `usr/bin/dropbearkey` | the ssh server and its keys | Dropbear 2024.86, static |

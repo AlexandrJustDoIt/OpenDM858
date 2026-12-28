@@ -796,8 +796,9 @@ impl App {
         crate::net::watch_wire(&self.network.config, self.network.tx.clone());
     }
 
-    /// The Wi-Fi stick is watched from here on (the meter only): one that keeps dropping off USB - a hub without
-    /// power of its own - stops Wi-Fi, with a message, rather than loop (`poll_net`).
+    /// The Wi-Fi stick is followed from here on (the meter only): Wi-Fi joins through it now and whenever it is put in,
+    /// and one that keeps dropping off USB - a hub without power of its own - stops Wi-Fi, with a message, rather than
+    /// loop (`poll_net`).
     pub fn watch_wifi(&self) {
         crate::net::watch_wifi(self.network.tx.clone());
     }
@@ -811,7 +812,7 @@ impl App {
                     self.network.busy = false;
                     self.network.refresh();
                     self.toast = match r {
-                        Ok(iface) => format!("Network applied on {iface}"),
+                        Ok(()) => "Network settings applied".into(),
                         Err(e) => e,
                     };
                 }
@@ -850,6 +851,7 @@ impl App {
             };
             if !self.clock.is_sim() && !self.network.pinned {
                 self.network.wire = crate::net::wire_facts();
+                self.network.wifi = crate::net::wifi_facts();
                 self.network.host_name =
                     std::fs::read_to_string("/proc/sys/kernel/hostname").unwrap_or_default().trim().to_string();
                 // (the name given in Settings, here before the boot's own one knew it, or back to the meter's own)

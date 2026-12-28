@@ -1,9 +1,19 @@
 #!/bin/sh
 # Copyright (C) 2026 Julian Decker
 # SPDX-License-Identifier: GPL-2.0-or-later
-# udhcpc.script: what udhcpc runs when a lease comes, changes or ends: the address, the route, the name servers.
+# udhcpc.script: gives a link its address, its way out, its name and time servers ("bound", "renew"), or takes them
+# from it ("deconfig"). udhcpc runs it when a lease comes, changes or ends; the boot (rcS) and the program run it for a
+# static address.
+#
+# The cable and Wi-Fi may both be in use. Each keeps a way out of its own, the cable's before Wi-Fi's (the smaller
+# metric) while it is in, and the name servers of both are asked.
 #
 # The NTP servers a lease names (option 42) go to chronyd, beside pool.ntp.org: a lab network may answer only its own.
+name_servers() {
+  mkdir -p /run/name-servers
+  for s in $(echo "$1" | tr , ' '); do echo "nameserver $s"; done > /run/name-servers/"$interface"
+  cat /run/name-servers/* > /etc/resolv.conf
+}
 ntp_sources() {
   mkdir -p /run/chrony-dhcp
   rm -f /run/chrony-dhcp/"$interface".sources
@@ -11,16 +21,21 @@ ntp_sources() {
   [ -x /usr/bin/chronyc ] && chronyc reload sources >/dev/null 2>&1
   true
 }
+case "$interface" in wl*) metric=600 ;; *) metric=100 ;; esac
 case "$1" in
-  deconfig) ip addr flush dev "$interface" 2>/dev/null || true; ntp_sources "" ;;
+  deconfig)
+    ip addr flush dev "$interface" 2>/dev/null
+    name_servers ""
+    ntp_sources ""
+    ;;
   bound|renew)
-    ip addr flush dev "$interface" 2>/dev/null || true
-    ip addr add "$ip/${mask:-24}" dev "$interface"
-    if [ -n "$router" ]; then ip route del default 2>/dev/null || true; ip route add default via "$router" dev "$interface"; fi
-    if [ -n "$dns" ]; then
-      : > /etc/resolv.conf
-      for ns in $dns; do echo "nameserver $ns" >> /etc/resolv.conf; done
+    # (a renewed lease is the same address: it stays, and what is connected with it)
+    if [ "$1" = bound ] || ! ip addr show dev "$interface" | grep -q "inet $ip/"; then
+      ip addr flush dev "$interface" 2>/dev/null
+      ip addr add "$ip/${subnet:-24}" dev "$interface"
     fi
+    [ -z "$router" ] || ip route replace default via "${router%% *}" dev "$interface" metric "$metric"
+    name_servers "$dns"
     ntp_sources "$ntpsrv"
     ;;
 esac

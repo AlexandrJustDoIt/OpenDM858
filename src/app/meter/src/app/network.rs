@@ -26,11 +26,11 @@ pub struct Network {
     /// name on the network: read with the Hardware figures; none on a simulated clock (a script's pictures are the
     /// same on every machine).
     pub wire: Option<WireFacts>,
+    /// The same of the Wi-Fi stick's interface; none without a stick.
+    pub wifi: Option<WireFacts>,
     pub host_name: String,
     /// The name the user gave the meter on the network (Settings > Network); blank: its own, `DM858-<serial>`.
     pub host_name_set: String,
-    /// The status text the curtain shows.
-    pub status: String,
     /// The worker threads' report channel: Apply and the Wi-Fi scan run off the UI thread (they take seconds) and
     /// answer through here; `App::poll_net` picks the answers up.
     pub(super) tx: Sender<NetEvent>,
@@ -54,9 +54,9 @@ impl Network {
             wlan: None,
             wifi_networks: Vec::new(),
             wire: None,
+            wifi: None,
             host_name: String::new(),
             host_name_set: String::new(),
-            status: String::new(),
             tx,
             rx,
             busy: false,
@@ -66,9 +66,8 @@ impl Network {
         }
     }
 
-    /// The status text, and the links but where a script pinned them.
+    /// The links as they are now, but where a script pinned them.
     pub fn refresh(&mut self) {
-        self.status = self.config.status_text();
         if !self.pinned {
             self.lan = self.config.eth_status();
             self.wlan = self.config.wlan_status();
