@@ -232,8 +232,9 @@ in `misc`, an update clears the command before it writes the image, and sets it 
 
 `src/install/fuzz-installs.py` checks all this. It runs the installs, the updates and the boot choice on fake meters, by
 the scripts and by the app's own code; at every write it cuts the power, lets the write fail or lets it lie about having
-gone through, and reads what the meter would start. A meter that stays dark, that a second try does not repair, or that
-an install calls done with a byte other than it should be, fails the run (CI does a shorter one, `--quick`).
+gone through, and reads what the meter would start. A meter that stays dark, that a second try does not repair, that
+changes before its backups are whole on the stick, or that an install calls done with a byte other than it should be,
+fails the run (CI does a shorter one, `--quick`).
 
 **From our system** - *Updates > From the USB stick* in the settings opens a file browser on the USB stick (the app
 mounts `/dev/sda1` and the like at `/mnt/usb`; `/media` and `/mnt/media_rw` count too). Only the stick is listed: the
@@ -251,9 +252,12 @@ disks, failed writes included.
 **From the stock system** - the stock Rigol updater: `src/install/build-gel.py` packs `OpenDM858Update.GEL` - a
 gzip tar in the format of the stock's own `rigol/build_gel.sh` and `rigol/shell/do_update.sh`, which unpacks it to
 `/mnt/tmp` and runs `shell/do_extract.sh` as root after checking its `product_name=DM2058` line. Our `do_extract.sh`
-first backs up onto the stick: the recovery slot (p10), `/rigol/data` (calibration, licence, productconfig) and this
-meter's stock loader (the first 4 MiB of the user area). The rest is the work of `emmc-install.sh`, which is in the
-update file too and checks the image and the loader before it writes:
+first makes its backups next to the update file, whose path the updater keeps in the property `sys.rigol.gel_path`: the
+recovery slot (p10) while it holds the stock's image, `/rigol/data` (calibration, licence, productconfig) and this
+meter's stock loader (the first 4 MiB of the user area). Each copy is read back from the stick. One that is not whole
+stops the install before anything in the meter changes, with the reason on the updater's screen. A copy that is there
+already is not made again; another meter's stays, and this one's goes next to it with the date in its name. The rest is
+the work of `emmc-install.sh`, which is in the update file too and checks the image and the loader before it writes:
 
 ![What the first installation writes, in 8 steps, and what the meter starts if the power goes. OpenDM858's loader is
 kept in p8, its image goes into p10, Rigol's loader is kept in p8, and OpenDM858's loader goes to sectors 16 to 79. The
@@ -262,11 +266,11 @@ OpenDM858](images/dm858-writes-install.svg)
 
 Our loader goes in only if the copy of the stock's was kept (`/data/opendm858/opendm858-stock-loader.img`). Where it
 does not go in, or does not take, the stock's loader starts OpenDM858, by the `boot-recovery` command in `misc`. Two
-files on the stick change what is written: with `opendm858-no-loader.txt` the stock's loader stays and starts OpenDM858
-that way, with `opendm858-stock-default.txt` it stays and starts the stock. `src/install/test-boot-choice.sh` runs it
-and `emmc-install.sh` on files standing in for the eMMC. The user starts the update from the stock's *System/Utility →
-Update* screen. The stock also has `force_update_gel.sh`, which updates from a `<model>Update.GEL` on a USB stick when a
-flag file is present.
+files next to the update file change what is written: with `opendm858-no-loader.txt` the stock's loader stays and starts
+OpenDM858 that way, with `opendm858-stock-default.txt` it stays and starts the stock. `src/install/test-boot-choice.sh`
+runs it and `emmc-install.sh` on files standing in for the eMMC. The user starts the update from the stock's
+*System/Utility → Update* screen. The stock also has `force_update_gel.sh`, which updates from a `<model>Update.GEL` on
+a USB stick when a flag file is present.
 
 ## Rescue over the UART
 
@@ -337,11 +341,10 @@ meter's own backup, destructive with another meter's. A whole eMMC dump of the m
 are used.
 
 Where the copies are: `/data/opendm858/opendm858-stock-loader.img` in the meter, refreshed each time the stock loader is
-about to be replaced; and `opendm858-stock-loader.img` on the install stick (a stick that holds one already - another
-meter's, or from an earlier install - keeps it, and this one goes next to it with the date in its name). *Starts with:
-Stock* and `emmc-install.sh default stock` look in the meter first (`dm858-stock-loader-latest.img`, there or on the
-UDISK volume, counts too), then take the stock loader from its spare place on the eMMC; the app also looks on the USB
-sticks. Without any they write nothing.
+about to be replaced; and `opendm858-stock-loader.img` on the install stick (where another meter's is there already, it
+stays, and this one's has the date in its name). *Starts with: Stock* and `emmc-install.sh default stock` look in the
+meter first (`dm858-stock-loader-latest.img`, there or on the UDISK volume, counts too), then take the stock loader from
+its spare place on the eMMC; the app also looks on the USB sticks. Without any they write nothing.
 
 Each switch leaves a meter that starts, wherever it stops: while sector 16 is written, the spare place has the stock's
 loader. To OpenDM858 is refused while p10 holds no image that our loader boots, to the stock while p6 holds no boot

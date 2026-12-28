@@ -59,7 +59,8 @@ measures with the meter's own factory calibration.
 > Installing replaces the software your meter starts. The stock software stays on the meter, and backups are made
 > first, but the risk is yours. Read the [disclaimer](#disclaimer) before you begin.
 
-1. Download [OpenDM858Update.GEL][download] and copy it to a USB stick formatted as FAT32.
+1. Download [OpenDM858Update.GEL][download] and copy it to a USB stick formatted as FAT32. Leave 40 MB free on it for
+   the backups.
 2. Plug the stick into the meter, and start an update in the stock software's system settings, as you would for one
    from Rigol.
 3. Wait until the meter restarts into OpenDM858. Keep the files that the installer leaves on the stick. They are your

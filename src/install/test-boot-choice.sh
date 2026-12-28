@@ -440,22 +440,51 @@ ok "without its loader, an image goes in only if the loader at sector 16 boots i
 
 # --- the GEL install (do_extract.sh)
 
-# a fake meter as the stock updater hands it to the GEL: its files unpacked, a stick with the GEL
+# what the stock's updater runs beside it: the text on its screen - a property holds 91 characters, a longer text is
+# not set -, and the path of the file it unpacked, in the cases that have one
+mkdir "$T/bin"
+printf '%s\n' '#!/bin/sh' '[ ${#2} -gt 91 ] || echo "$2" > "$DM858_TEST/screen"' > "$T/bin/setprop"
+printf '%s\n' '#!/bin/sh' 'cat "$DM858_TEST/gel_path" 2>/dev/null' > "$T/bin/getprop"
+chmod +x "$T/bin/setprop" "$T/bin/getprop"
+# a fake meter as that updater hands it to the GEL: its files unpacked, a stick with the GEL; the stock's recovery image
+# in the slot, whose kernel goes to 0x40008000, and factory data
 gmeter() {
 	g=$1
 	meter "$g"
-	mkdir -p "$g/tmp" "$g/media_rw/stick"
+	put "$g/mmcblk0p10" 12 '\000\200\000\100'
+	cp "$g/mmcblk0p10" "$g/p10.stock"
+	mkdir -p "$g/tmp" "$g/media_rw/stick" "$g/rigol/data/a folder"
+	head -c 3000 /dev/urandom > "$g/rigol/data/cali_10_0.cal"
+	echo "of this meter: $g" > "$g/rigol/data/a folder/mac.conf"
 	image "$g/opendm858-boot.img"
 	python3 "$here/build-gel.py" "$g/opendm858-boot.img" --loader "$g/ours.bin" \
 		--out "$g/media_rw/stick/OpenDM858Update.GEL" >/dev/null
 	tar -xzf "$g/media_rw/stick/OpenDM858Update.GEL" -C "$g/tmp"
 }
-gel() { DM858_TEST="$1" bash "$1/tmp/shell/do_extract.sh" >/dev/null 2>&1; }
+# (with `room` set it can write no larger file, in blocks of 512 bytes: a stick that is nearly full)
+room=
+gel() (
+	[ -z "$room" ] || { trap '' XFSZ; ulimit -f "$room"; }
+	DM858_TEST="$1" PATH="$T/bin:$PATH" bash "$1/tmp/shell/do_extract.sh" >/dev/null 2>&1
+)
 gel_emmc() { g=$1; shift; DM858_DEV="$g/mmcblk0" DM858_KEEP="$g/data/opendm858" DM858_UDISK="$g/udisk" sh "$here/emmc-install.sh" "$@"; }
 p10_holds_the_image() {
 	dd if="$1/mmcblk0p10" of="$1/a" bs=65536 count=1 2>/dev/null
 	same "$1/a" "$1/tmp/tools/opendm858-boot.img" "the recovery slot"
 }
+screen_is() { [ "$(cat "$1/screen")" = "$2" ] || fail "$3: the stock's screen says $(cat "$1/screen")"; }
+no_backup="err:No backup, so nothing installed: free 40 MB on the USB stick, or take another one"
+# a GEL install that finds no room for its copies: it says so on the stock's screen, and the meter is as it was
+gel_stops() { # DIR TEXT
+	snap "$1" before
+	cp "$1/mmcblk0p10" "$1/p10.before"
+	if gel "$1"; then fail "$2: the GEL install went on"; fi
+	unchanged "$1" before "$2"
+	same "$1/mmcblk0p10" "$1/p10.before" "$2: the recovery slot"
+	[ ! -e "$1/data" ] || fail "$2: something was written to the meter's /data"
+	screen_is "$1" "$no_backup" "$2"
+}
+backups() { ls "$1" | sed -n 's/^opendm858-\(.*\)/\1/p' | tr '\n' ' '; }
 
 g=$T/gel
 gmeter "$g"
@@ -468,45 +497,95 @@ same "$g/data/opendm858/u-boot-sunxi-with-spl.bin" "$g/ours.bin" "GEL: our loade
 at16 "$g" "$g/ours.bin" "GEL"
 p6_and_misc_unchanged "$g" before "GEL"
 p10_holds_the_image "$g"
+screen_is "$g" 100 "GEL"
+same "$g/media_rw/stick/opendm858-p10-stock-recovery.img" "$g/p10.stock" "GEL: the stock's recovery slot on the stick"
+diff -r "$g/rigol/data" "$g/media_rw/stick/opendm858-rigol-data-backup" || fail "GEL: the factory data on the stick"
 gel_emmc "$g" default stock --yes >/dev/null
 unchanged "$g" before "GEL install, then default stock from the kept copy"
 ok "the GEL install writes the slot and sector 16's place, and keeps the stock loader, in the meter and on the stick"
 
+have="install.log p10-stock-recovery.img rigol-data-backup stock-loader.img "
+[ "$(backups "$g/media_rw/stick")" = "$have" ] || fail "GEL: on the stick are $(backups "$g/media_rw/stick")"
+gel "$g" || fail "the second GEL install failed"
+[ "$(backups "$g/media_rw/stick")" = "$have" ] || fail "the second GEL install left $(backups "$g/media_rw/stick")"
+same "$g/media_rw/stick/opendm858-p10-stock-recovery.img" "$g/p10.stock" "the stock's recovery slot after a second install"
+ok "a second install of the same meter copies nothing again, and OpenDM858's image is no backup of the stock's"
+
 g=$T/gel-other-stick
 gmeter "$g"
+stick=$g/media_rw/stick
 head -c 4194304 /dev/urandom > "$g/other.img"
 stock_at "$g/other.img" 8192
-cp "$g/other.img" "$g/media_rw/stick/opendm858-stock-loader.img"
+cp "$g/other.img" "$stick/opendm858-stock-loader.img"
+cp "$g/mmcblk0p10" "$stick/opendm858-p10-stock-recovery.img"
+mkdir "$stick/opendm858-rigol-data-backup"
+echo "of another meter" > "$stick/opendm858-rigol-data-backup/mac.conf"
 snap "$g" before
 gel "$g" || fail "the GEL install failed"
-same "$g/media_rw/stick/opendm858-stock-loader.img" "$g/other.img" "GEL: another meter's backup on the stick"
-set -- "$g"/media_rw/stick/opendm858-stock-loader-*.img
-[ $# = 1 ] && [ -f "$1" ] || fail "GEL: this meter's backup was not put next to the other one"
+same "$stick/opendm858-stock-loader.img" "$g/other.img" "GEL: another meter's backup on the stick"
+[ "$(cat "$stick"/opendm858-rigol-data-backup/*)" = "of another meter" ] || fail "GEL: another meter's factory data changed"
+set -- "$stick"/opendm858-stock-loader-*.img "$stick"/opendm858-rigol-data-backup-* "$stick"/opendm858-p10-*
+[ $# = 3 ] && [ -f "$1" ] && [ -d "$2" ] || fail "GEL: this meter's backups were not put next to the other's: $*"
 head4 "$g/mmcblk0.before" > "$g/expect"
 same "$1" "$g/expect" "GEL: this meter's backup next to the other one"
+diff -r "$g/rigol/data" "$2" || fail "GEL: this meter's factory data next to the other's"
 same "$g/data/opendm858/opendm858-stock-loader.img" "$g/expect" "GEL: the copy in the meter is this meter's"
-ok "a stick with another meter's backup keeps it, and this meter's goes next to it"
+ok "a stick with another meter's backups keeps them, and this meter's go next to them; what both share is there once"
+
+g=$T/gel-elsewhere
+gmeter "$g"
+mkdir -p "$g/UserData/a folder"
+mv "$g/media_rw/stick/OpenDM858Update.GEL" "$g/UserData/a folder/x.GEL"
+: > "$g/media_rw/stick/another.GEL"
+: > "$g/UserData/a folder/opendm858-no-loader.txt"
+echo "$g/UserData/a folder/x.GEL" > "$g/gel_path"
+gel "$g" || fail "the GEL install failed from a folder: $(cat "$g/UserData/a folder/opendm858-install.log")"
+[ "$(backups "$g/UserData/a folder")" = "install.log no-loader.txt p10-stock-recovery.img rigol-data-backup stock-loader.img " ] \
+	|| fail "next to an update file in a folder are $(backups "$g/UserData/a folder")"
+[ -z "$(backups "$g/media_rw/stick")" ] || fail "a stick whose update file was not picked got $(backups "$g/media_rw/stick")"
+command_is "$g" on "GEL from a folder with opendm858-no-loader.txt"
+ok "the folder of the update file that was picked takes the backups, and its opendm858-no-loader.txt counts"
 
 g=$T/gel-no-stick
 gmeter "$g"
 rm "$g/media_rw/stick/OpenDM858Update.GEL"
-snap "$g" before
-gel "$g" || fail "the GEL install failed without a stick: $(cat "$g/tmp/opendm858-install.log")"
-head4 "$g/mmcblk0.before" > "$g/expect"
-same "$g/data/opendm858/opendm858-stock-loader.img" "$g/expect" "GEL without a stick: the stock loader kept in the meter"
-at16 "$g" "$g/ours.bin" "GEL without a stick"
-ok "without a stick the stock loader is still kept, in the meter"
+gel_stops "$g" "a GEL install that finds no place for the backups"
+ok "with no place for the backups nothing is installed, and the stock's screen says why"
+
+# a stick with room for 1 MiB files at most, and each of the three backups in turn the first that is larger
+for first in p10-stock-recovery.img rigol-data-backup stock-loader.img; do
+	g=$T/gel-full-$first
+	gmeter "$g"
+	[ $first = p10-stock-recovery.img ] || image "$g/mmcblk0p10"
+	[ $first != rigol-data-backup ] || head -c 3000000 /dev/urandom > "$g/rigol/data/large.cal"
+	room=2048
+	gel_stops "$g" "a stick too full for $first"
+	room=
+	case " $(backups "$g/media_rw/stick")" in
+	*" $first "*|*" backup.new "*) fail "a stick too full for $first kept a part of it: $(backups "$g/media_rw/stick")" ;;
+	esac
+	grep -q "opendm858-$first did not take" "$g/media_rw/stick/opendm858-install.log" || fail "a full stick: the log does not say so"
+done
+ok "a stick that takes one of the three backups only in part stops the install before it writes, and keeps no part"
+
+if [ "$(id -u)" != 0 ]; then
+	g=$T/gel-locked-stick
+	gmeter "$g"
+	chmod a-w "$g/media_rw/stick"
+	gel_stops "$g" "a stick that cannot be written"
+	chmod u+w "$g/media_rw/stick"
+	ok "a stick that cannot be written stops the install too"
+fi
 
 g=$T/gel-nowhere
 gmeter "$g"
-rm "$g/media_rw/stick/OpenDM858Update.GEL"
 mkdir -p "$g/data"
 : > "$g/data/opendm858"
 gel "$g" || fail "the GEL install failed with nowhere to keep the loader"
 same "$g/mmcblk0" "$g/mmcblk0.stock" "GEL: the stock loader with no copy of it kept"
 p10_holds_the_image "$g"
 command_is "$g" on "GEL with nowhere to keep a copy"
-ok "with nowhere to keep a copy, the stock loader stays, and starts OpenDM858 by the command in misc"
+ok "with nowhere in the meter to keep a copy, the stock loader stays, and starts OpenDM858 by the command in misc"
 
 g=$T/gel-stock-default
 gmeter "$g"
@@ -543,6 +622,7 @@ dd if=/dev/zero of="$g/mmcblk0" bs=512 seek=16 count=1 conv=notrunc 2>/dev/null
 dd if=/dev/urandom of="$g/mmcblk0p10" bs=512 seek=1 count=60 conv=notrunc 2>/dev/null
 dd if=/dev/zero of="$g/mmcblk0p10" bs=512 count=1 conv=notrunc 2>/dev/null
 gel "$g" || fail "the GEL install failed after a power cut: $(cat "$g/media_rw/stick/opendm858-install.log")"
+[ ! -e "$g/media_rw/stick/opendm858-p10-stock-recovery.img" ] || fail "half an image was kept as the stock's recovery slot"
 at16 "$g" "$g/ours.bin" "GEL after a power cut"
 command_is "$g" off "GEL after a power cut"
 p10_holds_the_image "$g"

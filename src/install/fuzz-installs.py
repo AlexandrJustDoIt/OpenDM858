@@ -13,7 +13,8 @@ to notice). After each run a boot oracle reads the fake eMMC the way the boot RO
 The releases are this one (A), the next one with the same layout (B), and one whose layout is outside A's loader's
 bounds (X). A case fails when the meter ends up dark - STUCK (a loader runs but nothing boots: only the UART helps) or
 FEL (the boot ROM finds no loader and waits on USB) - when an operation that went through leaves a byte other than it
-promises, or when the obvious second try does not repair it.
+promises, when the obvious second try does not repair it, or when the GEL install changes the meter before its backups
+are whole on the stick.
 
     python3 src/install/fuzz-installs.py [--quick] [--jobs N] [--only OP] [--out FILE]
 """
@@ -106,6 +107,13 @@ def stock_disk():
     return bytes(d)
 
 
+def stock_p10():
+    return STOCK_RECOVERY + bytes(rnd("p10", P10_LEN)[len(STOCK_RECOVERY):])
+
+
+FACTORY_DATA = {"cali_dcv.cal": b"calibration", "mac.conf": b"address"}
+
+
 def new_meter(m):
     for sub in ("data/opendm858", "udisk", "media_rw/stick", "tmp/tools", "tmp/rel", "rigol/data"):
         os.makedirs(os.path.join(m, sub), exist_ok=True)
@@ -114,10 +122,9 @@ def new_meter(m):
     p6[0:8] = b"ANDROID!"
     put(m, "mmcblk0p6", bytes(p6))
     put(m, "mmcblk0p9", b"\xff" * 2 * KiB + bytes(30 * KiB))  # (misc as the stock U-Boot clears it)
-    p10 = bytearray(rnd("p10", P10_LEN))
-    p10[:len(STOCK_RECOVERY)] = STOCK_RECOVERY
-    put(m, "mmcblk0p10", bytes(p10))
-    put(m, "rigol/data/cali_dcv.cal", b"calibration")
+    put(m, "mmcblk0p10", stock_p10())
+    for f, data in FACTORY_DATA.items():
+        put(m, "rigol/data/" + f, data)
 
 
 def put(m, rel, data):
@@ -278,15 +285,18 @@ def shim(tool, args):
         os.execv(REAL[tool], [tool] + args)  # (nobody reads a removal back)
     if tool == "dd":
         shim_dd(args)
-    elif tool == "cp" and not any(a in ("-a", "-r", "-R") for a in args):
-        # (a tree, a move and a removal happen or do not)
+    elif tool == "cp":
+        # (a move and a removal happen or do not; of a folder every file lands in part)
         src, dst = [a for a in args if not a.startswith("-")]
-        if os.path.isdir(dst):
-            dst = os.path.join(dst, os.path.basename(src))
-        with open(src, "rb") as f:
-            data = f.read()
-        with open(dst, "wb") as f:
-            f.write(data[:torn(len(data), False)])
+        files = [(src, os.path.join(dst, os.path.basename(src)) if os.path.isdir(dst) else dst)]
+        if os.path.isdir(src):
+            os.mkdir(dst)
+            files = [(os.path.join(src, f), os.path.join(dst, f)) for f in os.listdir(src)]
+        for a, b in files:
+            with open(a, "rb") as f:
+                data = f.read()
+            with open(b, "wb") as f:
+                f.write(data[:torn(len(data), False)])
     if failed:
         sys.stderr.write(f"{tool}: Input/output error\n")
     return failed
@@ -487,9 +497,35 @@ def misc_after(op, start):
     return misc
 
 
+BACKUPS = ("p10-stock-recovery", "stock-loader", "rigol-data-backup")
+
+
+def backups(m):
+    """The backups on the stick: which of them are there whole, and the files that have a backup's name and are not."""
+    whole, broken = set(), []
+    stick = "media_rw/stick"
+    for f in os.listdir(os.path.join(m, stick)):
+        for kind in (k for k in BACKUPS if f.startswith("opendm858-" + k)):
+            if kind == "rigol-data-backup":
+                d = os.path.join(m, stick, f)
+                ok = {g: get(d, g) for g in os.listdir(d)} == FACTORY_DATA
+            else:
+                ok = get(m, f"{stick}/{f}") == (stock_disk()[:BACKUP_LEN] if kind == "stock-loader" else stock_p10())
+            whole |= {kind} if ok else set()
+            broken += [] if ok else [f]
+    return whole, broken
+
+
+def no_backup(start, m):
+    """The backups that a GEL install of `start` owes the stick and has not left there. The stock's recovery slot is one
+    while the meter has it."""
+    owed = BACKUPS if p10_image(get(start, "mmcblk0p10")) == "stock-recovery" else BACKUPS[1:]
+    return [b for b in owed if b not in backups(m)[0]]
+
+
 def broken_promises(op, start, m):
     """What is not as `op` promises, byte by byte: the loader in its place and everything else in the user area as the
-    stock had it, p6 whole, misc, the slot, and what an install leaves in the meter."""
+    stock had it, p6 whole, misc, the slot, what an install leaves in the meter, and the GEL's backups on the stick."""
     image, loader, _ = promise(op, start)
     wrong = []
     out = boot(m)[0]
@@ -513,6 +549,8 @@ def broken_promises(op, start, m):
         wrong += [f for f in OLD_FILES if get(m, f"{KEEP}/{f}") is not None]
         if op[2:] != (False,) and get(m, f"{KEEP}/{LOADER_NAME}") != RELEASES[op[1]]["loader"]:
             wrong.append("the kept loader")
+    if op[0] == "gel":
+        wrong += ["no backup: " + b for b in no_backup(start, m)]
     return wrong
 
 
@@ -576,7 +614,12 @@ def one_case(args):
     # and an image out of A's bounds alone only where the stock loader starts it, an earlier slot not even there
     refused |= op == ("ssh-install", "X", False) and promise(op, start)[1] != "stock"
     refused |= op == ("ssh-restore", "X") and boots(op, start) != "STOCK"
-    if bad(out):
+    if op[0] == "gel":
+        # wherever it stops: nothing in the meter changes before the backups are whole, and none looks whole that is not
+        res["wrong"] = ["half a backup: " + f for f in backups(m)[1]]
+        if no_backup(start, m) and any(get(m, f) != get(start, f) for f in DEVICES):
+            res["wrong"].append("the meter, before its backups")
+    if bad(out) or res["wrong"]:
         res["verdict"] = "FAIL"
     elif mode == "none":
         # an operation that goes through gives what it promises; one that is refused writes nothing
