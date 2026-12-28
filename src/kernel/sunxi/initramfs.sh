@@ -40,10 +40,10 @@ fi
 command -v arm-linux-gnueabihf-gcc >/dev/null 2>&1 || {
 	echo "need arm-linux-gnueabihf-gcc (sudo src/kernel/sunxi/setup-host.sh)" >&2; exit 1; }
 if [ ! -x "$kdgraphics" ] || [ "$here/kdgraphics.c" -nt "$kdgraphics" ]; then
-	arm-linux-gnueabihf-gcc -static -O2 -o "$kdgraphics" "$here/kdgraphics.c"
+	arm-linux-gnueabihf-gcc -static -O2 -s -o "$kdgraphics" "$here/kdgraphics.c"
 fi
 if [ ! -x "$reboot_efex" ] || [ "$here/reboot-efex.c" -nt "$reboot_efex" ]; then
-	arm-linux-gnueabihf-gcc -static -O2 -o "$reboot_efex" "$here/reboot-efex.c"
+	arm-linux-gnueabihf-gcc -static -O2 -s -o "$reboot_efex" "$here/reboot-efex.c"
 fi
 
 python3 - "$meter" "$busybox" "$kdgraphics" "$reboot_efex" "$modules" "$out" <<'PY'
