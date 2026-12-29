@@ -49,8 +49,8 @@ impl App {
     pub(super) fn restore_saved_state(&mut self) {
         let Some(path) = self.state_file.as_ref() else { return };
         let Ok(text) = std::fs::read_to_string(path) else { return };
-        for line in text.lines() {
-            let line = line.trim();
+        for whole in text.lines() {
+            let line = whole.trim();
             if line.is_empty() || line.starts_with('#') {
                 continue;
             }
@@ -325,6 +325,8 @@ impl App {
                         });
                     }
                     _ => {
+                        // (with the spaces it ends with: a Wi-Fi network's name or password may have some)
+                        let v = whole.split_once('=').map_or(v, |(_, v)| v);
                         self.network.config.apply_kv(k.trim(), v);
                     }
                 }

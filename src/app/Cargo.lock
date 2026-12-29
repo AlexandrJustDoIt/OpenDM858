@@ -2791,6 +2791,7 @@ dependencies = [
  "opendm858-hal",
  "opendm858-remote",
  "opendm858-render",
+ "ring",
  "rustls",
  "serde_json",
  "sha2",

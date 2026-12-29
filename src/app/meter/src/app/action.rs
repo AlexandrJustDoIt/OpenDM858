@@ -844,10 +844,7 @@ impl App {
             Action::PowerMenuCancel => self.power_menu(None),
             Action::WifiForget => {
                 if self.arm(Armed::Forget) {
-                    self.network.config.wifi_ssid.clear();
-                    self.network.config.wifi_psk.clear();
-                    self.network.config.wifi_on = false;
-                    self.apply_net();
+                    self.forget_wifi();
                     self.say("Wi-Fi network forgotten");
                 }
             }

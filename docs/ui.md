@@ -390,18 +390,23 @@ line like any other.
 
 The Wi-Fi settings are a page of the settings' Network section (*Network → Wi-Fi*): the switch; the networks the stick
 sees, a tile each (the `iw` scan, the strongest first, a padlock on the secured - a touch picks one, and the page
-stays); LOOK AGAIN; another network's name, typed; and the chosen network's password on the letters, and FORGET. APPLY
-joins the network - or leaves it, with Wi-Fi off - and the rail carries the Wi-Fi glyph with its signal beside the wired
-network's while it has joined one. `OPEN_DM_FAKE_WLAN=1` reports a stick on a PC - for the UI previews and the scripts
-(`=1.2.3.4` sets its address). On the meter a thread looks at the stick once a second (`net::watch_wifi`): gone between
-two looks, or back as another interface, is a drop, and three in a minute (`net::StickDrops`) - a hub without power of
-its own, which the radio's start takes off the bus each time wpa_supplicant starts it again - stop the supplicant and
-the stick's radio until the next APPLY, with a line in the curtain's list.
+stays); LOOK AGAIN; another network's name, typed (a hidden network's too); and the chosen network's password on the
+letters, and FORGET. APPLY joins the network - or leaves it, with Wi-Fi off - and the rail carries the Wi-Fi glyph with
+its signal beside the wired network's while it has joined one. The name goes to wpa_supplicant in hex, and the password
+as the key made of it (`net::wpa_conf`): its file knows no escapes, so either may hold any character.
+`OPEN_DM_FAKE_WLAN=1` reports a stick on a PC - for the UI previews and the scripts (`=1.2.3.4` sets its address).
+On the meter a thread looks at the stick once a second (`net::watch_wifi`, `net::StickFollow`): one that is there at the
+start or is put in later joins the network, one pulled out leaves nothing behind. Gone between two looks, or back as
+another interface, is a drop, and three in a minute - a hub without power of its own, which the radio's start takes off
+the bus each time wpa_supplicant starts it again - stop the supplicant and the stick's radio until the next APPLY, with
+a line in the curtain's list.
 The wired settings (*Network → Wired*) belong to the wire, and the wire is where the cable is: the meter's own socket
 or a USB Ethernet adapter's. On the meter a thread looks once a second (`net::watch_wire`); when the cable has moved
 and stayed for two looks (`net::WireFollow`, `net::pick_wire`: the meter's own socket first), the interface it
 left gives up its DHCP client and its address and the other takes the settings, and the curtain's list gets a line.
 At the start the boot script makes the same choice (`rcS`), and the thread waits until it has.
+The wire and Wi-Fi may both be in use: `etc/udhcpc.script` gives each link its address, its way out - the wire's first,
+while its cable is in - and its name and time servers, from a lease or from the static settings.
 
 ## The settings
 

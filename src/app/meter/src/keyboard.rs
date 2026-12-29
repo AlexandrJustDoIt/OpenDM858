@@ -644,8 +644,11 @@ impl Keyboard {
                     Ok(KbValue::Number(v))
                 }
             }
-            KbKind::Number if valid_ipv4(t) => Ok(KbValue::Text(t.to_string())),
-            KbKind::Number => Err(self.hint()),
+            KbKind::Number if !valid_ipv4(t) => Err(self.hint()),
+            KbKind::Number if self.target == KbTarget::Mask && !valid_mask(t) => {
+                Err("no such mask: 255.255.255.0 is the usual one".into())
+            }
+            KbKind::Number => Ok(KbValue::Text(t.to_string())),
             KbKind::Mask { .. } => {
                 if t.len() < self.room() {
                     return Err(self.hint());
@@ -917,6 +920,12 @@ pub fn valid_ipv4(s: &str) -> bool {
             .all(|p| !p.is_empty() && p.len() <= 3 && p.bytes().all(|b| b.is_ascii_digit()) && p.parse::<u8>().is_ok())
 }
 
+/// Whether `t`, an address, is a subnet mask: ones, then zeros.
+fn valid_mask(t: &str) -> bool {
+    let mask = t.parse::<std::net::Ipv4Addr>().map_or(0, u32::from);
+    mask != 0 && mask.leading_ones() + mask.trailing_zeros() == 32
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1139,6 +1148,10 @@ mod tests {
             Ok(KbValue::Text(app.network.config.ip.clone())),
             "what stood there"
         );
+        // a mask is ones, then zeros
+        for (mask, is_one) in [("255.255.252.0", true), ("255.255.0.255", false), ("0.0.0.0", false)] {
+            assert_eq!(typed(&app, KbTarget::Mask, &digits(mask)).1.is_ok(), is_one, "{mask}");
+        }
         let letters = |s: &str| s.chars().map(Action::KbInput).collect::<Vec<_>>();
         assert_eq!(typed(&app, KbTarget::WifiSsid, &[]).1, Err("up to 32 characters".into()));
         assert_eq!(typed(&app, KbTarget::WifiSsid, &letters("lab-net")).1, Ok(KbValue::Text("lab-net".into())));

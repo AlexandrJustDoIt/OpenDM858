@@ -98,19 +98,22 @@ impl App {
         }
     }
 
-    /// The network as the meter has it: the wire's address, or the Wi-Fi's when the wire has none.
+    /// The network as the meter has it: the wire's address and what goes with it, or the Wi-Fi's - always DHCP's - when
+    /// the wire has none.
     pub fn lan_facts(&self) -> Lan {
-        let ip = self.network.address().unwrap_or_default().to_string();
-        let wire = self.network.wire.as_ref();
+        let net = &self.network;
+        let ip = net.address().unwrap_or_default().to_string();
+        let by_wifi = net.wifi_link().is_some_and(|w| w.ip == ip);
+        let link = if by_wifi { &net.wifi } else { &net.wire }.clone().unwrap_or_default();
         Lan {
-            hostname: self.network.host_name.clone(),
+            hostname: net.host_name.clone(),
             domain: String::new(),
             ip,
-            mask: wire.map_or_else(String::new, |w| w.mask.clone()),
-            gateway: wire.map_or_else(String::new, |w| w.gateway.clone()),
-            dns: wire.map(|w| w.dns.split_whitespace().map(String::from).collect()).unwrap_or_default(),
-            mac: wire.map_or_else(String::new, |w| w.mac.clone()),
-            dhcp: self.network.config.mode == crate::net::NetMode::Dhcp,
+            mask: link.mask,
+            gateway: link.gateway,
+            dns: link.dns.split_whitespace().map(String::from).collect(),
+            mac: link.mac,
+            dhcp: by_wifi || net.config.mode == crate::net::NetMode::Dhcp,
         }
     }
 
@@ -414,6 +417,39 @@ mod tests {
         app.programs.mdns.name.clear();
         app.set_host_name(String::new());
         assert_eq!((app.network.host_name.clone(), app.service_name()), (auto_host_name(), default_service_name()));
+    }
+
+    /// What programs hear of the network is the link they reach the meter by: all of the wire's facts, or all of
+    /// Wi-Fi's.
+    #[test]
+    fn the_facts_are_those_of_the_link_in_use() {
+        use crate::net::{NetMode, WireFacts};
+        let facts = |mac: &str, gateway: &str| WireFacts {
+            mac: mac.into(),
+            mask: "255.255.255.0".into(),
+            gateway: gateway.into(),
+            dns: gateway.into(),
+            ..Default::default()
+        };
+        let mut app = super::App::new();
+        app.network.wire = Some(facts("02:00:00:00:00:01", "192.0.2.1"));
+        app.network.wifi = Some(facts("02:00:00:00:00:02", "198.51.100.1"));
+        app.network.config.mode = NetMode::Static;
+        let wifi = Some(("bench", "198.51.100.20", None));
+        app.network.pin(Some("192.0.2.10"), wifi);
+        let lan = app.lan_facts();
+        assert_eq!(
+            (&*lan.ip, &*lan.mac, &*lan.gateway, lan.dhcp),
+            ("192.0.2.10", "02:00:00:00:00:01", "192.0.2.1", false)
+        );
+        app.network.pin(None, wifi);
+        let lan = app.lan_facts();
+        assert_eq!(
+            (&*lan.ip, &*lan.mac, &*lan.gateway, lan.dhcp),
+            ("198.51.100.20", "02:00:00:00:00:02", "198.51.100.1", true),
+            "Wi-Fi alone: its own, by DHCP whatever the wire is set to"
+        );
+        assert_eq!((lan.mask, lan.dns), ("255.255.255.0".to_string(), vec!["198.51.100.1".to_string()]));
     }
 
     #[test]

@@ -1,0 +1,14 @@
+#!/bin/sh
+# Copyright (C) 2026 OpenDM858
+# SPDX-License-Identifier: GPL-2.0-or-later
+# ssh-server on|off: starts dropbear on port 22 unless it runs, or stops it: rcS at the start, the program on APPLY.
+#
+# The host key is made once and kept on the eMMC, so a computer knows the meter again, and the start does not wait for
+# the kernel's random numbers and the key. Only an ed25519 one: an RSA key takes long to make on this processor, and
+# today's clients do without.
+[ "$1" != off ] || { killall dropbear 2>/dev/null; exit 0; }
+pidof dropbear >/dev/null && exit 0
+key=/etc/dropbear/dropbear_ed25519_host_key
+kept=/data/opendm858/dropbear_ed25519_host_key
+[ -f $key ] || cp $kept $key 2>/dev/null || { dropbearkey -t ed25519 -f $key && cp $key $kept 2>/dev/null; }
+exec dropbear -R -B -p 22
