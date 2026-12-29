@@ -34,7 +34,7 @@ const PLACE_LEN: usize = 32 * 1024;
 const BACKUP_LEN: usize = 4 * 1024 * 1024;
 /// The copy of the stock loader kept in the meter, and the name the GEL install gives it on the stick.
 pub const STOCK_LOADER: &str = "opendm858-stock-loader.img";
-/// The name emmc-install.sh gives its stock loader backups.
+/// The name of a stock loader backup made by hand.
 const STOCK_LOADER_LATEST: &str = "dm858-stock-loader-latest.img";
 /// Copies that nothing reads: an update deletes them.
 const LEFTOVERS: [&str; 2] = ["opendm858-p10-backup.img", "opendm858-loader-before-update.bin"];
@@ -125,8 +125,8 @@ fn falcon_takes(h: &[u8]) -> bool {
 }
 
 /// Where the boot choice lives: the eMMC's user area (its loader), the stock boot image (p6), misc (p9), the recovery
-/// slot (p10) with OpenDM858, the folder in the meter that keeps the two loaders, and the UDISK folder, where
-/// emmc-install.sh puts a stock loader backup.
+/// slot (p10) with OpenDM858, the folder in the meter that keeps the two loaders, and the one where a stock loader kept
+/// by hand may be: the stock mounts its UDISK volume there, OpenDM858 does not.
 pub(super) struct BootDisk {
     pub disk: PathBuf,
     pub boot: PathBuf,
