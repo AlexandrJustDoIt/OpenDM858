@@ -259,6 +259,26 @@ impl Hub {
         }
     }
 
+    /// Waits until the session has room for what its client sends next: at most `max` of its messages handed on and not
+    /// done. The error is what came instead.
+    pub fn wait_room(&self, s: SessionId, max: u32, deadline: Instant, aborts: u64) -> Result<(), Wait> {
+        let mut g = self.lock();
+        loop {
+            let Some(sess) = g.sessions.get(&s) else { return Err(Wait::Closed) };
+            if sess.aborts != aborts {
+                return Err(Wait::Aborted);
+            }
+            if sess.outstanding <= max {
+                return Ok(());
+            }
+            let now = Instant::now();
+            if now >= deadline {
+                return Err(Wait::Timeout);
+            }
+            g = self.changed.wait_timeout(g, deadline - now).unwrap_or_else(|e| e.into_inner()).0;
+        }
+    }
+
     /// Waits until the clear numbered `gen` is done (or `deadline` passes: false).
     pub fn wait_cleared(&self, s: SessionId, gen: u64, deadline: Instant) -> bool {
         let mut g = self.lock();

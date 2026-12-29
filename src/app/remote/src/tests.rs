@@ -62,6 +62,15 @@ impl Loop {
     fn saw(&self, f: impl Fn(&Event) -> bool) -> bool {
         self.events.lock().unwrap().iter().any(|(_, e)| f(e))
     }
+
+    /// The messages that ran, in order.
+    fn ran(&self) -> Vec<String> {
+        let text = |e: &Event| match e {
+            Event::Message { bytes, .. } => Some(String::from_utf8_lossy(bytes).into_owned()),
+            _ => None,
+        };
+        self.events.lock().unwrap().iter().filter_map(|(_, e)| text(e)).collect()
+    }
 }
 
 impl Drop for Loop {
@@ -75,6 +84,13 @@ impl Drop for Loop {
 }
 
 fn servers(limits: Limits) -> (Servers, Arc<Hub>, Loop) {
+    let (s, hub) = no_loop(limits);
+    let l = Loop::start(Arc::clone(&hub));
+    (s, hub, l)
+}
+
+/// The servers alone: nothing runs what the clients send, until a [`Loop`] starts.
+fn no_loop(limits: Limits) -> (Servers, Arc<Hub>) {
     let hub = Hub::new();
     let cfg = Config {
         bind: Ipv4Addr::LOCALHOST.into(),
@@ -84,8 +100,7 @@ fn servers(limits: Limits) -> (Servers, Arc<Hub>, Loop) {
     };
     let s = Servers::start(Arc::clone(&hub), &cfg);
     assert!(s.errors.is_empty(), "{:?}", s.errors);
-    let l = Loop::start(Arc::clone(&hub));
-    (s, hub, l)
+    (s, hub)
 }
 
 /// A VXI-11 client.
@@ -225,6 +240,50 @@ fn a_newer_client_ends_the_wait_of_one_gone() {
     s.stop();
 }
 
+/// A client that sends faster than the meter works has to wait: what it sends next stays on its side of the
+/// connection, not in the meter's memory. Nothing is lost, and all of it runs in order.
+#[test]
+fn a_client_that_sends_too_fast_waits() {
+    let limits = Limits { max_waiting: 8, ..Limits::default() };
+    let (s, hub) = no_loop(limits);
+    let mut c = TcpStream::connect((Ipv4Addr::LOCALHOST, s.bound.socket.unwrap())).unwrap();
+    const N: usize = 200_000;
+    let sender = std::thread::spawn(move || {
+        for i in 0..N {
+            c.write_all(format!("{i}\n").as_bytes()).unwrap();
+        }
+        c
+    });
+    wait_until(|| hub.ids().first().is_some_and(|&id| hub.outstanding(id) > 8));
+    std::thread::sleep(Duration::from_millis(300));
+    // what one read of the connection took, over the limit at most
+    let waiting = hub.outstanding(hub.ids()[0]);
+    assert!(waiting <= 8 + 4096 / 2, "{waiting} messages wait");
+    let l = Loop::start(Arc::clone(&hub));
+    let c = sender.join().unwrap();
+    wait_until(|| l.events.lock().unwrap().len() > N);
+    assert!(l.ran().iter().map(|m| m.parse::<usize>().unwrap()).eq(0..N), "all of them, in order");
+    drop(c);
+    s.stop();
+}
+
+/// ... and one that went while it waited keeps nobody from the meter: a script started anew gets it at once.
+#[test]
+fn one_gone_while_it_waited_gives_way() {
+    let (s, _hub, l) = servers(Limits { max_waiting: 2, ..Limits::default() });
+    let port = s.bound.socket.unwrap();
+    let mut gone = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).unwrap();
+    gone.write_all("HANG?\n".repeat(20).as_bytes()).unwrap();
+    wait_until(|| l.ran().len() == 20);
+    drop(gone);
+    std::thread::sleep(Duration::from_millis(200));
+    assert!(!l.saw(|e| *e == Event::Closed), "its answers may still be read");
+    let mut c = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).unwrap();
+    c.write_all(b"HANG?\n").unwrap();
+    wait_until(|| l.saw(|e| *e == Event::Closed));
+    s.stop();
+}
+
 #[test]
 fn the_socket_takes_so_many_clients() {
     let (s, hub, _l) = servers(Limits { max_clients: 2, ..Limits::default() });
@@ -352,6 +411,29 @@ fn an_abort_ends_a_read_that_waits() {
     let (e, took) = reader.join().unwrap();
     assert_eq!(e, err::ABORT);
     assert!(took < Duration::from_secs(5));
+    s.stop();
+}
+
+/// A VXI-11 write waits for its room as long as the client said it would, and takes nothing if there is none.
+#[test]
+fn a_write_waits_for_room_up_to_its_timeout() {
+    let (s, hub) = no_loop(Limits { max_waiting: 2, ..Limits::default() });
+    let p = s.bound.vxi11.unwrap();
+    let mut v = Vx::connect(p.core);
+    let (_, lid) = v.create_link(false, 0, "inst0");
+    for m in [b"A", b"B", b"C"] {
+        assert_eq!(v.write(lid, flag::END, 0, m), (err::NONE, 1));
+    }
+    let t = Instant::now();
+    assert_eq!(v.write(lid, flag::END, 0, b"D"), (err::IO_TIMEOUT, 0));
+    assert_eq!(v.generic(proc_::DEVICE_TRIGGER, lid, 0, 0), vec![err::IO_TIMEOUT]);
+    assert!(t.elapsed() >= Duration::from_millis(1900), "each waited its io_timeout");
+    let l = Loop::start(Arc::clone(&hub));
+    wait_until(|| l.ran().len() == 3);
+    assert_eq!(v.write(lid, flag::END, 0, b"D"), (err::NONE, 1));
+    assert_eq!(v.generic(proc_::DEVICE_TRIGGER, lid, 0, 0), vec![err::NONE]);
+    wait_until(|| l.saw(|e| *e == Event::Trigger));
+    assert_eq!(l.ran(), ["A", "B", "C", "D"]);
     s.stop();
 }
 

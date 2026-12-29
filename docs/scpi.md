@@ -19,6 +19,9 @@ What a client sent whole still runs when it ends the connection right after it. 
 side, as `echo "READ?" | nc -N <address> 5025` does, gets its answers first: for up to 10 s, or until a client that
 connected later sends something.
 
+A client that sends faster than the meter works has to wait. With 1000 of its messages still to run the meter reads no
+further on its connection until some have, and a VXI-11 write takes that long too, up to its timeout.
+
 ```python
 import pyvisa
 

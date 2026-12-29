@@ -9,11 +9,12 @@
 //! INTERRUPTED). A read waits up to its io_timeout for a response and returns at most `requestSize` bytes, up to the
 //! termination character when the client set one, with END at a response's end; a read with nothing to read and
 //! nothing running returns at once with an I/O timeout and -420 (Query UNTERMINATED). `device_readstb` answers at
-//! once with the link's Status Byte. `device_clear` clears the link alone and returns when the meter has. A lock
-//! (`device_lock`, `create_link`'s lockDevice) keeps the other links out: their calls wait up to their lock_timeout
-//! when they ask to wait, else they fail at once (11). `device_abort` on the abort channel ends a read that waits.
-//! Service requests and `device_docmd` are not supported (8): a client polls `*STB?` instead. A connection that
-//! closes ends its links, and a lock they held is released.
+//! once with the link's Status Byte. A write or a trigger from a client that sends faster than the meter works waits up
+//! to its io_timeout until the link's messages have run, and takes nothing if they have not. `device_clear` clears the
+//! link alone and returns when the meter has. A lock (`device_lock`, `create_link`'s lockDevice) keeps the other links
+//! out: their calls wait up to their lock_timeout when they ask to wait, else they fail at once (11). `device_abort` on
+//! the abort channel ends a call that waits. Service requests and `device_docmd` are not supported (8): a client polls
+//! `*STB?` instead. A connection that closes ends its links, and a lock they held is released.
 
 use std::collections::HashMap;
 use std::net::{Shutdown, SocketAddr, TcpStream};
@@ -187,6 +188,17 @@ fn error_only(e: u32) -> Reply {
     Reply::Success(w.into_bytes())
 }
 
+/// Waits until the session has room for what its client sends, as long as the client gives the call: the call's error.
+fn room(dev: &Device, s: SessionId, io_timeout: u32) -> u32 {
+    let deadline = Instant::now() + Duration::from_millis(u64::from(io_timeout));
+    match dev.hub.wait_room(s, dev.limits.max_waiting, deadline, dev.hub.aborts(s)) {
+        Ok(()) => err::NONE,
+        Err(Wait::Aborted) => err::ABORT,
+        Err(Wait::Closed) => err::INVALID_LINK,
+        Err(_) => err::IO_TIMEOUT,
+    }
+}
+
 /// One connection of the core channel: call after call, its links ending with it.
 pub(crate) fn core_connection(mut stream: TcpStream, addr: SocketAddr, dev: Arc<Device>, ctl: Arc<Control>) {
     let Some(token) = ctl.register(&stream, 2, dev.limits.max_clients) else {
@@ -264,7 +276,7 @@ fn run(call: &mut Call, dev: &Device, links: &mut HashMap<u32, Link>, address: &
         }
         proc_::DEVICE_WRITE => {
             let lid = a.u32()?;
-            let _io_timeout = a.u32()?;
+            let io_timeout = a.u32()?;
             let lock_timeout = a.u32()?;
             let flags = a.u32()?;
             let data = a.opaque()?;
@@ -273,7 +285,10 @@ fn run(call: &mut Call, dev: &Device, links: &mut HashMap<u32, Link>, address: &
                 w.u32(err::INVALID_LINK).u32(0);
                 return Ok(Reply::Success(w.into_bytes()));
             };
-            let e = dev.may(lid, flags, lock_timeout);
+            let mut e = dev.may(lid, flags, lock_timeout);
+            if e == err::NONE {
+                e = room(dev, link.session, io_timeout);
+            }
             if e != err::NONE {
                 w.u32(e).u32(0);
                 return Ok(Reply::Success(w.into_bytes()));
@@ -368,7 +383,13 @@ fn run(call: &mut Call, dev: &Device, links: &mut HashMap<u32, Link>, address: &
             }
             let s = link.session;
             match p {
-                proc_::DEVICE_TRIGGER => hub.trigger(s),
+                proc_::DEVICE_TRIGGER => {
+                    let e = room(dev, s, io_timeout);
+                    if e != err::NONE {
+                        return Ok(error_only(e));
+                    }
+                    hub.trigger(s);
+                }
                 proc_::DEVICE_CLEAR => {
                     link.split.clear();
                     let gen = hub.clear(s);

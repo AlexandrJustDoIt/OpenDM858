@@ -6,8 +6,9 @@
 //! it ends when the connection does.
 //!
 //! A connection has a reader, which cuts the stream into messages, and a writer, which sends each response as the
-//! meter has it. A client that never reads its responses is cut off once they pile up past a limit. One that ends its
-//! side of the connection, as `echo "READ?" | nc -q 1` does, still gets the answers to what it sent.
+//! meter has it. A client that never reads its responses is cut off once they pile up past a limit. One that sends
+//! faster than the meter works has to wait: it is read on once its messages have run. One that ends its side of the
+//! connection, as `echo "READ?" | nc -q 1` does, still gets the answers to what it sent.
 
 use std::io::{Read, Write};
 use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
@@ -26,13 +27,16 @@ pub struct Limits {
     pub max_clients: usize,
     /// The longest program message.
     pub max_message: usize,
+    /// Messages handed on and not run, before a client has to wait: what it sends next stays on its side of the
+    /// connection, where it would fill the meter's memory.
+    pub max_waiting: u32,
     /// Responses not read, bytes, before a socket client is cut off.
     pub max_backlog: usize,
 }
 
 impl Default for Limits {
     fn default() -> Self {
-        Self { max_clients: 8, max_message: 64 * 1024, max_backlog: 16 << 20 }
+        Self { max_clients: 8, max_message: 64 * 1024, max_waiting: 1000, max_backlog: 16 << 20 }
     }
 }
 
@@ -100,6 +104,22 @@ pub(crate) fn tune(s: &TcpStream) {
     }
 }
 
+/// Whether the client has ended its side of the connection, whatever of it is still unread.
+fn ended(s: &TcpStream) -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::fd::AsRawFd;
+        let mut look = libc::pollfd { fd: s.as_raw_fd(), events: libc::POLLRDHUP, revents: 0 };
+        // SAFETY: poll reads and writes the one entry it is told of, a local valid for the call
+        unsafe { libc::poll(&mut look, 1, 0) > 0 }
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = s;
+        false
+    }
+}
+
 /// Accepts connections until the stop; `on_client` runs each on a thread of its own.
 pub(crate) fn accept_loop(
     listener: TcpListener,
@@ -124,6 +144,9 @@ pub(crate) fn accept_loop(
 
 /// Longest a client that ended its side of the connection gets for its last queries to end and be answered.
 const LAST_ANSWERS: Duration = Duration::from_secs(10);
+
+/// How often the end of a client that waits for room is looked for.
+const LOOK: Duration = Duration::from_millis(50);
 
 /// One socket client.
 pub(crate) fn client(stream: TcpStream, addr: SocketAddr, hub: Arc<Hub>, ctl: Arc<Control>, limits: Limits) {
@@ -170,14 +193,18 @@ pub(crate) fn client(stream: TcpStream, addr: SocketAddr, hub: Arc<Hub>, ctl: Ar
     let mut split = Splitter::new(limits.max_message);
     let mut buf = [0u8; 4096];
     let mut pieces = Vec::new();
-    let mut ended = false;
-    loop {
+    // the last moment for the answers to a client that has ended its side of the connection
+    let mut until: Option<Instant> = None;
+    'client: loop {
         let n = match input.read(&mut buf) {
             Ok(0) => {
-                ended = !ctl.stopped();
+                until.get_or_insert_with(|| Instant::now() + LAST_ANSWERS);
                 break;
             }
-            Err(_) => break,
+            Err(_) => {
+                until = None;
+                break;
+            }
             Ok(n) => n,
         };
         split.feed(&buf[..n], false, &mut pieces);
@@ -189,11 +216,19 @@ pub(crate) fn client(stream: TcpStream, addr: SocketAddr, hub: Arc<Hub>, ctl: Ar
             }
         }
         if hub.backlog(s) > limits.max_backlog {
+            until = None;
             break;
         }
+        while hub.wait_room(s, limits.max_waiting, Instant::now() + LOOK, 0).is_err() {
+            if until.is_none() && ended(&input) {
+                until = Some(Instant::now() + LAST_ANSWERS);
+            }
+            if ctl.stopped() || until.is_some_and(|t| Instant::now() >= t || hub.answered(s)) {
+                break 'client;
+            }
+        }
     }
-    let until = Instant::now() + if ended { LAST_ANSWERS } else { Duration::ZERO };
-    let left = || until.saturating_duration_since(Instant::now());
+    let left = || until.map_or(Duration::ZERO, |t| t.saturating_duration_since(Instant::now()));
     while !(left().is_zero() || hub.answered(s) || ctl.stopped()) {
         if written.recv_timeout(Duration::from_millis(20)) == Err(RecvTimeoutError::Disconnected) {
             break;
