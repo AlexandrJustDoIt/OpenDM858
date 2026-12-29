@@ -28,7 +28,7 @@ use super::frontend::{
 };
 use super::power;
 use super::range;
-use super::stock_config::{self, StockConfig, T52710, T52744_EXT};
+use super::stock_config::{self, StockConfig, BLOCK_52710, T52744};
 use super::timing;
 use super::tmp275::Tmp275;
 
@@ -253,20 +253,6 @@ fn shunt_ohms(range: i8) -> f64 {
     }
 }
 
-fn decode_rms_count(ad: &super::frontend::AdRaw) -> Option<f64> {
-    let s = ad.as_slice();
-    if s.len() < 14 {
-        return None;
-    }
-    // RMS = R09-R0D (bytes 9-13), 37-bit little-endian value
-    let rms = (s[9] as u64)
-        | ((s[10] as u64) << 8)
-        | ((s[11] as u64) << 16)
-        | ((s[12] as u64) << 24)
-        | (((s[13] & 0x1F) as u64) << 32);
-    Some((rms as f64).sqrt())
-}
-
 /// A row's `{reg, val}` pairs with the patches over them: a patched register keeps its place with the patch's value,
 /// one the row lacks follows it.
 fn overlay(pairs: &mut Vec<(u8, u8)>, patches: &[(u8, u8)]) {
@@ -287,51 +273,19 @@ fn decode_reading(
     user: &UserCal,
     dbg: &mut String,
 ) -> Option<(f64, bool)> {
-    let raw1 = decode_ad1_count_raw(ad)?;
-    let raw2 = decode_ad2_count_raw(ad).unwrap_or(0);
-    let lpf = decode_lpf_count_raw(ad).unwrap_or(0);
-    let rms = decode_rms_count(ad).unwrap_or(0.0);
-    let raw = match config.function {
-        // (AC volts are read from the RMS converter, `read_acv_rms`: none comes here)
-        WireFunction::Acv => raw1,
-        _ => raw1,
-    };
-    let is_overload_raw = match config.function {
-        WireFunction::Acv => raw as u32 >= 0x00FF_FF00,
-        _ => ad1_overload_raw(raw),
-    };
-    if is_overload_raw {
-        dbg.push_str(&format!("raw={raw} ad1={raw1} rms={rms:.0} count=ov overload"));
+    let raw = decode_ad1_count_raw(ad)?;
+    let count = f64::from(raw);
+    dbg.push_str(&format!("count={raw} "));
+    if ad1_overload_raw(raw) {
         // at the converter's rail: too much, the way it went (the peaks watch arms by the sign)
-        return Some((f64::INFINITY.copysign(f64::from(raw)), true));
+        dbg.push_str("overload");
+        return Some((f64::INFINITY.copysign(count), true));
     }
-    let count = match config.function {
-        // CONT/DIODE/DCV/DCI cali use raw AD1 count.
-        WireFunction::Acv => raw,
-        WireFunction::Cont | WireFunction::Diode | WireFunction::Dcv | WireFunction::Dci => raw,
-        _ => raw,
-    };
-    if config.function == WireFunction::Acv {
-        dbg.push_str(&format!("ad1={raw1} ad2={raw2} lpf={lpf} rms={rms:.0} "));
-    }
-
     match config.function {
-        WireFunction::Ohm2 | WireFunction::Ohm4 | WireFunction::Cont => {
-            dbg.push_str(&format!("raw={raw} count={count} "));
-            decode_resistance(config, count as f64, user, dbg)
-        }
-        WireFunction::Dcv | WireFunction::Acv | WireFunction::Dci => {
-            dbg.push_str(&format!("raw={raw} count={count} "));
-            decode_calibrated(config, count as f64, user, dbg)
-        }
-        WireFunction::Diode => {
-            dbg.push_str(&format!("raw={raw} count={count} "));
-            decode_diode(config, count as f64, user, dbg)
-        }
-        _ => {
-            dbg.push_str(&format!("raw={raw} count={count} decode=unsupported"));
-            None
-        }
+        WireFunction::Ohm2 | WireFunction::Ohm4 | WireFunction::Cont => decode_resistance(config, count, user, dbg),
+        WireFunction::Dcv | WireFunction::Dci => decode_calibrated(config, count, user, dbg),
+        WireFunction::Diode => decode_diode(config, count, user, dbg),
+        _ => None,
     }
 }
 
@@ -584,7 +538,6 @@ impl Shift595 for Sysfs595 {
         for bit in (0..8).rev() {
             let v = (byte >> bit) & 1 != 0;
             self.ser.set(v)?;
-            // small delay not strictly necessary in userspace but cheap; sysfs writes are slow anyway
             self.srclk.set(true)?;
             self.srclk.set(false)?;
         }
@@ -608,10 +561,6 @@ pub struct ActuationPolicy {
 impl ActuationPolicy {
     pub fn none() -> Self {
         Self::default()
-    }
-    /// Enable HY3131 config writes only (595 remains disabled).
-    pub fn hy3131_only() -> Self {
-        Self { hy3131: true, shift595: false }
     }
     /// Enable both HY3131 and 595 writes. Caller asserts hardware validation/safe state.
     pub fn full() -> Self {
@@ -847,10 +796,6 @@ impl<R: Shift595> StockFrontEnd<R> {
 
     pub fn policy(&self) -> ActuationPolicy {
         self.policy
-    }
-
-    pub fn set_policy(&mut self, policy: ActuationPolicy) {
-        self.policy = policy;
     }
 
     /// Compute stock config for a concrete range. Autorange (-1) is not resolvable here.
@@ -1158,7 +1103,7 @@ impl<R: Shift595> StockFrontEnd<R> {
         let (t0, mut seen, mut first, looked, mut late) = match self.cap_ramp {
             CapRamp::Resting(since) => {
                 if since.elapsed() >= window {
-                    let row = T52744_EXT.get(range as usize).ok_or(FrontEndError::Invalid)?;
+                    let row = T52744.get(range as usize).ok_or(FrontEndError::Invalid)?;
                     self.cap_row(row)?;
                     let mut intf = [0u8; 1];
                     self.spi.read_data(0x1e, &mut intf)?;
@@ -1179,7 +1124,7 @@ impl<R: Shift595> StockFrontEnd<R> {
             match first {
                 None if t0.elapsed() >= Duration::from_millis(cap::RAMP_FIRST_MS) => first = Some((seen, v)),
                 Some((k1, v1)) if seen == k1 + cap::ramp_span(range) => {
-                    self.cap_row(&T52710[0])?;
+                    self.cap_row(&BLOCK_52710)?;
                     self.cap_ramp = CapRamp::Resting(std::time::Instant::now());
                     if late {
                         self.last_debug =
@@ -1202,7 +1147,7 @@ impl<R: Shift595> StockFrontEnd<R> {
         }
         if t0.elapsed() > window + CAP_RAMP_LATE {
             // AD1 gave too little: the cycle starts over
-            self.cap_row(&T52710[0])?;
+            self.cap_row(&BLOCK_52710)?;
             self.cap_ramp = CapRamp::Resting(std::time::Instant::now());
             self.last_debug = Some(format!("cap ramp: {seen} AD1 results in {} ms", t0.elapsed().as_millis()));
             return Ok(None);

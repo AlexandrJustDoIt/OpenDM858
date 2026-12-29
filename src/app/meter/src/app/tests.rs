@@ -300,10 +300,27 @@ fn hold_applies_to_both_meters() {
 }
 
 #[test]
-fn unsupported_controls_say_so() {
+fn a_key_without_a_function_says_so() {
     let mut app = App::new();
-    press(&mut app, Action::Unsupported("Display"));
-    assert_eq!(app.toast, "Display is not in the debug UI yet");
+    press(&mut app, Action::NoFunction("SAVE"));
+    assert_eq!(app.toast, "SAVE has no function here");
+}
+
+#[test]
+fn a_continuity_threshold_shows_as_it_was_typed_and_survives_a_restart() {
+    let path = std::env::temp_dir().join(format!("opendm858-threshold-test-{}.txt", std::process::id()));
+    let _ = std::fs::remove_file(&path);
+    let start = || App::start(CoreMeter::stepped(Profile::Ideal, SIM_INPUT), Some(path.clone()), Clock::System);
+    let mut app = start();
+    press(&mut app, Action::Function(Function::Cont));
+    // (typed in the unit on show)
+    for (typed, label) in [("12.5", "12.5Ω"), ("123.456", "123Ω"), ("0.25", "250mΩ"), ("0", "0Ω"), ("1000", "1kΩ")]
+    {
+        type_in(&mut app, crate::keyboard::KbTarget::ContThreshold, typed);
+        assert_eq!(app.range_label(), format!("THR {label}"));
+        assert_eq!(start().range_label(), format!("THR {label}"), "after a restart");
+    }
+    let _ = std::fs::remove_file(&path);
 }
 
 #[test]
@@ -504,6 +521,7 @@ fn the_settings_survive_a_restart_only_through_a_state_file() {
     press(&mut app, Action::Function(Function::Acv));
     press(&mut app, Action::Theme(ThemeId::Light));
     press(&mut app, Action::Beeper);
+    press(&mut app, Action::BrightnessSet(0));
     type_in(&mut app, crate::keyboard::KbTarget::UtcOffset, "-5:30");
     press(&mut app, Action::InputZSet(opendm858_dmm::InputZ::High));
     assert!(!app.warmup.checks, "off as it starts");
@@ -517,6 +535,7 @@ fn the_settings_survive_a_restart_only_through_a_state_file() {
     assert!(again.meter.settings().power_sense, "DC power's volts at the load");
     assert_eq!(again.theme_id, ThemeId::Light);
     assert_eq!((again.beeper, again.utc_offset_min, again.warmup.checks), (false, -330, true));
+    assert_eq!(again.brightness, 0, "the slider's lowest");
     assert_eq!((again.meter.db_ref(), again.meter.dbm_ohm()), (-3.5, 50.0));
     // without a state file nothing is read back
     let fresh = App::new();
@@ -717,12 +736,9 @@ fn a_list_replaces_its_sibling_and_the_settings_replace_a_rail_list() {
     // Dismiss is for lists: it leaves the settings alone
     press(&mut app, Action::Dismiss);
     assert_eq!(app.overlay_words(), "settings:display");
-    // the sensor types: from the settings over them, from the rail over the bare screen
+    // the sensor types: over the settings too
     press(&mut app, Action::SensorTypeDropdown);
     assert_eq!(app.overlay_words(), "settings:display list:sensor");
-    press(&mut app, Action::SettingsToggle);
-    press(&mut app, Action::SensorTypeDropdown);
-    assert_eq!(app.overlay_words(), "list:sensor");
 }
 
 #[test]
@@ -898,6 +914,14 @@ fn the_messages_are_what_holds_and_what_happened() {
     app.utc_offset_min = 120;
     assert_eq!(app.messages()[1].detail, "11:30");
     app.utc_offset_min = 0;
+    // one of another day names it: by the clock as it is now, so one that is set puts right what came before
+    let detail = |app: &App| app.messages().iter().map(|m| m.detail.clone()).collect::<Vec<_>>();
+    let wall = app.clock.unix_ns();
+    app.clock.set_sim_wall(wall + (14 * 3600 + 28 * 60 + 30) * 1_000_000_000);
+    assert_eq!((app.local().date(), app.local().time()), ("2026-01-16".into(), "00:00:30".into()));
+    assert_eq!(detail(&app), ["3 times since 15 Jan, 23:59", "15 Jan, 23:58"]);
+    app.clock.set_sim_wall(wall);
+    assert_eq!(detail(&app), ["3 times since 09:31", "09:30"]);
     // looked at: nothing is new, and an error that only happened leaves no mark
     app.measure();
     app.messages_seen();

@@ -10,8 +10,8 @@ __pycache__/
 *.swp
 .DS_Store
 
-# Fonts: only the bundled ones are committed (src/app/meter/ui/fonts: Roboto, Apache License 2.0; DSEG7, SIL OFL). Value
-# faces of your own go to /data/opendm858/fonts on the meter, never into the repository.
+# Fonts: only the bundled ones are committed (src/app/meter/ui/fonts: Roboto, Apache License 2.0; DSEG7 and OpenDM858
+# Segments, SIL OFL). Value faces of your own go to /data/opendm858/fonts on the meter, never into the repository.
 *.ttf
 *.otf
 !src/app/meter/ui/fonts/*.ttf

@@ -313,16 +313,13 @@ component LimitsView inherits Rectangle {
                 background: Theme.bar-fill;
             }
         }
-        if root.ruler.pin != 0: Path {
+        if root.ruler.pin != 0: Icon {
             x: root.ruler.pin > 0 ? root.w - 8px : 0px;
             width: 8px;
             height: 12px;
-            viewbox-width: 8;
-            viewbox-height: 12;
-            commands: root.ruler.pin > 0 ? "M 0.75 0.75 L 7.25 6 L 0.75 11.25 Z"
-                : "M 7.25 0.75 L 0.75 6 L 7.25 11.25 Z";
-            stroke: Theme.bar-fill;
-            stroke-width: 1.5px;
+            sheet-col: root.ruler.pin > 0 ? 10 : 11;
+            sheet-row: 4;
+            fg: Theme.bar-fill;
         }
     }
     for cell[i] in Meter.limit-cells: Rectangle {

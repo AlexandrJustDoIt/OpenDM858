@@ -88,14 +88,14 @@ impl Binding {
                     List::Drop.set_scroll(ui, -(below.max(0) as f32));
                 }
                 g.set_list_anchor(match kind {
-                    ListKind::Range | ListKind::Sensor => 1,
+                    ListKind::Range => 1,
                     ListKind::Rate => 2,
                     ListKind::Math => 3,
                     _ => 0,
                 });
-                // network names are longer than "Mega" - the WiFi list's type is smaller
+                // the rail's lists in its buttons' size, the others larger
                 g.set_list_font(match kind {
-                    ListKind::Range | ListKind::Rate | ListKind::Math | ListKind::Sensor => 14.0,
+                    ListKind::Range | ListKind::Rate | ListKind::Math => 14.0,
                     _ => 18.0,
                 });
                 tables.list = sync(&self.list, &items);

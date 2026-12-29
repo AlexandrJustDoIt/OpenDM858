@@ -185,21 +185,24 @@ function usCurveRow(r) {
 // function reads by it) as a line across; the outputs at the left, the inputs under the first and the last point
 function drawUsCurve(c) {
   const { g, w, h } = c, col = app.col, s = usens.get(c.o.id); g.clearRect(0, 0, w, h); if (!s || s.pts.length < 2) return;
-  const LW = 64, BH = 22, pw = w - LW, ph = h - BH, x0 = s.pts[0].x, x1 = s.pts[s.pts.length - 1].x, pad = (x1 - x0) * 0.12, xa = x0 - pad, xb = x1 + pad;
+  const BH = 22, ph = h - BH, x0 = s.pts[0].x, x1 = s.pts[s.pts.length - 1].x, pad = (x1 - x0) * 0.12, xa = x0 - pad, xb = x1 + pad;
   const N = 160, xs = Array.from({ length: N + 1 }, (_, i) => xa + (xb - xa) * i / N), ys = xs.map(x => usOut(s, x).y);
   let lo = Math.min(...ys, ...s.pts.map(q => q.y)), hi = Math.max(...ys, ...s.pts.map(q => q.y)); const st = niceStep(hi - lo || 1, 6);
   lo = Math.floor(lo / st) * st; hi = Math.ceil(hi / st) * st;
-  const X = x => LW + (x - xa) / (xb - xa) * (pw - 1), Y = y => Math.round(10 + (hi - y) / (hi - lo) * (ph - 18)) + 0.5;
+  // the outputs' column: 64 px, or what its widest label needs
+  g.font = '400 13px Roboto, sans-serif';
+  const outs = []; for (let y = lo; y <= hi + st / 2; y += st) outs.push([y, `${+y.toFixed(6)} ${s.unit}`]);
+  const LW = Math.max(64, ...outs.map(o => Math.ceil(g.measureText(o[1]).width) + 10)), pw = w - LW;
+  const X = x => LW + (x - xa) / (xb - xa) * (pw - 1), at = y => 10.5 + (hi - y) / (hi - lo) * (ph - 18), Y = y => Math.floor(at(y)) + 0.5;
   // the grid: a row of dots at each step of the output, a column at each point
-  const rowsY = []; for (let y = lo; y <= hi + st / 2; y += st) rowsY.push(Math.round(Y(y) - 0.5));
-  dotLattice(g, s.pts.map(q => Math.round(X(q.x))), rowsY);
-  g.font = '400 13px Roboto, sans-serif'; g.fillStyle = col.dim; g.textBaseline = 'middle'; g.textAlign = 'right';
-  for (let y = lo; y <= hi + st / 2; y += st) g.fillText(`${+y.toFixed(6)} ${s.unit}`, LW - 10, Y(y));
+  dotLattice(g, s.pts.map(q => Math.round(X(q.x))), outs.map(o => Math.round(Y(o[0]) - 0.5)));
+  g.fillStyle = col.dim; g.textBaseline = 'middle'; g.textAlign = 'right';
+  for (const [y, t] of outs) g.fillText(t, LW - 10, Y(y));
   g.textAlign = 'center'; g.textBaseline = 'alphabetic';
   [s.pts[0], s.pts[s.pts.length - 1]].forEach(q => g.fillText(usInFmt(s)(q.x), Math.min(w - 40, Math.max(LW + 40, X(q.x))), h - 4));
   // the curve: solid among the points, dashed past them
   const seg = (from, to, dash) => { g.beginPath(); g.setLineDash(dash); let first = true;
-    xs.forEach((x, i) => { if (x < from - 1e-12 || x > to + 1e-12) return; const p = [X(x), Y(ys[i])]; if (first) { g.moveTo(...p); first = false; } else g.lineTo(...p); });
+    xs.forEach((x, i) => { if (x < from - 1e-12 || x > to + 1e-12) return; const p = [X(x), at(ys[i])]; if (first) { g.moveTo(...p); first = false; } else g.lineTo(...p); });
     g.stroke(); g.setLineDash([]); };
   g.lineWidth = 2; g.strokeStyle = col.plot; seg(x0, x1, []);
   g.strokeStyle = col.dim; seg(xa, x0, [5, 4]); seg(x1, xb, [5, 4]);

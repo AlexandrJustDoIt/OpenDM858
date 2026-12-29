@@ -244,10 +244,11 @@ A sheet that comes down from the rail's handle to the function keys, which stay 
 - **The messages** are of two kinds (`app/messages.rs`). What *holds* stays until it ends and cannot be cleared: a
   browser that has the controls (TAKE BACK blocks remote control), a clock that lost its time (SET opens Date & time
   in the settings), warming up, no calibration, an update on offer (DOWNLOAD), a log that runs (STOP). What *happened*
-  is a line with its time, the newest first, and CLEAR ALL takes them all: the warm-up's end, a stick put in or
-  ejected or pulled, a screenshot saved, a log stopped, a fault of the front end. The same thing again is one line
-  that counts ("3 times since 14:02"). Each has one command at most; one with more to say opens its pane at a tap. A
-  refused action is a toast, not a message; a toast goes by itself after three seconds, an error's after six.
+  is a line with its time (and its day, when that is not today), the newest first, and CLEAR ALL takes them all: the
+  warm-up's end, a stick put in or ejected or pulled, a screenshot saved, a log stopped, a fault of the front end. The
+  same thing again is one line that counts ("3 times since 14:02"). Each has one command at most; one with more to say
+  opens its pane at a tap. A refused action is a toast, not a message; a toast goes by itself after three seconds, an
+  error's after six.
 - **The handle** is the middle of the rail, from the screen's top to the rail's foot. Its pill takes the colour of
   what waits: a warning's or an error's while one holds or came unseen, bright for anything else not looked at
   yet, grey otherwise. Opening and closing the curtain is looking at its messages.

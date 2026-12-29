@@ -81,7 +81,6 @@ pub(super) fn live(display: bool, input: Option<&str>, function: Option<&str>, h
     let mut panel = PanelInput::open("/dev/ttyS3");
     let mut panel_led_state: u32 = u32::MAX;
     let mut panel_shift: bool = false;
-    let mut panel_single: bool = false;
     let mut panel_last_fn = app.meter.settings().function;
     // Remote commands: init makes /tmp/opendm858-cmd a FIFO, so `echo "key dci" > /tmp/opendm858-cmd`
     // drives the live UI without restarting it (debugging stays in live). Without a FIFO: stdin.
@@ -115,8 +114,9 @@ pub(super) fn live(display: bool, input: Option<&str>, function: Option<&str>, h
     let mut held_at = 0u64; // when the held frame is flipped in
     let mut held_draw = std::time::Duration::ZERO;
     let mut held_draw_cpu = std::time::Duration::ZERO; // the loop thread's own CPU in the drawing
-                                                       // The bar is not paced: when its conversion changes it is drawn alone and flipped in at the next vblank, with a
-                                                       // frame held for its slot if there is one, and never waits for a flip on its way. Its own flips leave the pace be.
+
+    // The bar is not paced: when its conversion changes it is drawn alone and flipped in at the next vblank, with a
+    // frame held for its slot if there is one, and never waits for a flip on its way. Its own flips leave the pace be.
     let mut bar_drawn = None; // the bar's conversion last drawn
     let mut held_bar_only = false; // what is held is the bar alone
     let mut flipped_bar_only = false; // so was the last flip
@@ -148,21 +148,9 @@ pub(super) fn live(display: bool, input: Option<&str>, function: Option<&str>, h
         }
         // front-panel MCU input (DM858 /dev/ttyS3, 6-byte frames)
         for f in panel.poll() {
-            let msg = panel_frame_log(f);
-            info!("panel {msg}");
-            if let Ok(mut logf) = std::fs::OpenOptions::new().create(true).append(true).open("/tmp/opendm858-panel.log")
-            {
-                use std::io::Write;
-                let _ = writeln!(logf, "panel {msg}");
-            }
+            info!("panel {}", panel_frame_log(f));
             user = true;
             if let Some(a) = panel_action(&app, f, &mut panel_shift) {
-                if matches!(a, app::Action::Single) {
-                    panel_single = true;
-                }
-                if matches!(a, app::Action::RunHold) && app.meter.is_holding() {
-                    panel_single = false;
-                }
                 app.run(a);
             }
         }
@@ -230,10 +218,9 @@ pub(super) fn live(display: bool, input: Option<&str>, function: Option<&str>, h
         let cur_fn = app.meter.settings().function;
         if cur_fn != panel_last_fn {
             panel_shift = false;
-            panel_single = false;
             panel_last_fn = cur_fn;
         }
-        panel_led_sync(&panel, &app, &mut panel_led_state, panel_shift, panel_single);
+        panel_led_sync(&panel, &app, &mut panel_led_state, panel_shift);
         // the power menu cancelled: the controller stops the switch-off the power key started
         if app.take_power_cancel() {
             panel.cancel_power_off();

@@ -338,9 +338,10 @@ impl Instrument for Remote<'_> {
     fn now(&self) -> (i32, u32, u32, u32, u32, f64) {
         let ns = self.app.clock.unix_ns();
         let s = ns.div_euclid(1_000_000_000) as i64;
-        let frac = ns.rem_euclid(1_000_000_000) as f64 * 1e-9;
+        // (whole milliseconds, as they are written: rounded there, a minute's last would be second 60)
+        let ms = (ns.rem_euclid(1_000_000_000) / 1_000_000) as f64;
         let c = clock::Civil::local(s, self.app.utc_offset_min);
-        (c.year, c.month, c.day, c.hour, c.minute, f64::from(c.second) + frac)
+        (c.year, c.month, c.day, c.hour, c.minute, f64::from(c.second) + ms / 1000.0)
     }
 
     fn set_now(&mut self, date: Option<(i32, u32, u32)>, time: Option<(u32, u32, f64)>) -> Result<()> {
@@ -462,5 +463,15 @@ mod tests {
         assert_eq!(&b[54..66], &[0xff, 0xff, 0xff, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
         // then the first row: red, green, blue, each in BGR order
         assert_eq!(&b[66..75], &[0x00, 0x00, 0xff, 0x00, 0xff, 0x00, 0xff, 0x00, 0x00]);
+    }
+
+    /// The seconds told to a program stay under 60 in the three decimals they are written with.
+    #[test]
+    fn a_minute_ends_before_second_60() {
+        let mut app = App::new();
+        app.clock = clock::Clock::sim(std::time::Duration::from_nanos(59_999_600_000));
+        app.clock.tick();
+        let (.., minute, second) = Remote { app: &mut app, frame: None }.now();
+        assert_eq!((minute, format!("{second:.3}")), (30, "59.999".to_string()));
     }
 }

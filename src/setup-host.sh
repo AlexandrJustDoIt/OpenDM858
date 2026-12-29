@@ -25,7 +25,7 @@ apt-get update -qq
 apt-get install -y -qq --no-install-recommends \
 	build-essential gcc g++ make bc flex bison \
 	libssl-dev libelf-dev \
-	cpio xz-utils file patch curl git python3 python3-pip \
+	cpio xz-utils zstd file patch curl git python3 python3-pip \
 	device-tree-compiler u-boot-tools pkg-config \
 	libusb-1.0-0-dev libfdt-dev zlib1g-dev \
 	gcc-arm-linux-gnueabihf libc6-dev-armhf-cross

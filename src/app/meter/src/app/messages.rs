@@ -123,10 +123,9 @@ struct Event {
     severity: Severity,
     text: String,
     pane: Option<Pane>,
-    /// when it happened last, on the app's clock and on the wall's (seconds since 1970), and when first
+    /// when it happened last, and when first
     at: Instant,
-    at_unix_s: i64,
-    first_unix_s: i64,
+    first: Instant,
     times: u32,
 }
 
@@ -142,28 +141,19 @@ impl Messages {
         Self { events: VecDeque::new(), since: Vec::new(), seen: now }
     }
 
-    /// An event at `now` (`unix_s` on the wall clock). The same words as the last one's: that one again.
-    fn event(&mut self, severity: Severity, text: String, pane: Option<Pane>, now: Instant, unix_s: i64) {
+    /// An event at `now`. The same words as the last one's: that one again.
+    fn event(&mut self, severity: Severity, text: String, pane: Option<Pane>, now: Instant) {
         match self.events.back_mut() {
             Some(last) if last.text == text => {
                 last.times += 1;
                 last.at = now;
-                last.at_unix_s = unix_s;
                 last.severity = last.severity.min(severity);
             }
             _ => {
                 if self.events.len() == KEPT {
                     self.events.pop_front();
                 }
-                self.events.push_back(Event {
-                    severity,
-                    text,
-                    pane,
-                    at: now,
-                    at_unix_s: unix_s,
-                    first_unix_s: unix_s,
-                    times: 1,
-                });
+                self.events.push_back(Event { severity, text, pane, at: now, first: now, times: 1 });
             }
         }
     }
@@ -186,8 +176,8 @@ impl Messages {
 impl App {
     /// Something happened that is worth keeping: into the list, where it stays until the list is cleared.
     pub fn note(&mut self, severity: Severity, text: impl Into<String>, pane: Option<Pane>) {
-        let (now, unix_s) = (self.clock.now(), (self.clock.unix_ns() / 1_000_000_000) as i64);
-        self.messages.event(severity, text.into(), pane, now, unix_s);
+        let now = self.clock.now();
+        self.messages.event(severity, text.into(), pane, now);
     }
 
     /// Clears the events (CLEAR ALL): the conditions stay, they are not the list's to end.
@@ -297,14 +287,13 @@ impl App {
                 Message { fresh: since.is_none_or(|t| m.fresh(t)), ..line }
             })
             .collect();
-        let off = self.utc_offset_min;
         out.extend(m.events.iter().rev().map(|e| Message {
             severity: e.severity,
             text: e.text.clone(),
             detail: if e.times > 1 {
-                format!("{} times since {}", e.times, Civil::local(e.first_unix_s, off).hour_minute())
+                format!("{} times since {}", e.times, self.when(e.first))
             } else {
-                Civil::local(e.at_unix_s, off).hour_minute()
+                self.when(e.at)
             },
             holds: false,
             command: None,
@@ -312,6 +301,19 @@ impl App {
             fresh: m.fresh(e.at),
         }));
         out
+    }
+
+    /// When `at` was: the time alone for today, else with its day. By the wall clock as it goes now: one that was set
+    /// since then puts right what happened before it.
+    fn when(&self, at: Instant) -> String {
+        let ago = self.clock.now().duration_since(at).as_nanos() as i128;
+        let unix_s = (self.clock.unix_ns() - ago).div_euclid(1_000_000_000) as i64;
+        let (then, now) = (Civil::local(unix_s, self.utc_offset_min), self.local());
+        if (then.year, then.month, then.day) == (now.year, now.month, now.day) {
+            then.hour_minute()
+        } else {
+            then.day_text(now.year, true)
+        }
     }
 
     /// Whether the list has events to clear.

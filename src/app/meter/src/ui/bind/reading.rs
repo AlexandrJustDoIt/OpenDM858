@@ -19,9 +19,8 @@ pub(super) fn push_rail(ui: &MainWindow, app: &App, tables: &mut Tables) {
     let s = app.meter.settings();
     g.set_holding(app.meter.is_holding());
     let range_label = match s.function {
-        Function::Cont => format!("THR {:.0}\u{3a9}", app.meter.continuity()),
+        Function::Cont | Function::Sensor => app.range_label(),
         Function::Diode => "2.1 V".to_string(),
-        Function::Sensor => app.range_label(),
         _ => match s.range {
             Range::Auto => "AUTO".to_string(),
             Range::Index(i) => full_scale_label(s.function, i),

@@ -241,11 +241,10 @@ fails the run (CI does a shorter one, `--quick`).
 
 **From our system** - *Updates > From the USB stick* in the settings opens a file browser on the USB stick (the app
 mounts `/dev/sda1` and the like at `/mnt/usb`; `/media` and `/mnt/media_rw` count too). Only the stick is listed.
-Picking a `.GEL` or a `.tar.gz` asks *Install this update?* (files named like backups are refused); a download - the
-release on offer, or one of *Updates > Older versions* - ends in the same question. The file is unpacked to `/tmp`. The
-app takes the image and the loader from it, writes them as above (`src/app/meter/src/app/boot.rs`) and restarts the
-meter. The running system is in RAM, so rewriting the slot underneath it is safe. Versions of the app itself are in
-About.
+Picking a `.GEL` asks *Install this update?* (files named like backups are refused); a download - the release on offer,
+or one of *Updates > Older versions* - ends in the same question. The file is unpacked to `/tmp`. The app takes the
+image and the loader from it, writes them as above (`src/app/meter/src/app/boot.rs`) and restarts the meter. The running
+system is in RAM, so rewriting the slot underneath it is safe. Versions of the app itself are in About.
 
 **Over ssh** - copy `emmc-install.sh`, `u-boot-sunxi-with-spl.bin` and `opendm858-boot.img` into one folder on
 the meter and run `emmc-install.sh install opendm858-boot.img --yes`. It writes what the app writes, in the same order.

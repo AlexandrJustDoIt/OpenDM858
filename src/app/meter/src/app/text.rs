@@ -207,12 +207,19 @@ impl App {
         }
     }
 
+    /// The continuity threshold for a button, to three digits: `10Ω`, `12.5Ω`, `250mΩ`.
+    pub(crate) fn threshold_label(&self) -> String {
+        let ohm = self.meter.continuity();
+        let step = if ohm > 0.0 { 10f64.powi(ohm.log10().floor() as i32 - 2) } else { 1.0 };
+        crate::keyboard::si_text((ohm / step).round() * step, crate::keyboard::THRESHOLD_UNITS).replace(' ', "")
+    }
+
     /// Label of the active range of the main measurement: `AUTO`, `AUTO 1 V`, or the full scale of a fixed range.
     /// For continuity, shows the continuity threshold; for a sensor, its type (`RTD 4W` on four wires).
     pub fn range_label(&self) -> String {
         let s = self.meter.settings();
         if s.function == Function::Cont {
-            format!("THR {:.0}Ω", self.meter.continuity())
+            format!("THR {}", self.threshold_label())
         } else if let Some(u) = self.user_reading() {
             u.name.clone()
         } else if s.function == Function::Sensor {

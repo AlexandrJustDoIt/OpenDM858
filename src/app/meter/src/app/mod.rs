@@ -228,7 +228,7 @@ pub struct App {
     pub bar_on: bool,
     /// Settings > USB stick > Files: the folder open, the file whose page is open, the folder's entries.
     pub files_view: stick_files::FilesView,
-    /// Boot OpenDM858 by default (the recovery slot), see Action::BootDefaultToggle.
+    /// The meter starts with OpenDM858, not with the stock ([`Action::BootDefaultSet`]), as its eMMC has it.
     pub boot_default: bool,
     /// Browsers on the network: may one use the meter, who watches and who uses it ([`remote_access::RemoteAccess`]).
     pub remote_access: remote_access::RemoteAccess,
@@ -242,7 +242,7 @@ pub struct App {
     /// An install waiting for its "Install this update?" answer - a file picked in Files, an upload, a script's: the
     /// file's full path.
     pub(super) pending_install: Option<std::path::PathBuf>,
-    /// One line of feedback: an refused action, or a note on an unsupported control. It goes by itself
+    /// One line of feedback: a refused action, or a note on an unsupported control. It goes by itself
     /// (`messages.rs`): `toast_seen` is the line on show and since when, `toast_error` that it says something failed.
     pub toast: String,
     toast_seen: (String, std::time::Instant),
@@ -465,7 +465,7 @@ impl App {
             let sensor = SocThermal::discover();
             match sensor.as_ref() {
                 Some(s) => info!("internal temperature from {}", s.path().display()),
-                None => warn!("no SoC thermal zone; the warm-up indicator stays off"),
+                None => warn!("no SoC thermal zone: no processor temperature in Settings > About"),
             }
             sensor
         };
@@ -552,8 +552,6 @@ impl App {
         if app.state_file.is_some() {
             app.restore_saved_state();
             app.restore_user_sensor();
-            // the boot choice is what the meter boots at power-on, not what was saved
-            app.boot_default = boots_opendm858(&BootDisk::meter());
         }
         // what the settings file has is what the start applied
         app.network.applied = app.network.config.clone();
@@ -640,7 +638,6 @@ impl App {
         self.save_state();
     }
 
-    /// What a touch on a trend chart `width` columns wide means now.
     /// What the trend subtracts from its readings to show them: the REL reference while REL is on (the trend keeps the
     /// readings themselves, so REL on, off or zeroed keeps the history).
     pub(crate) fn trend_offset(&self) -> f64 {
@@ -658,6 +655,7 @@ impl App {
         (std::sync::Arc::as_ptr(&mem) as u64, mem.span().generation)
     }
 
+    /// What a touch on a trend chart `width` columns wide means now.
     pub fn chart_at(&self, width: i32) -> ChartAt {
         let mem = self.meter.memory();
         let first_ns = mem.get(mem.span().first).map(|r| r.t_ns);

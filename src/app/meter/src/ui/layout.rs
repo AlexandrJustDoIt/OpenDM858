@@ -76,10 +76,8 @@ fn range_dropdown_items(app: &App) -> Vec<Button> {
     out
 }
 
-/// The reading rates, under the rate button.
 /// The calculations the read-out shows, under the MATH button - REL is the rail's, a switch of its own beside them: two
-/// columns of the rail's buttons' width, so the list stays over MATH and LIMITS inside the screen and ends above the
-/// function keys.
+/// columns of the rail's buttons' width, so the list stays inside the screen and ends above the function keys.
 fn math_dropdown_items(app: &App) -> Vec<Button> {
     let cur = app.meter.calculation();
     let col = (TOP_LIST_W - GAP) / 2;
@@ -101,6 +99,7 @@ fn math_dropdown_items(app: &App) -> Vec<Button> {
         .collect()
 }
 
+/// The reading rates, under the rate button.
 fn rate_dropdown_items(app: &App) -> Vec<Button> {
     let cur = app.meter.settings().rate;
     [Rate::Slow, Rate::Medium, Rate::Fast]
@@ -130,28 +129,6 @@ pub(crate) fn sensor_choices(app: &App) -> Vec<(String, String, Action, bool)> {
         (s.name.clone(), format!("Yours: {} to {}", input_short(s.input), s.unit), Action::UserSensorUse(s.id), on)
     });
     theirs.chain(mine).collect()
-}
-
-/// The sensor types under the range button in the Sensor function, the user's sensors after them: two columns from
-/// the button's left edge, so the list stays well inside the screen.
-fn sensor_dropdown_items(app: &App) -> Vec<Button> {
-    let col_w = 200;
-    sensor_choices(app)
-        .into_iter()
-        .enumerate()
-        .map(|(i, (label, _, action, active))| Button {
-            rect: Rect::new(
-                (i % 2) as i32 * (col_w + GAP),
-                LIST_TOP + (i / 2) as i32 * (LIST_ROW + GAP),
-                col_w,
-                LIST_ROW,
-            ),
-            label,
-            value: String::new(),
-            action,
-            active,
-        })
-        .collect()
 }
 
 pub(crate) fn hex_bytes(bytes: &[u8]) -> String {
@@ -203,7 +180,7 @@ pub fn body(app: &App) -> Vec<Button> {
             let s = app.meter.settings();
             match s.function {
                 Function::Cont => {
-                    let thr = format!("THR\n{:.0}\u{3a9}", app.meter.continuity());
+                    let thr = format!("THR\n{}", app.threshold_label());
                     let items = vec![
                         item("\u{2212}", Action::ContThresholdDown, false),
                         item("+", Action::ContThresholdUp, false),
@@ -599,7 +576,6 @@ pub fn list_items(app: &App, kind: ListKind) -> Vec<Button> {
         ListKind::Range => range_dropdown_items(app),
         ListKind::Rate => rate_dropdown_items(app),
         ListKind::Math => math_dropdown_items(app),
-        ListKind::Sensor => sensor_dropdown_items(app),
         ListKind::Theme => theme_dropdown_items(app),
         other => side_list(app, picks(app, other).into_iter().map(|p| (p.name, p.action, p.on)).collect()),
     }

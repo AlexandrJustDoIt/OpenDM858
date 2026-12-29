@@ -15,7 +15,7 @@ use crate::app::{Action, Screen};
 
 /// The actions behind what is on screen, as last bound: a callback with an index picks one.
 pub(super) struct Tables {
-    /// The range button: the range list, or the sensor list in SENSOR.
+    /// The range button: the range list, or the Sensor tab in SENSOR.
     pub(super) range: Action,
     pub(super) list: Vec<Action>,
     /// The settings' rows: each one's control (none where it can do nothing now), and a choice's options.

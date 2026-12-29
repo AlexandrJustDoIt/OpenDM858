@@ -16,10 +16,14 @@ pub(super) fn install_package(pkg: &Path) -> Result<String, String> {
     if std::env::var_os("OPEN_DM_NO_INSTALL").is_some() {
         return Err("installs are off in this run (OPEN_DM_NO_INSTALL)".into());
     }
-    let install = || install_package_on(&BootDisk::meter(), pkg, Path::new("/tmp/opendm858-update"), &usb_roots);
+    let tmp = Path::new("/tmp/opendm858-update");
+    let install = || install_package_on(&BootDisk::meter(), pkg, tmp, &usb_roots);
     #[cfg(target_os = "linux")]
     let install = || crate::guard::while_writing(install);
-    install()
+    let done = install();
+    // (the meter goes on when an install is refused: what was unpacked, 17 MB, would stay in its memory)
+    let _ = std::fs::remove_dir_all(tmp);
+    done
 }
 
 /// Install an update on the meter `d`, unpacked in `tmp`: the image, tools/opendm858-boot.img in the package, and the
@@ -130,7 +134,7 @@ pub(super) fn update_file_kind(name: &str) -> Result<(), String> {
     if lower.contains("backup") || lower.contains("stock-loader") || lower.starts_with("dm858-") {
         return Err(format!("{name}: this is a backup, not an update"));
     }
-    if lower.ends_with(".gel") || lower.ends_with(".tar.gz") {
+    if lower.ends_with(".gel") {
         Ok(())
     } else {
         Err(format!("{name}: not an update file"))

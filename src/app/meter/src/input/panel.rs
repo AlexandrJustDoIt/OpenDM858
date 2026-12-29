@@ -4,6 +4,7 @@
 //! The front panel: key frames from the panel MCU's serial port, and its LEDs.
 
 use crate::app;
+use crate::app::settings::{Page, SettingsSection};
 use log::{error, info, warn};
 
 pub(crate) struct PanelInput {
@@ -15,14 +16,9 @@ pub(crate) struct PanelInput {
 impl PanelInput {
     pub(crate) fn open(path: &str) -> Self {
         let fd = Self::open_port(path);
-        let msg = match fd {
-            Some(fdv) => format!("panel input {path} fd={fdv}"),
-            None => format!("panel input {path}: not available"),
-        };
-        info!("{msg}");
-        if let Ok(mut logf) = std::fs::OpenOptions::new().create(true).append(true).open("/tmp/opendm858-panel.log") {
-            use std::io::Write;
-            let _ = writeln!(logf, "{msg}");
+        match fd {
+            Some(fd) => info!("panel input {path} fd={fd}"),
+            None => info!("panel input {path}: not available"),
         }
         Self { fd, parser: opendm858_hal::dm858::panel::FrameParser::new(), buf: [0u8; 256] }
     }
@@ -73,15 +69,7 @@ impl PanelInput {
             match self.parser.next_frame() {
                 Ok(Some(f)) => out.push(f),
                 Ok(None) => break,
-                Err(e) => {
-                    warn!("panel frame error: {e:?}");
-                    if let Ok(mut logf) =
-                        std::fs::OpenOptions::new().create(true).append(true).open("/tmp/opendm858-panel.log")
-                    {
-                        use std::io::Write;
-                        let _ = writeln!(logf, "frame_error: {e:?}");
-                    }
-                }
+                Err(e) => warn!("panel frame error: {e:?}"),
             }
         }
         out
@@ -180,7 +168,7 @@ impl PanelInput {
     }
 }
 
-pub(crate) fn panel_led_sync(panel: &PanelInput, app: &app::App, last: &mut u32, shift: bool, single: bool) {
+pub(crate) fn panel_led_sync(panel: &PanelInput, app: &app::App, last: &mut u32, shift: bool) {
     use opendm858_hal::dm858::panel::{led, send_group, Frame};
     if panel.fd.is_none() {
         return;
@@ -208,7 +196,7 @@ pub(crate) fn panel_led_sync(panel: &PanelInput, app: &app::App, last: &mut u32,
     if !app.meter.is_holding() {
         want |= bit(led::RUN_HOLD);
     }
-    if single || app.meter.is_single_armed() {
+    if app.meter.is_single() {
         want |= bit(led::SINGLE);
     }
     if app.second.is_some() {
@@ -230,145 +218,121 @@ pub(crate) fn panel_led_sync(panel: &PanelInput, app: &app::App, last: &mut u32,
     }
 }
 
+/// What a key of the front panel does; nothing as it is let go. SHIFT turns itself on and off, and goes off with the
+/// function it picked.
 pub(crate) fn panel_action(
     app: &app::App,
     f: opendm858_hal::dm858::panel::Frame,
     shift: &mut bool,
 ) -> Option<app::Action> {
+    use app::Action;
+    use opendm858_dmm::Function;
     use opendm858_hal::dm858::panel::{get_group, key};
-    if f.group != get_group::KEYCODE {
+    // 0x0a as a key goes down, 0x0b as it comes up
+    if f.group != get_group::KEYCODE || f.event != 0x0a {
         return None;
     }
-    // DM858 panel: observed short press = 0x0a then 0x0b (release). Dispatch on press only.
-    // Hold/repeat semantics not yet confirmed on hardware.
-    if f.event != 0x0a {
-        return None;
-    }
-    let menu_open = app.settings_page().is_some();
-    let range_open = app.list_open(app::ListKind::Range);
-
     // a program has the meter: SHIFT is LOCAL, as on Keysight's meters; every other key is locked and says so
     if app.program_has_meter() {
         *shift = false;
-        return Some(if f.code == key::SHIFT { app::Action::Local } else { app::Action::Locked });
+        return Some(if f.code == key::SHIFT { Action::Local } else { Action::Locked });
     }
     if f.code == key::SHIFT {
         *shift = !*shift;
         return None;
     }
-
-    let shift_active = *shift;
-    // Clear shift on mode change/combo; keep for non-mode keys? "2nd/mode change off".
-    let mut clear_shift = false;
-
-    let action = match f.code {
-        key::DCV => {
-            clear_shift = shift_active;
-            app::Action::Function(opendm858_dmm::Function::Dcv)
-        }
-        key::DCI => {
-            clear_shift = shift_active;
-            app::Action::Function(opendm858_dmm::Function::Dci)
-        }
-        key::TWO_WIRE => {
-            clear_shift = shift_active;
-            if shift_active {
-                app::Action::Function(opendm858_dmm::Function::Ohm4)
-            } else {
-                app::Action::Function(opendm858_dmm::Function::Ohm2)
-            }
-        }
-        key::CONT => {
-            clear_shift = shift_active;
-            if shift_active {
-                app::Action::Function(opendm858_dmm::Function::Diode)
-            } else {
-                app::Action::Function(opendm858_dmm::Function::Cont)
-            }
-        }
-        key::SECOND => {
-            clear_shift = shift_active;
-            if shift_active {
-                app::Action::Unsupported("PRESET (panel)")
-            } else {
-                app::Action::Screen(app::Screen::Second)
-            }
-        }
-        key::ACV => {
-            clear_shift = shift_active;
-            app::Action::Function(opendm858_dmm::Function::Acv)
-        }
-        key::ACI => {
-            clear_shift = shift_active;
-            app::Action::Function(opendm858_dmm::Function::Aci)
-        }
-        key::CAP => {
-            clear_shift = shift_active;
-            if shift_active {
-                app::Action::Function(opendm858_dmm::Function::Sensor)
-            } else {
-                app::Action::Function(opendm858_dmm::Function::Cap)
-            }
-        }
-        key::FREQ => {
-            clear_shift = shift_active;
-            if shift_active {
-                app::Action::Function(opendm858_dmm::Function::Period)
-            } else {
-                app::Action::Function(opendm858_dmm::Function::Freq)
-            }
-        }
-        key::BACK => app::Action::Back,
-        key::OK => {
-            if menu_open || range_open {
-                app::Action::Unsupported("OK (menu/range select not wired)")
-            } else {
-                app::Action::Unsupported("OK (panel)")
-            }
-        }
-        // the trigger key takes one reading, as SINGLE does (RUN, SINGLE and HOLD are on the rail)
-        key::TRIG => app::Action::Single,
-        key::UTILITY => app::Action::SettingsToggle,
-        key::MATH => app::Action::MathDropdown,
-        key::SAVE => app::Action::Unsupported("SAVE (panel)"),
-        key::MEAS => app::Action::Screen(app::Screen::Functions),
-        key::HELP => app::Action::Unsupported("HELP (panel)"),
-        key::RUN_HOLD => app::Action::RunHold,
-        key::SINGLE => app::Action::Single,
-        key::UP => {
-            if menu_open || range_open {
-                app::Action::Unsupported("UP (menu nav not wired)")
-            } else {
-                app::Action::RangeUp
-            }
-        }
-        key::LEFT => app::Action::Back,
-        key::RIGHT => {
-            if menu_open || range_open {
-                app::Action::Unsupported("RIGHT (menu nav not wired)")
-            } else {
-                app::Action::Unsupported("RIGHT (panel)")
-            }
-        }
-        key::DOWN => {
-            if menu_open || range_open {
-                app::Action::Unsupported("DOWN (menu nav not wired)")
-            } else {
-                app::Action::RangeDown
-            }
-        }
-        key::AUTO => app::Action::Auto,
-        key::POWER => app::Action::PowerKey,
-        _ => return Some(app::Action::Unsupported("unknown panel key")),
+    // the function keys: alone, and after SHIFT
+    let function = match f.code {
+        key::DCV => Some((Function::Dcv, Function::Dcv)),
+        key::DCI => Some((Function::Dci, Function::Dci)),
+        key::ACV => Some((Function::Acv, Function::Acv)),
+        key::ACI => Some((Function::Aci, Function::Aci)),
+        key::TWO_WIRE => Some((Function::Ohm2, Function::Ohm4)),
+        key::CONT => Some((Function::Cont, Function::Diode)),
+        key::CAP => Some((Function::Cap, Function::Sensor)),
+        key::FREQ => Some((Function::Freq, Function::Period)),
+        _ => None,
     };
-    if clear_shift {
-        *shift = false;
+    if let Some((alone, shifted)) = function {
+        return Some(Action::Function(if std::mem::take(shift) { shifted } else { alone }));
     }
-    Some(action)
+    Some(match f.code {
+        key::SECOND if std::mem::take(shift) => Action::NoFunction("PRESET"),
+        key::SECOND => Action::Screen(app::Screen::Second),
+        key::UP | key::DOWN if app.settings_page().is_some() => Action::NoFunction("This key"),
+        key::UP => Action::RangeUp,
+        key::DOWN => Action::RangeDown,
+        key::AUTO => Action::Auto,
+        key::BACK | key::LEFT => Action::Back,
+        // the trigger key takes one reading, as SINGLE does (RUN, SINGLE and HOLD are on the rail)
+        key::SINGLE | key::TRIG => Action::Single,
+        key::RUN_HOLD => Action::RunHold,
+        key::MATH => Action::MathDropdown,
+        key::MEAS => Action::Screen(app::Screen::Functions),
+        key::UTILITY => Action::SettingsToggle,
+        key::HELP => Action::SettingsOpen(Page::section(SettingsSection::Help)),
+        key::POWER => Action::PowerKey,
+        key::OK => Action::NoFunction("OK"),
+        key::SAVE => Action::NoFunction("SAVE"),
+        _ => Action::NoFunction("This key"),
+    })
 }
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+    use crate::app::{Action, App, ListKind, Screen};
+    use opendm858_dmm::Function;
+    use opendm858_hal::dm858::panel::{get_group, key, Frame};
+
+    #[test]
+    fn a_function_key_measures_its_own_and_after_shift_its_second() {
+        let app = App::new();
+        let press = |code, shift: &mut bool| panel_action(&app, Frame::new(get_group::KEYCODE, code, 0x0a), shift);
+        let mut shift = false;
+        for (k, alone, shifted) in [
+            (key::DCV, Function::Dcv, Function::Dcv),
+            (key::TWO_WIRE, Function::Ohm2, Function::Ohm4),
+            (key::CONT, Function::Cont, Function::Diode),
+            (key::CAP, Function::Cap, Function::Sensor),
+            (key::FREQ, Function::Freq, Function::Period),
+        ] {
+            assert_eq!(press(k, &mut shift), Some(Action::Function(alone)));
+            assert_eq!((press(key::SHIFT, &mut shift), shift), (None, true));
+            // another key leaves SHIFT on, the function takes it
+            assert_eq!((press(key::UP, &mut shift), shift), (Some(Action::RangeUp), true));
+            assert_eq!((press(k, &mut shift), shift), (Some(Action::Function(shifted)), false));
+        }
+        press(key::SHIFT, &mut shift);
+        assert_eq!((press(key::SHIFT, &mut shift), shift), (None, false), "SHIFT again");
+        let up = Frame::new(get_group::KEYCODE, key::DCV, 0x0b);
+        assert_eq!(panel_action(&app, up, &mut shift), None, "let go");
+    }
+
+    #[test]
+    fn the_other_keys_do_as_the_screen_does_or_say_they_have_no_function() {
+        let mut app = App::new();
+        let press =
+            |app: &App, code| panel_action(app, Frame::new(get_group::KEYCODE, code, 0x0a), &mut false).unwrap();
+        // the range steps with its list open too
+        for _ in 0..2 {
+            assert_eq!((press(&app, key::UP), press(&app, key::DOWN)), (Action::RangeUp, Action::RangeDown));
+            app.run(Action::RangeDropdown);
+        }
+        assert!(!app.list_open(ListKind::Range));
+        // HELP opens the settings on their Help, UTILITY closes them; the arrows have nothing to step there
+        let help = press(&app, key::HELP);
+        app.run(help);
+        assert_eq!(app.settings_page(), Some(Page::section(SettingsSection::Help)));
+        assert_eq!(press(&app, key::UP), Action::NoFunction("This key"));
+        let utility = press(&app, key::UTILITY);
+        app.run(utility);
+        assert_eq!((app.settings_page(), app.screen), (None, Screen::Main));
+        for (k, name) in [(key::OK, "OK"), (key::SAVE, "SAVE"), (key::RIGHT, "This key"), (0x7f, "This key")] {
+            assert_eq!(press(&app, k), Action::NoFunction(name));
+        }
+    }
+
     #[test]
     fn the_cancel_is_the_frame_seen_to_keep_the_meter_on() {
         assert_eq!(super::power_cancel_frame().encode(), [0xfa, 0x03, 0x02, 0x00, 0x67, 0xaf]);

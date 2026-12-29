@@ -91,9 +91,9 @@ impl Binding {
         tables.pane_commands = view.commands.iter().map(|c| c.1).collect();
         // the code to scan: made anew only when its text is another
         let text = view.qr.unwrap_or_default();
-        let picture = (!text.is_empty()).then(|| crate::ui::qr::picture(&text, 4)).flatten();
-        g.set_curtain_qr_shown(picture.is_some());
         if *self.qr.borrow() != text {
+            let picture = (!text.is_empty()).then(|| crate::ui::qr::picture(&text, 4)).flatten();
+            g.set_curtain_qr_shown(picture.is_some());
             if let Some((px, side)) = picture {
                 let buffer =
                     slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(&px, side as u32, side as u32);

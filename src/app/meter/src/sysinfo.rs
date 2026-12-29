@@ -141,13 +141,13 @@ fn or_words(s: &str, none: &str) -> String {
     }
 }
 
-/// The 1-minute load as a percent of `cpus` cores (`loadavg`'s first field).
+/// The 1-minute load as a percent of `cpus` cores (`loadavg`'s first field); 100 when more waits than they can run.
 fn load_pct(text: &str, cpus: usize) -> f64 {
     let load: f64 = text.split_whitespace().next().and_then(|s| s.parse().ok()).unwrap_or(0.0);
     if cpus == 0 {
         return 0.0;
     }
-    (load * 100.0 / cpus as f64).min(400.0)
+    (load * 100.0 / cpus as f64).min(100.0)
 }
 
 /// How many cores the system reports.
@@ -229,6 +229,7 @@ mod tests {
     fn the_load_is_a_percent_of_the_cores() {
         assert_eq!(load_pct("0.50 0.25 0.10 1/100 1\n", 4), 12.5);
         assert_eq!(load_pct("2.00 0.25 0.10 1/100 1\n", 4), 50.0);
+        assert_eq!(load_pct("6.00 0.25 0.10 1/100 1\n", 4), 100.0, "more waits than runs");
         assert_eq!(load_pct("junk\n", 4), 0.0);
         assert_eq!(load_pct("1.00\n", 0), 0.0);
     }

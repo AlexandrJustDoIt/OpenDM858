@@ -721,14 +721,11 @@ fn groups_as_set(app: &App, page: Page) -> Vec<Group> {
         Some(Sub::CalFunction(f)) => cal_category_page(app, f),
         Some(Sub::CalPower) => power_groups(app),
         Some(Sub::CalFrequency) => cal_frequency_page(app),
-        Some(Sub::HelpWiring(t)) => match super::help::of(t) {
-            Some(h) => help_page(h),
-            None => vec![Group {
-                title: None,
-                report: None,
-                cmd: None,
-                rows: vec![Row::new("Wiring", Kind::Wiring(t.wiring()))],
-            }],
+        Some(Sub::HelpWiring(t)) => match t.wiring() {
+            Some(w) => {
+                vec![Group { title: None, report: None, cmd: None, rows: vec![Row::new("Wiring", Kind::Wiring(w))] }]
+            }
+            None => super::help::of(t).map_or_else(Vec::new, help_page),
         },
         Some(Sub::CalRange(r)) => cal_range_page(app, r),
         Some(Sub::UserSensors) => user_sensors_page(app),

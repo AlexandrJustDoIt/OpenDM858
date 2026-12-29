@@ -430,6 +430,26 @@ pub fn configure(cx: &mut Cx, f: Function, a: &Args) -> Result<()> {
         _ => 2,
     };
     a.count(0, max)?;
+    // its parameters are read before anything changes: a CONFigure the meter refuses leaves it as it was
+    let (mut range, mut resolution) = (None, None);
+    if f == Function::Sensor {
+        let given = |i| a.get(i).filter(|p| !matches!(p, super::lex::Param::Chars(w) if param::word_is(w, "DEFault")));
+        if let Some(p) = given(0) {
+            set_transducer(cx, p)?;
+        }
+        if let Some(p) = given(1) {
+            set_sensor_kind(cx, p)?;
+        }
+    } else {
+        // the range: AUTO unless one is given (DEF is AUTO here); a counter's is its expected frequency
+        range = a.num_opt(0, model::unit_of(f), &["AUTO"])?;
+        resolution = a.num_opt(1, model::unit_of(f), &[])?;
+        let auto = matches!(range, None | Some(Num::Def | Num::Word(_)));
+        let counter = matches!(f, Function::Freq | Function::Period);
+        if auto && !counter && matches!(resolution, Some(Num::Value(_))) {
+            return Err(Error::new(code::RESOLUTION_WITH_AUTO_RANGE));
+        }
+    }
     cx.own_trigger()?;
     cx.m.trigger = TriggerSettings::default();
     cx.m.stats = false;
@@ -446,22 +466,8 @@ pub fn configure(cx: &mut Cx, f: Function, a: &Args) -> Result<()> {
         cx.apply(Change::Rel(false))?;
     }
     if f == Function::Sensor {
-        if let Some(p) = a.get(0) {
-            if !matches!(p, super::lex::Param::Chars(w) if param::word_is(w, "DEFault")) {
-                set_transducer(cx, p)?;
-            }
-        }
-        if let Some(p) = a.get(1) {
-            if !matches!(p, super::lex::Param::Chars(w) if param::word_is(w, "DEFault")) {
-                set_sensor_kind(cx, p)?;
-            }
-        }
-        cx.select(f)?;
-        return Ok(());
+        return cx.select(f);
     }
-    // the range: AUTO unless one is given (DEF is AUTO here); a counter's is its expected frequency
-    let range = a.num_opt(0, model::unit_of(f), &["AUTO"])?;
-    let resolution = a.num_opt(1, model::unit_of(f), &[])?;
     match f {
         Function::Freq | Function::Period => {
             if let Some(Num::Value(v)) = range {

@@ -16,9 +16,6 @@ use crate::ui::{
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 
 impl Binding {
-    /// The Limits view's rows while it is on show and the settings are shut: the test and its limits as Settings >
-    /// Measurement has them, without their lines, drawn by the settings' row components (the view places them) and
-    /// their taps found in the same tables - which the settings, shut, left empty.
     /// The Sensor tab's rows while it is on show and the settings are shut: the category's, as Settings > Measurement
     /// has them, without their lines, 44 px high, drawn by the settings' row components and their taps found in the
     /// same tables; and the user's sensors as tiles.
@@ -53,6 +50,9 @@ impl Binding {
         tables.sensor_tiles = app.usens.list.iter().map(|s| s.id).collect();
     }
 
+    /// The Limits view's rows while it is on show and the settings are shut: the test and its limits as Settings >
+    /// Measurement has them, without their lines, drawn by the settings' row components (the view places them) and
+    /// their taps found in the same tables - which the settings, shut, left empty.
     pub(super) fn push_limit_rows(&self, app: &App, tables: &mut Tables) {
         if app.section_shown() != Section::Limits || app.settings_page().is_some() {
             sync_rows(&self.limit_rows, []);
@@ -417,12 +417,12 @@ pub(super) fn settings_row(row: &settings::Row, y: i32, h: i32, open: Option<Lis
             r.kind = 10;
             (r.opt0, r.opt1, r.opt2) = (low.as_str().into(), mid.as_str().into(), high.as_str().into());
         }
-        // (Help's rows hold their room: their words and drawings are the page's, `push_help`)
+        // (Help's rows hold their room: their words and drawings are the page's, `push_pictures`)
         Kind::Figures(_) => r.kind = 21,
         Kind::Steps(_) => r.kind = 22,
         Kind::Prose(_) => r.kind = 23,
         Kind::Warn(_) => r.kind = 24,
-        // (the curve is the page's picture, `push_us_curve`)
+        // (the curve is the page's picture, `push_pictures`)
         Kind::UsCurve(_) => r.kind = 25,
         // (the drawing is the page's, Meter.wiring)
         Kind::Wiring(w) => {

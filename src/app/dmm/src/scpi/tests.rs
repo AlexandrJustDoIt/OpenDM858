@@ -474,6 +474,22 @@ fn integration_times_round_up_to_the_meters_own() {
     assert_eq!(r.errors(1), vec![code::RESOLUTION_WITH_AUTO_RANGE]);
 }
 
+/// A CONFigure the meter refuses changes nothing: not the function, nor the samples, the null and the limits a program
+/// has set.
+#[test]
+fn a_configure_refused_changes_nothing() {
+    let mut r = Rig::new(Language::Truevolt);
+    r.cmd("CONF:VOLT 10;:SAMP:COUN 7;:VOLT:NULL:VAL 0.5;:VOLT:NULL ON;:CALC:LIM ON");
+    for wrong in ["CONF:VOLT AUTO,1E-3", "CONF:CURR 1 V", "CONF:RES 1E3,FAST", "MEAS:VOLT? 10,X", "CONF:TEMP PT100"] {
+        r.cmd(wrong);
+        assert!(!r.errors(1).is_empty(), "{wrong}: an error");
+        let now = ["CONF?", "SAMP:COUN?", "VOLT:NULL?", "CALC:LIM?"].map(|q| r.q(q));
+        assert_eq!(now, ["\"VOLT +1.00000000E+01,+1.00000000E-04\"", "+7", "1", "1"], "{wrong}");
+    }
+    r.cmd("CONF:VOLT 10");
+    assert_eq!(["SAMP:COUN?", "VOLT:NULL?", "CALC:LIM?"].map(|q| r.q(q)), ["+1", "0", "0"], "one it takes");
+}
+
 #[test]
 fn null_values_come_off_the_readings() {
     let mut r = Rig::new(Language::Truevolt);

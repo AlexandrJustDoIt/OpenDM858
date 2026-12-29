@@ -210,14 +210,12 @@ fn four_wire(name: &str) -> Wiring {
     }
 }
 
-/// A circuit the meter's current path goes into: a source's plus through a load into A, out of LO back to the source.
-/// The load stands under A, the source under LO - its minus up to LO, its plus at the foot on a bus to the load's other
-/// end. `volts`: HI on the bus too (power's volts); `sense`: Sense HI on the load's end at A (power's volts at the
-/// load).
-fn series(source_name: &str, signed: bool, volts: bool, sense: bool) -> Wiring {
+/// A circuit the meter's current path goes into: a supply's plus through a load into A, out of LO back to the supply.
+/// The load stands under A, the supply under LO - its minus up to LO, its plus at the foot on a bus to the load's other
+/// end.
+fn series() -> Wiring {
     let (top, load_foot, source_foot, bus) = (2.3, 3.0, 3.25, 3.65);
-    let (p, m) = if signed { (PLUS, MINUS) } else { ("", "") };
-    let mut w = Wiring {
+    Wiring {
         parts: vec![
             Part {
                 kind: PartKind::Resistor,
@@ -228,10 +226,10 @@ fn series(source_name: &str, signed: bool, volts: bool, sense: bool) -> Wiring {
             },
             Part {
                 kind: PartKind::Source,
-                name: source_name.into(),
+                name: "Supply".into(),
                 at: (LO - 0.4, top, 0.8, source_foot - top),
                 label: Label::Inside,
-                pins: vec![(LO, top, Lead::Black, m), (LO, source_foot, Lead::Red, p)],
+                pins: vec![(LO, top, Lead::Black, MINUS), (LO, source_foot, Lead::Red, PLUS)],
             },
         ],
         wires: vec![
@@ -240,19 +238,7 @@ fn series(source_name: &str, signed: bool, volts: bool, sense: bool) -> Wiring {
             Wire { lead: Lead::Red, path: vec![(A, load_foot), (A, bus), (LO, bus), (LO, source_foot)] },
         ],
         ..Wiring::default()
-    };
-    if volts {
-        w.wires.push(Wire { lead: Lead::Red, path: vec![(HI, INPUT), (HI, bus), (LO, bus)] });
-        w.dots.push((LO, bus, Lead::Red));
     }
-    if sense {
-        // between the two rows of posts, over the input posts' legends, then down between A's lead and LO's
-        let (between, tap) = (0.37, top - 0.22);
-        let path = vec![(HI, SENSE), (HI, between), (0.5, between), (0.5, tap), (A, tap)];
-        w.wires.push(Wire { lead: Lead::SenseRed, path });
-        w.dots.push((A, tap, Lead::Red));
-    }
-    w
 }
 
 /// A range's zero: the input shorted where the zero is no volts or no ohms - HI and LO together, a 4-wire range's four
@@ -389,7 +375,7 @@ pub fn power_step(job: PowerJob) -> Wiring {
             "Black lead from the supply\u{2019}s \u{2212} to LO",
             "A steady 1 V to 40 V",
         ]),
-        PowerJob::Ratio => series("Supply", true, false, false).with_steps(&[
+        PowerJob::Ratio => series().with_steps(&[
             "The supply\u{2019}s + to the load",
             "The load\u{2019}s other end to A",
             "LO to the supply\u{2019}s \u{2212}",
@@ -493,8 +479,10 @@ impl Topic {
         }
     }
 
-    pub fn wiring(self) -> Wiring {
-        match self {
+    /// How it is wired; none for current and power, which have their own drawings (app/help.rs, ui/circuit.rs).
+    pub fn wiring(self) -> Option<Wiring> {
+        Some(match self {
+            Topic::Dci | Topic::Aci | Topic::DcPower | Topic::DcPowerSense | Topic::AcPower => return None,
             Topic::Dcv => source("What you measure", HI, LO, true).with_steps(&[
                 "Red lead from HI to its + side",
                 "Black lead from LO to its \u{2212} side",
@@ -504,15 +492,6 @@ impl Topic {
                 .with_steps(&["Red lead from HI, black lead from LO", "Across the two points you measure"]),
             Topic::Freq => source("The signal", HI, LO, false)
                 .with_steps(&["Red lead from HI to the signal", "Black lead from LO to its ground"]),
-            Topic::Dci => series("Supply", true, false, false).with_steps(&[
-                "Open the circuit where the current is to be read",
-                "Red lead from A to the side the current comes from",
-                "Black lead from LO to the side it goes on to",
-            ]),
-            Topic::Aci => series("AC source", false, false, false).with_steps(&[
-                "Open the circuit where the current is to be read",
-                "Red lead from A to one side, black lead from LO to the other",
-            ]),
             Topic::Ohm2 => across(PartKind::Resistor, "Resistor").with_steps(&[
                 "Nothing powered: switch the circuit off first",
                 "Red lead from HI to one end, black lead from LO to the other",
@@ -549,23 +528,7 @@ impl Topic {
                 "SENSE HI and SENSE LO to it, inside those",
                 "4-wire in the sensor's settings: the leads\u{2019} resistance drops out",
             ]),
-            Topic::DcPower => series("Supply", true, true, false).with_steps(&[
-                "The supply\u{2019}s + to the load and to HI",
-                "The load\u{2019}s other end to A",
-                "LO to the supply\u{2019}s \u{2212}",
-            ]),
-            Topic::DcPowerSense => series("Supply", true, true, true).with_steps(&[
-                "The supply\u{2019}s + to the load and to HI",
-                "The load\u{2019}s other end to A, LO to the supply\u{2019}s \u{2212}",
-                "SENSE HI to the load\u{2019}s end at A",
-                "SENSE on in the reading card: the volts are read at the load",
-            ]),
-            Topic::AcPower => series("AC source", false, true, false).with_steps(&[
-                "The source to the load and to HI",
-                "The load\u{2019}s other end to A",
-                "LO to the source\u{2019}s other side",
-            ]),
-        }
+        })
     }
 }
 
@@ -574,11 +537,14 @@ mod tests {
     use super::*;
 
     /// Every lead runs straight - a turn at each point - and starts on a post or a part; the posts lit are those a
-    /// lead ends on.
+    /// lead ends on. A topic has its wiring here or its page in help.rs.
     #[test]
     fn every_lead_runs_straight_from_a_post() {
-        let mut all: Vec<Wiring> = Topic::ALL.iter().map(|t| t.wiring()).collect();
+        let mut all: Vec<Wiring> = Topic::ALL.iter().filter_map(|t| t.wiring()).collect();
         all.extend(PowerJob::ALL.map(power_step));
+        for t in Topic::ALL {
+            assert_ne!(t.wiring().is_some(), crate::app::help::of(t).is_some(), "{t:?}");
+        }
         for w in &all {
             for wire in &w.wires {
                 assert!(wire.path.len() >= 2, "{wire:?}");
@@ -588,12 +554,13 @@ mod tests {
                 }
             }
         }
-        let dcv = Topic::Dcv.wiring();
-        assert!(dcv.uses(Post::Hi) && dcv.uses(Post::Lo) && !dcv.uses(Post::A) && !dcv.uses(Post::SenseLo));
-        let sense = Topic::DcPowerSense.wiring();
-        assert!(sense.uses(Post::A) && sense.uses(Post::SenseHi) && !sense.uses(Post::SenseLo));
-        assert!(Topic::Ohm4.wiring().uses(Post::SenseHi));
-        assert!(Topic::Rtd4.wiring().uses(Post::SenseHi) && Topic::Rtd4.wiring().uses(Post::SenseLo));
+        let lit = |w: &Wiring| Post::ALL.into_iter().filter(|&p| w.uses(p)).collect::<Vec<_>>();
+        let of = |t: Topic| t.wiring().as_ref().map(lit);
+        assert_eq!(of(Topic::Dcv), Some(vec![Post::Lo, Post::Hi]));
+        for t in [Topic::Ohm4, Topic::Rtd4] {
+            assert_eq!(of(t), Some(vec![Post::SenseLo, Post::SenseHi, Post::Lo, Post::Hi]), "{t:?}");
+        }
+        assert_eq!(lit(&power_step(PowerJob::Ratio)), [Post::A, Post::Lo]);
         assert!(power_step(PowerJob::Zeros).wires.is_empty());
     }
 }

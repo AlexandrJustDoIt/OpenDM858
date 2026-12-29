@@ -17,9 +17,10 @@
 // System, About), and the keypads' backspace. Row 4: a lock at 16 px (a Wi-Fi network that asks for a password), the
 // Calibration section's dial at 18 px, the SENSOR key's symbol in Fahrenheit and in kelvin, the rail's prompt of a
 // program that has the meter at 16 px, the USB stick's folder and file at 18 px, and the Help section's question mark
-// in a ring at 18 px, a column head's arrow up (the file list sorted up), the calendar's arrow back. The last row,
-// 48 px tall: the power menu's two tiles at 48 px; the stick's files' icons at 24 px
-// in the middle of their cells - a folder (filled), a file, a picture, a table, a text, an update.
+// in a ring at 18 px, a column head's arrow up (the file list sorted up), the calendar's arrow back, and the arrow
+// at the right and at the left end of the limits' ruler. The last row, 48 px tall: the power menu's two tiles at
+// 48 px; the stick's files' icons at 24 px in the middle of their cells - a folder (filled), a file, a picture, a
+// table, a text, an update.
 
 import { Faces } from "theme.slint";
 import { Meter } from "meter.slint";
@@ -592,6 +593,17 @@ export component IconSheet inherits Window {
             commands: "M6.37 0.99 L1.56 5.8 L6.37 10.61";
             stroke: white;
             stroke-width: 1.6px;
+        }
+    }
+    // the limits' ruler, the reading past its right end, and past its left
+    for commands[i] in ["M0.75 0.75 L7.25 6 L0.75 11.25 Z", "M7.25 0.75 L0.75 6 L7.25 11.25 Z"]: Cell {
+        sheet-col: 10 + i; sheet-row: 4; w: 8px; h: 12px;
+        Path {
+            viewbox-width: 8;
+            viewbox-height: 12;
+            commands: commands;
+            stroke: white;
+            stroke-width: 1.5px;
         }
     }
     // a lock, 16 px

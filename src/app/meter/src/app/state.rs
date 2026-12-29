@@ -96,7 +96,7 @@ impl App {
                     }
                     "cont_threshold" => {
                         if let Ok(v) = v.trim().parse::<f64>() {
-                            if v.is_finite() && v > 0.0 {
+                            if v.is_finite() && v >= 0.0 {
                                 self.meter.set_continuity(v);
                             }
                         }
@@ -117,7 +117,7 @@ impl App {
                     }
                     "brightness" => {
                         if let Ok(v) = v.trim().parse::<i32>() {
-                            self.brightness = v.clamp(1, 100) as u8;
+                            self.brightness = v.clamp(0, 100) as u8;
                         }
                     }
                     "trend_scale" => {
@@ -160,11 +160,6 @@ impl App {
                     }
                     // checked against the faces there are once the UI has found them (App::set_value_faces)
                     "value_face" | "digits" if !v.trim().is_empty() => self.value_face = v.trim().to_string(),
-                    "boot_default" => {
-                        if let Some(on) = switch(v) {
-                            self.boot_default = on;
-                        }
-                    }
                     "utc_offset" => {
                         if let Some(min) = super::clock::parse_offset(v) {
                             self.utc_offset_min = min;
@@ -348,7 +343,7 @@ impl App {
             let _ = std::fs::create_dir_all(parent);
         }
         let mut content = format!(
-            "function={}\ntheme={}\ncont_threshold={}\nbeeper={}\nbrightness={}\ntrend_span={}\ntrend_scale={}\nsection={}\nfilter={}\nrate={}\nsensor={}\nvalue_face={}\nboot_default={}\nremote={}\nchop={}\nlimit_on={}\nlimit_lo={}\nlimit_hi={}\n",
+            "function={}\ntheme={}\ncont_threshold={}\nbeeper={}\nbrightness={}\ntrend_span={}\ntrend_scale={}\nsection={}\nfilter={}\nrate={}\nsensor={}\nvalue_face={}\nremote={}\nchop={}\nlimit_on={}\nlimit_lo={}\nlimit_hi={}\n",
             self.meter.settings().function.name(),
             self.theme_id.key(),
             self.meter.continuity(),
@@ -361,7 +356,6 @@ impl App {
             self.meter.settings().rate.word(),
             self.meter.settings().sensor_type.name(),
             self.value_face,
-            if self.boot_default { "on" } else { "off" },
             if self.remote_access.control { "on" } else { "off" },
             if self.meter.settings().chop { "on" } else { "off" },
             if self.meter.limits().on { "on" } else { "off" },

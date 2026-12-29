@@ -231,11 +231,6 @@ impl Stats {
         self.below + self.above
     }
 
-    /// The counting part, for merging and recomputation.
-    pub fn welford(&self) -> Welford {
-        self.w
-    }
-
     /// The statistics as REL shows them: every value less `off`; the deviation and the span stay.
     pub fn shifted(&self, off: f64) -> Stats {
         let mut s = *self;

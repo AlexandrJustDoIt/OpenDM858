@@ -188,11 +188,6 @@ impl Warmup {
             _ => 0.0,
         }
     }
-
-    /// The history covers a whole [`WINDOW_S`], so the drift can be judged.
-    pub fn window_full(&self) -> bool {
-        self.span_s() >= WINDOW_S
-    }
 }
 
 #[cfg(test)]

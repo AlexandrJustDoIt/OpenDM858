@@ -15,20 +15,23 @@ use super::glyphs::text_width;
 use super::{CirBox, CirDot, CirPath, CirText, CircuitScene};
 use crate::app::usens::UserSensor;
 
-/// The chart, px: its width (the card's content) and height, the outputs' column at its left, the inputs' line under it.
+/// The chart, px: its width (the card's content) and height, the outputs' column at its left (wider where a label needs
+/// it) and the gap after its labels, the inputs' line under the chart.
 pub const W: f32 = 728.0;
 pub const H: f32 = 188.0;
 const LW: f32 = 64.0;
+const GAP: f32 = 10.0;
 const BH: f32 = 22.0;
 /// The curve's samples across the chart.
 const N: usize = 160;
 /// The labels' size.
 const LABEL: f32 = 13.0;
 
-/// How the chart maps an input and an output to its pixels: the inputs it spans (12 % past the points each side), the
-/// outputs (to whole steps), the step.
+/// How the chart maps an input and an output to its pixels: the outputs' column, the inputs it spans (12 % past the
+/// points each side), the outputs (to whole steps), the step.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Chart {
+    left: f32,
     xa: f64,
     xb: f64,
     lo: f64,
@@ -38,16 +41,35 @@ pub struct Chart {
 
 impl Chart {
     pub fn x(&self, v: f64) -> f32 {
-        LW + ((v - self.xa) / (self.xb - self.xa)) as f32 * (W - LW - 1.0)
+        self.left + ((v - self.xa) / (self.xb - self.xa)) as f32 * (W - self.left - 1.0)
     }
 
+    /// An output's place: the curve's.
+    fn at(&self, v: f64) -> f32 {
+        10.5 + ((self.hi - v) / (self.hi - self.lo)) as f32 * (H - BH - 18.0)
+    }
+
+    /// An output's place in the middle of a row of pixels: that of a row of dots, a label, a point.
     pub fn y(&self, v: f64) -> f32 {
-        (10.0 + ((self.hi - v) / (self.hi - self.lo)) as f32 * (H - BH - 18.0)).round() + 0.5
+        self.at(v).floor() + 0.5
     }
 
     /// The inputs it spans.
     pub fn spans(&self, x: f64) -> bool {
         (self.xa..=self.xb).contains(&x)
+    }
+
+    /// The outputs its rows of dots stand at, each with its label and how wide that is.
+    fn rows(&self, unit: &str) -> Vec<(f64, String, f32)> {
+        let steps = ((self.hi - self.lo) / self.step).round() as usize;
+        (0..=steps)
+            .map(|k| {
+                let v = self.lo + k as f64 * self.step;
+                let t = label(v, unit);
+                let w = text_width(&t, LABEL, false).ceil();
+                (v, t, w)
+            })
+            .collect()
     }
 }
 
@@ -79,7 +101,9 @@ pub fn chart(s: &UserSensor) -> Option<Chart> {
     let step = nice_step(if hi > lo { hi - lo } else { 1.0 }, 6.0);
     let (lo, hi) = ((lo / step).floor() * step, (hi / step).ceil() * step);
     let hi = if hi > lo { hi } else { lo + step };
-    Some(Chart { xa, xb, lo, hi, step })
+    let c = Chart { left: LW, xa, xb, lo, hi, step };
+    let widest = c.rows(&s.unit).iter().map(|r| r.2).fold(0.0, f32::max);
+    Some(Chart { left: LW.max(widest + GAP), ..c })
 }
 
 /// An output as the left column writes it: to six places, without the zeros that end it.
@@ -97,9 +121,7 @@ pub fn scene(s: &UserSensor) -> Option<(CircuitScene, Chart)> {
     let (mut boxes, mut texts, mut paths, mut dots) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
     // the rows of dots, a dot every 7 px or so between each two points' columns
     let cols: Vec<f32> = p.iter().map(|q| c.x(q.0).round()).collect();
-    let steps = ((c.hi - c.lo) / c.step).round() as usize;
-    for k in 0..=steps {
-        let v = c.lo + k as f64 * c.step;
+    for (v, t, tw) in c.rows(&s.unit) {
         let y = (c.y(v) - 0.5).round();
         for w in cols.windows(2) {
             let n = ((w[1] - w[0]) / 7.0).round().max(1.0) as usize;
@@ -118,10 +140,8 @@ pub fn scene(s: &UserSensor) -> Option<(CircuitScene, Chart)> {
             }
         }
         // its output at the left
-        let t = label(v, &s.unit);
-        let tw = text_width(&t, LABEL, false).ceil();
         texts.push(CirText {
-            x: LW - 10.0 - tw,
+            x: c.left - GAP - tw,
             y: c.y(v) - 8.0,
             w: tw,
             h: 16.0,
@@ -135,7 +155,7 @@ pub fn scene(s: &UserSensor) -> Option<(CircuitScene, Chart)> {
     for &(x, _) in [p[0], p[p.len() - 1]].iter() {
         let t = s.in_fmt(x, 0);
         let tw = text_width(&t, LABEL, false).ceil();
-        let at = c.x(x).clamp(LW + 40.0, W - 40.0);
+        let at = c.x(x).clamp(c.left + 40.0, W - 40.0);
         texts.push(CirText {
             x: at - tw / 2.0,
             y: H - 4.0 - 12.5,
@@ -154,7 +174,7 @@ pub fn scene(s: &UserSensor) -> Option<(CircuitScene, Chart)> {
         xs.extend([from, to]);
         xs.sort_by(f64::total_cmp);
         xs.dedup();
-        xs.into_iter().filter_map(|x| curve.output(x).map(|y| (c.x(x), c.y(y)))).collect()
+        xs.into_iter().filter_map(|x| curve.output(x).map(|y| (c.x(x), c.at(y)))).collect()
     };
     let (x0, x1) = (p[0].0, p[p.len() - 1].0);
     let solid = sample(x0, x1);
@@ -265,6 +285,34 @@ mod tests {
         assert_eq!(label(2.5, "bar"), "2.5 bar");
         assert_eq!(label(-0.0, "bar"), "0 bar");
         assert_eq!(nice_step(10.0, 6.0), 2.0);
+    }
+
+    /// A straight curve is drawn straight: its pixels are not whole ones.
+    #[test]
+    fn a_straight_curve_is_drawn_straight() {
+        let (scene, c) = scene(&pressure()).unwrap();
+        let solid = scene.paths.row_data(0).unwrap();
+        let n: Vec<f32> = solid.d.split_whitespace().filter_map(|t| t.parse().ok()).collect();
+        let (x0, y0, x1, y1) = (c.x(0.004), c.at(0.0), c.x(0.020), c.at(10.0));
+        assert!(n.len() > 200);
+        for p in n.chunks(2) {
+            let line = y0 + (p[0] - x0) / (x1 - x0) * (y1 - y0);
+            assert!((p[1] - line).abs() < 0.01, "{p:?} is off the line's {line}");
+        }
+    }
+
+    /// No output loses a digit at the left: its column grows with its labels.
+    #[test]
+    fn the_outputs_fit_their_column() {
+        for (unit, top) in [("bar", 10.0), ("mmHg", 1000.0), ("Pa", 1e6), ("mbar", -1000.0), ("mmmmmmmm", 1e9)] {
+            let mut s = pressure();
+            s.unit = unit.into();
+            s.points.iter_mut().for_each(|p| p.y *= top / 10.0);
+            let (scene, c) = scene(&s).unwrap();
+            let labels: Vec<CirText> = scene.texts.iter().filter(|t| t.text.ends_with(unit)).collect();
+            assert!(labels.len() > 5 && labels.iter().all(|t| t.x >= 0.0 && t.x + t.w <= c.left), "{unit}: {labels:?}");
+            assert_eq!(c.left == LW, unit == "bar", "{unit}: {}", c.left);
+        }
     }
 
     #[test]
