@@ -87,6 +87,12 @@ pub struct MeasConfig {
 }
 
 impl MeasConfig {
+    /// Whether values taken in the two are of one quantity in one unit: limits set for the one fit the other.
+    pub fn same_quantity(&self, o: &MeasConfig) -> bool {
+        let of = |c: &MeasConfig| (c.function, c.quantity, c.sensor, c.user_unit);
+        of(self) == of(o) && self.unit() == o.unit()
+    }
+
     /// A user's sensor's unit, while its readings are a user's sensor's.
     pub fn user_unit(&self) -> Option<&str> {
         (self.function == Function::Sensor && self.sensor == Some(SensorType::User)).then(|| self.user_unit.as_str())
@@ -190,6 +196,23 @@ mod tests {
             curve: 0,
             user_unit: Default::default(),
         }
+    }
+
+    /// The temperature unit is a temperature's alone: a user's sensor goes by its own unit, volts by none of them.
+    #[test]
+    fn the_temperature_unit_makes_another_quantity_of_a_temperature_only() {
+        let sensor = |kind, unit: &str, temp_unit| MeasConfig {
+            function: Function::Sensor,
+            sensor: Some(kind),
+            temp_unit,
+            user_unit: crate::core::curve::UnitText::new(unit),
+            ..dcv(0)
+        };
+        let (rtd, user) = (SensorType::Rtd, SensorType::User);
+        assert!(dcv(1).same_quantity(&MeasConfig { temp_unit: TempUnit::F, ..dcv(2) }));
+        assert!(!sensor(rtd, "", TempUnit::C).same_quantity(&sensor(rtd, "", TempUnit::F)));
+        assert!(sensor(user, "bar", TempUnit::C).same_quantity(&sensor(user, "bar", TempUnit::F)));
+        assert!(!sensor(user, "bar", TempUnit::C).same_quantity(&sensor(user, "psi", TempUnit::C)));
     }
 
     #[test]
