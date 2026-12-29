@@ -256,6 +256,8 @@ pub struct Acquisition<C> {
     /// the count the last reading's block decoded from: its conversions' counts combined as their values are, before
     /// the filter and the quantity; none where no calibration points decode the function
     last_count: Option<f64>,
+    /// the last reading's value before the quantity
+    measured: f64,
     /// readings begun before this are SETTLING: the tail of the last move of the input's path
     tail_until: u64,
     /// the current functions and power: how long the current has been too large for the range that ran, less the time
@@ -355,6 +357,7 @@ impl<C: Converter> Acquisition<C> {
             sensor_raw: None,
             user: None,
             last_count: None,
+            measured: f64::NAN,
             tail_until: 0,
             over_for: 0,
             watched: None,
@@ -422,6 +425,11 @@ impl<C: Converter> Acquisition<C> {
         self.last_count
     }
 
+    /// The last reading's value before the quantity: the volts its decibels are of, else the value itself.
+    pub fn measured(&self) -> f64 {
+        self.measured
+    }
+
     /// The configurations the readings were taken in.
     pub fn configs(&self) -> &ConfigTable {
         &self.configs
@@ -434,6 +442,14 @@ impl<C: Converter> Acquisition<C> {
     /// The conversion the last step took into a block: settled, of the running configuration, wanted by the trigger.
     pub fn taken(&self) -> Option<&Conversion> {
         self.taken.as_ref()
+    }
+
+    /// Whether the readings have no value for `c`, the conversion taken last, though it came with one (`finish`): too
+    /// much for the converter, an input that keeps moving, Sense HI open, or the front end off the range set by hand. A
+    /// capacitor too small for its range is not among them: it comes as 0.
+    pub fn no_value(&self, c: &Conversion) -> bool {
+        let too_much = ConvFlags::SATURATED | ConvFlags::OVERLOAD | ConvFlags::RANGE_UP;
+        self.off_range || c.flags.intersects(too_much | ConvFlags::UNSTEADY | ConvFlags::SENSE_OPEN)
     }
 
     /// The conversions of the last block that made a reading.
@@ -1225,6 +1241,7 @@ impl<C: Converter> Acquisition<C> {
         let Some(out) = out else { return (None, judged) };
         // (off the range set by hand the count is another range's)
         self.last_count = block_count.filter(|_| !self.off_range);
+        self.measured = out.item.value;
         status.insert(out.status);
         status.insert(std::mem::take(&mut self.mark));
         if self.by_hand.take().is_some_and(|before| before != self.range()) {

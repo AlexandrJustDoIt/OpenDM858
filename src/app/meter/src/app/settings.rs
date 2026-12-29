@@ -750,9 +750,12 @@ fn groups_as_set(app: &App, page: Page) -> Vec<Group> {
     }
 }
 
-/// The units a limit of the function on show is typed and shown in.
-pub fn limit_units(app: &App) -> &'static [(&'static str, f64)] {
-    crate::keyboard::units_of(app.meter.settings().unit())
+/// A limit in the unit of the readings it judges, a user's sensor's own among them.
+fn limit_text(app: &App, v: f64) -> String {
+    match app.user_reading() {
+        Some(s) => format!("{} {}", crate::keyboard::si_number(v), s.unit),
+        None => crate::keyboard::si_text(v, crate::keyboard::limit_units(app)),
+    }
 }
 
 /// The limit test's rows, in Settings > Measurement (with a line of explanation each: `notes`) and on the Limits tab:
@@ -761,7 +764,6 @@ pub fn limit_units(app: &App) -> &'static [(&'static str, f64)] {
 /// time and the length neither while nothing sounds.
 pub fn limit_rows(app: &App, notes: bool) -> (Vec<Row>, Vec<Row>) {
     use super::limit_sound::{FailSound, NoteLength, PassSound, STEADY_MS};
-    let units = limit_units(app);
     let note = |r: Row, t: &str| if notes { r.note(t) } else { r };
     let (off, ls) = (!app.meter.limits().on, &app.limit.sound);
     let mute = off || !app.beeper;
@@ -772,8 +774,8 @@ pub fn limit_rows(app: &App, notes: bool) -> (Vec<Row>, Vec<Row>) {
             switch(if notes { "Test the reading" } else { "Limit test" }, app.meter.limits().on, Action::LimitToggle),
             "PASS when the reading as shown lies within the limits, both included",
         ),
-        typed("Low limit", crate::keyboard::si_text(app.meter.limits().lo, units), KbTarget::LimitLo).off(off),
-        typed("High limit", crate::keyboard::si_text(app.meter.limits().hi, units), KbTarget::LimitHi).off(off),
+        typed("Low limit", limit_text(app, app.meter.limits().lo), KbTarget::LimitLo).off(off),
+        typed("High limit", limit_text(app, app.meter.limits().hi), KbTarget::LimitHi).off(off),
     ];
     let pass = PassSound::ALL.iter().map(|p| (p.name().to_string(), Action::LimitPass(*p))).collect();
     let fail = FailSound::ALL.iter().map(|f| (f.name().to_string(), Action::LimitFail(*f))).collect();

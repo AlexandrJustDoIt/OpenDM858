@@ -10,6 +10,7 @@
 
 use crate::app::{Action, App};
 use opendm858_dmm::core::math;
+use opendm858_dmm::core::ranges::limit_to;
 use opendm858_render::Rect;
 
 /// What the keyboard types into.
@@ -124,6 +125,9 @@ pub enum KbKind {
     /// The letters: a network's name (1 to 32 characters), its password (none, or 8 to 63), a file's new name.
     Text { password: bool },
 }
+
+/// A user's sensor's value, a point's output or a limit: any number, in the sensor's own unit.
+const ANY_NUMBER: KbKind = KbKind::Si { units: PLAIN_UNITS, min: -1e9, max: 1e9, negative: true };
 
 /// The letters' pages: the letters and the digits, and the symbols a password may carry.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -267,8 +271,14 @@ impl Keyboard {
                 kb.hint_over = Some(format!("in {}", s.unit));
                 return p.y.map_or(kb.clone(), |y| kb.with_number(y));
             }
-            KbTarget::LimitLo => return kb.with_number(app.meter.limits().lo),
-            KbTarget::LimitHi => return kb.with_number(app.meter.limits().hi),
+            KbTarget::LimitLo | KbTarget::LimitHi => {
+                if let Some(s) = app.user_reading() {
+                    kb.unit_word = Some(s.unit.clone());
+                    kb.hint_over = Some(format!("in {}", s.unit));
+                }
+                let l = app.meter.limits();
+                return kb.with_number(if target == KbTarget::LimitLo { l.lo } else { l.hi });
+            }
             KbTarget::LimitSteady => return kb.with_number(f64::from(app.limit.sound.steady_ms) / 1000.0),
             KbTarget::Ip => app.network.config.ip.clone(),
             KbTarget::Mask => app.network.config.mask.clone(),
@@ -308,10 +318,11 @@ impl Keyboard {
         self
     }
 
-    /// How `target` is typed: a limit in the unit of the function on show, from its top range's full scale and a fifth
-    /// more below to as much above (below zero only where a reading can be).
+    /// How `target` is typed: a limit in the unit of the reading it judges, to a fifth past the largest one (below zero
+    /// only where a reading can be).
     pub fn kind_of(target: KbTarget, app: &App) -> KbKind {
         use opendm858_dmm::Function;
+        use opendm858_hal::dm858::sensor::SensorType;
         match target {
             KbTarget::ContThreshold => KbKind::Si { units: THRESHOLD_UNITS, min: 0.0, max: 1000.0, negative: false },
             KbTarget::LimitSteady => {
@@ -360,28 +371,24 @@ impl Keyboard {
                 KbKind::Si { units: units_of(f.unit()), min: if two { -max } else { 0.0 }, max, negative: two }
             }
             KbTarget::LimitLo | KbTarget::LimitHi => {
-                let f = app.meter.settings().function;
-                let unit = app.meter.settings().temp_unit;
-                // a temperature: from absolute zero to a fifth past the hottest thermocouple's top, in the unit shown
-                if f == Function::Sensor {
-                    let (min, max) = (unit.from_celsius(-273.15), unit.from_celsius(1.2 * 1820.0));
-                    return KbKind::Si { units: units_of(unit.unit()), min, max, negative: min < 0.0 };
+                let units = limit_units(app);
+                // decibels: any level in dBm less any reference
+                if units == DB_UNITS || units == DBM_UNITS {
+                    let max = math::DB_REF_MAX - math::DB_REF_MIN;
+                    return KbKind::Si { units, min: -max, max, negative: true };
                 }
-                let top = match f {
-                    Function::Freq => 1e6,
-                    Function::Period => 1.0,
-                    Function::Diode => 2.0,
-                    Function::Cont => 1000.0,
-                    f => {
-                        let w = f.wire();
-                        (0..opendm858_hal::dm858::range::range_count(w))
-                            .map(|i| opendm858_hal::dm858::range::full_scale(w, i as i8))
-                            .fold(0.0, f64::max)
-                    }
+                let s = app.meter.settings();
+                let (min, max) = match s.function {
+                    // a user's sensor's: any number; a temperature: from absolute zero to a fifth past the hottest
+                    // thermocouple's top, in the unit shown
+                    Function::Sensor if s.sensor_type == SensorType::User => return ANY_NUMBER,
+                    Function::Sensor => (s.temp_unit.from_celsius(-273.15), s.temp_unit.from_celsius(1.2 * 1820.0)),
+                    f @ (Function::Dcv | Function::Dci | Function::DcPower) => (-limit_to(f), limit_to(f)),
+                    f => (0.0, limit_to(f)),
                 };
-                let max = 1.2 * top;
-                let negative = matches!(f, Function::Dcv | Function::Dci);
-                KbKind::Si { units: units_of(f.unit()), min: if negative { -max } else { 0.0 }, max, negative }
+                // (REL's difference goes either way)
+                let min = if app.meter.rel() { -max } else { min };
+                KbKind::Si { units, min, max, negative: min < 0.0 }
             }
             KbTarget::Ip | KbTarget::Mask | KbTarget::Gw | KbTarget::Dns => KbKind::Number,
             KbTarget::Date => KbKind::Mask { pattern: "____-__-__", sign: false },
@@ -392,22 +399,10 @@ impl Keyboard {
             // a point's input on its function: to a fifth past its top range, below zero for DC; its output any number
             KbTarget::UsIn => {
                 let f = app.us_pop.as_ref().and_then(|p| app.usens.get(p.id)).map_or(Function::Dcv, |s| s.input);
-                let w = f.wire();
-                let top = match f {
-                    Function::Freq => 1e6,
-                    _ => (0..opendm858_hal::dm858::range::range_count(w))
-                        .map(|i| opendm858_hal::dm858::range::full_scale(w, i as i8))
-                        .fold(0.0, f64::max),
-                };
-                let negative = matches!(f, Function::Dcv | Function::Dci);
-                KbKind::Si {
-                    units: units_of(f.unit()),
-                    min: if negative { -1.2 * top } else { 0.0 },
-                    max: 1.2 * top,
-                    negative,
-                }
+                let (negative, max) = (matches!(f, Function::Dcv | Function::Dci), limit_to(f));
+                KbKind::Si { units: units_of(f.unit()), min: if negative { -max } else { 0.0 }, max, negative }
             }
-            KbTarget::UsOut => KbKind::Si { units: PLAIN_UNITS, min: -1e9, max: 1e9, negative: true },
+            KbTarget::UsOut => ANY_NUMBER,
             KbTarget::WifiPsk => KbKind::Text { password: true },
         }
     }
@@ -845,12 +840,24 @@ pub fn units_of(unit: opendm858_dmm::Unit) -> &'static [(&'static str, f64)] {
     }
 }
 
+/// The units a limit is typed and shown in: those of the reading it judges, decibels while dB is on.
+pub fn limit_units(app: &App) -> &'static [(&'static str, f64)] {
+    use opendm858_dmm::Calculation;
+    match app.meter.calculation() {
+        Calculation::Db => DB_UNITS,
+        Calculation::Dbm => DBM_UNITS,
+        _ => units_of(app.meter.settings().unit()),
+    }
+}
+
 /// The continuity threshold's units: it is at most a kilohm.
 pub const THRESHOLD_UNITS: &[(&str, f64)] = &[("k\u{3a9}", 1e3), ("\u{3a9}", 1.0), ("m\u{3a9}", 1e-3)];
 /// A reference's uncertainty, in % of its value.
 pub const PERCENT_UNITS: &[(&str, f64)] = &[("%", 1.0)];
 /// A crystal's error.
 pub const PPM_UNITS: &[(&str, f64)] = &[("ppm", 1.0)];
+/// A level against dB's reference.
+pub const DB_UNITS: &[(&str, f64)] = &[("dB", 1.0)];
 /// A power, as dB's reference.
 pub const DBM_UNITS: &[(&str, f64)] = &[("dBm", 1.0)];
 /// dBm's reference resistance, a thermistor's R25.

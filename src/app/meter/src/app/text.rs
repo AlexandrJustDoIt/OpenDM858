@@ -260,7 +260,8 @@ pub fn is_overload(number: &str) -> bool {
 /// and the point stay where they are whatever the reading; another range moves them. Continuity reads its 1 kOhm in
 /// ohms, a temperature to a hundredth of a degree; the counters have no range of their own: their value picks the
 /// prefix and the point, to the digits of the resolution (`1.23456` kHz). An overload reads `OL` with the sign of what
-/// overloaded and the unit of its range, `-OL mV`: which way and on what scale is still worth knowing.
+/// overloaded and the unit of its range, `-OL mV`: which way and on what scale is still worth knowing. In decibels it
+/// has none: over the range is up, whichever way the volts go.
 pub fn read_parts(r: Option<&Reading>, rate: Rate) -> (String, String) {
     read_parts_in(r, r.and_then(|r| places(r, rate)))
 }
@@ -270,15 +271,15 @@ fn read_parts_in(r: Option<&Reading>, places: Option<Places>) -> (String, String
         return ("---".into(), String::new());
     };
     if r.overload {
-        let unit = match (r.calculation, places) {
-            (Some(c @ ("dB" | "dBm")), _) => c.to_string(),
-            (_, Some(p)) => format!("{}{}", p.prefix, r.unit.symbol()),
-            _ => String::new(),
+        let (unit, below) = match (r.calculation, places) {
+            (Some(c @ ("dB" | "dBm")), _) => (c.to_string(), false),
+            (_, Some(p)) => (format!("{}{}", p.prefix, r.unit.symbol()), r.raw < 0.0),
+            _ => (String::new(), r.raw < 0.0),
         };
         if r.status.contains(Status::UNDERRANGE) {
             return (format!(" {UNDERLOAD}"), unit);
         }
-        return (format!("{}{OVERLOAD}", if r.raw < 0.0 { '-' } else { ' ' }), unit);
+        return (format!("{}{OVERLOAD}", if below { '-' } else { ' ' }), unit);
     }
     let Some(p) = places.filter(|_| r.value.is_finite()) else {
         return ("---".into(), String::new());

@@ -8,6 +8,7 @@
 use crate::core::instrument::Command;
 use crate::core::limits::Limits;
 use crate::core::math::{self, Calculation};
+use crate::core::ranges::limit_to;
 use crate::settings::InputZ;
 
 use super::common::{self, add_unavailable, done, text};
@@ -142,7 +143,7 @@ fn math(t: &mut Table<Handler>) {
         h(|cx, a| {
             a.count(1, 1)?;
             let f = cx.function();
-            let top = model::range_count(f).checked_sub(1).map_or(1e3, |i| model::full_scale(f, i as u8)) * 1.2;
+            let top = limit_to(f);
             let (v, e) = param::clipped(a.num(0, model::unit_of(f), &[])?, -top, top, 0.0);
             cx.warn(e);
             cx.apply(Change::Reference(Some(v)))?;
@@ -152,9 +153,8 @@ fn math(t: &mut Table<Handler>) {
             done()
         }),
         h(|cx, a| {
-            a.count(0, 1)?;
-            let s = cx.snap();
-            text(format::nr3(s.reference.unwrap_or(0.0)))
+            let (s, top) = (cx.snap(), limit_to(cx.function()));
+            common::number(a, -top, top, 0.0, s.reference.unwrap_or(0.0))
         }),
     );
     t.add(
@@ -169,10 +169,7 @@ fn math(t: &mut Table<Handler>) {
             cx.apply(Change::DbRef(v))?;
             done()
         }),
-        h(|cx, a| {
-            a.count(0, 1)?;
-            text(format::nr3(cx.snap().db_ref))
-        }),
+        h(|cx, a| common::number(a, math::DB_REF_MIN, math::DB_REF_MAX, math::DB_REFERENCE_DBM, cx.snap().db_ref)),
     );
     t.add(
         "CALCulate:DBM:REFerence",
@@ -186,10 +183,7 @@ fn math(t: &mut Table<Handler>) {
             cx.apply(Change::DbmOhm(v))?;
             done()
         }),
-        h(|cx, a| {
-            a.count(0, 1)?;
-            text(format::nr3(cx.snap().dbm_ohm))
-        }),
+        h(|cx, a| common::number(a, math::DBM_OHM_MIN, math::DBM_OHM_MAX, math::DBM_REFERENCE_OHM, cx.snap().dbm_ohm)),
     );
     for (node, upper) in [("LOWer", false), ("UPPer", true)] {
         t.add(
@@ -200,7 +194,7 @@ fn math(t: &mut Table<Handler>) {
                 a.count(1, 1)?;
                 let s = cx.snap();
                 let f = s.setup.function;
-                let top = model::range_count(f).checked_sub(1).map_or(1e9, |i| model::full_scale(f, i as u8)) * 1.2;
+                let top = limit_to(f);
                 let (v, e) = param::clipped(a.num(0, model::unit_of(f), &[])?, -top, top, 0.0);
                 cx.warn(e);
                 let mut l = s.setup.limits;
@@ -213,9 +207,9 @@ fn math(t: &mut Table<Handler>) {
                 done()
             }),
             h(move |cx, a| {
-                a.count(0, 1)?;
-                let l = cx.snap().setup.limits;
-                text(format::nr3(if upper { l.hi } else { l.lo }))
+                let s = cx.snap();
+                let (top, l) = (limit_to(s.setup.function), s.setup.limits);
+                common::number(a, -top, top, 0.0, if upper { l.hi } else { l.lo })
             }),
         );
     }

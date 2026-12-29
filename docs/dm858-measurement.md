@@ -194,7 +194,8 @@ reach the threshold at all - the input network itself settles too. The rules:
 The bar graph is fed the same way (`core/bar.rs`): between two frames the core keeps the conversion to show - the
 newest, a value over an overload, in continuity the lowest - so a contact too short for any reading (a reading is an
 overload when any conversion of its block is) still reaches the bar; the screen flips it in at the next vblank
-([dm858-display.md](dm858-display.md)).
+([dm858-display.md](dm858-display.md)). A conversion that leaves its reading without a number has none for the bar
+either (`Acquisition::no_value`).
 
 ## Statistics and memory
 

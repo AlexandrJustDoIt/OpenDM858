@@ -13,6 +13,7 @@ use crate::core::config::{FilterKind, FilterSpec};
 use crate::core::instrument::Command;
 use crate::core::limits::Limits;
 use crate::core::math::{self, Calculation};
+use crate::core::ranges::limit_to;
 use crate::core::sensor::SensorParams;
 use crate::settings::{Function, InputZ, Range};
 
@@ -64,6 +65,12 @@ fn set_null(cx: &mut Cx, f: Function, on: bool) -> Result<()> {
     }
 }
 
+/// The 10 A range of a current, on a meter whose fuses are for 10 A.
+fn ten_amps(f: Function) -> Option<Range> {
+    let top = model::range_count(f).checked_sub(1)? as u8;
+    (model::full_scale(f, top) >= 10.0).then_some(Range::Index(top))
+}
+
 fn sense(t: &mut Table<Handler>) {
     for (f, path) in SENSE {
         t.add(
@@ -87,7 +94,7 @@ fn sense(t: &mut Table<Handler>) {
             "The null value (null value auto off)",
             h(move |cx, a| {
                 a.count(1, 1)?;
-                let top = model::range_count(f).checked_sub(1).map_or(1e3, |i| model::full_scale(f, i as u8)) * 1.2;
+                let top = limit_to(f);
                 let n = a.num(0, model::unit_of(f), &[])?;
                 let (v, e) = param::clipped(n, -top, top, 0.0);
                 cx.warn(e);
@@ -101,8 +108,8 @@ fn sense(t: &mut Table<Handler>) {
                 done()
             }),
             h(move |cx, a| {
-                a.count(0, 1)?;
-                text(format::nr3(cx.m.fun(f).null_value))
+                let top = limit_to(f);
+                common::number(a, -top, top, 0.0, cx.m.fun(f).null_value)
             }),
         );
         t.add(
@@ -203,17 +210,11 @@ fn sense(t: &mut Table<Handler>) {
                 h(move |cx, a| {
                     a.count(1, 1)?;
                     let n = a.integer(0, 3, 10, 3)?;
-                    let top = (model::range_count(f) - 1) as u8;
+                    let (ten, r) = (ten_amps(f), cx.m.fun(f).range);
                     let r = match n {
-                        10 => Range::Index(top),
-                        3 => {
-                            let r = cx.m.fun(f).range;
-                            if r == Range::Index(top) {
-                                Range::Auto
-                            } else {
-                                r
-                            }
-                        }
+                        10 => ten.ok_or(Error::with(code::SETTINGS_CONFLICT, "the current fuses are for 3 A"))?,
+                        3 if Some(r) == ten => Range::Auto,
+                        3 => r,
                         _ => return Err(Error::new(code::ILLEGAL_PARAMETER_VALUE)),
                     };
                     common::set_range(cx, f, r)?;
@@ -221,9 +222,7 @@ fn sense(t: &mut Table<Handler>) {
                 }),
                 h(move |cx, a| {
                     a.none()?;
-                    let top = (model::range_count(f) - 1) as u8;
-                    let on_ten = cx.m.fun(f).range == Range::Index(top) && model::full_scale(f, top) >= 10.0;
-                    text(format::nr1(if on_ten { 10 } else { 3 }))
+                    text(format::nr1(if ten_amps(f) == Some(cx.m.fun(f).range) { 10 } else { 3 }))
                 }),
             );
         }
@@ -239,10 +238,7 @@ fn sense(t: &mut Table<Handler>) {
                     cx.m.freq_lower = v;
                     done()
                 }),
-                h(|cx, a| {
-                    a.count(0, 1)?;
-                    text(format::nr3(cx.m.freq_lower))
-                }),
+                h(|cx, a| common::number(a, 3.0, 300e3, 20.0, cx.m.freq_lower)),
             );
             t.add(
                 &format!("{path}:TIMeout:AUTO"),
@@ -299,7 +295,7 @@ fn sense(t: &mut Table<Handler>) {
             };
             let v = match cx.m.fun(f).secondary {
                 Secondary::Off => format::NO_DATA,
-                Secondary::CalcData => format::reading_value(r.value, r.status),
+                Secondary::CalcData => format::reading_value(s.measured, r.status),
                 Secondary::SenseData => s.sensor_raw.unwrap_or(format::NO_DATA),
             };
             text(format::nr3(v))
@@ -379,15 +375,7 @@ fn temperature(t: &mut Table<Handler>) {
                 cx.apply(Change::SensorParams(SensorParams { rtd_r0: r0, ..p }))?;
                 done()
             }),
-            h(|cx, a| {
-                let v = match a.num_opt(0, "", &[])? {
-                    Some(Num::Min) => 49.0,
-                    Some(Num::Max) => 2100.0,
-                    Some(Num::Def) => 100.0,
-                    _ => cx.snap().setup.sensor_params.rtd_r0,
-                };
-                text(format::nr3(v))
-            }),
+            h(|cx, a| common::number(a, 49.0, 2100.0, 100.0, cx.snap().setup.sensor_params.rtd_r0)),
         );
         add_unavailable(t, &format!("{tr}:{kind}:OCOMpensated"), "Offset-compensated RTD");
         add_unavailable(t, &format!("{tr}:{kind}:POWer:LIMit[:STATe]"), "Low-power RTD");
@@ -429,13 +417,8 @@ fn temperature(t: &mut Table<Handler>) {
         }),
         h(|cx, a| {
             use crate::core::sensor::{JUNCTION_DEFAULT_C, JUNCTION_SPAN_C};
-            let v = match a.num_opt(0, "", &[])? {
-                Some(Num::Min) => JUNCTION_SPAN_C.0,
-                Some(Num::Max) => JUNCTION_SPAN_C.1,
-                Some(Num::Def) => JUNCTION_DEFAULT_C,
-                _ => cx.snap().setup.sensor_params.junction_c,
-            };
-            text(format::nr3(v))
+            let (lo, hi) = JUNCTION_SPAN_C;
+            common::number(a, lo, hi, JUNCTION_DEFAULT_C, cx.snap().setup.sensor_params.junction_c)
         }),
     );
     add_unavailable(t, &format!("{tr}:TCouple:RJUNction:OFFSet:ADJust"), "Reference junction offset");
@@ -564,7 +547,7 @@ fn calculate(t: &mut Table<Handler>) {
                 a.count(1, 1)?;
                 let s = cx.snap();
                 let f = s.setup.function;
-                let top = model::range_count(f).checked_sub(1).map_or(1e9, |i| model::full_scale(f, i as u8)) * 1.2;
+                let top = limit_to(f);
                 let (v, e) = param::clipped(a.num(0, model::unit_of(f), &[])?, -top, top, 0.0);
                 cx.warn(e);
                 let mut l = s.setup.limits;
@@ -591,11 +574,9 @@ fn calculate(t: &mut Table<Handler>) {
                 done()
             }),
             h(move |cx, a| {
-                a.count(0, 1)?;
                 let s = cx.snap();
-                let l = s.setup.limits;
-                let v = if upper { l.hi } else { l.lo };
-                text(format::nr3(v))
+                let (top, l) = (limit_to(s.setup.function), s.setup.limits);
+                common::number(a, -top, top, 0.0, if upper { l.hi } else { l.lo })
             }),
         );
     }
@@ -686,15 +667,7 @@ fn calculate(t: &mut Table<Handler>) {
             cx.apply(Change::DbRef(v))?;
             done()
         }),
-        h(|cx, a| {
-            let v = match a.num_opt(0, "", &[])? {
-                Some(Num::Min) => math::DB_REF_MIN,
-                Some(Num::Max) => math::DB_REF_MAX,
-                Some(Num::Def) => math::DB_REFERENCE_DBM,
-                _ => cx.snap().db_ref,
-            };
-            text(format::nr3(v))
-        }),
+        h(|cx, a| common::number(a, math::DB_REF_MIN, math::DB_REF_MAX, math::DB_REFERENCE_DBM, cx.snap().db_ref)),
     );
     t.add(
         "CALCulate:SCALe:DBM:REFerence",
@@ -708,15 +681,7 @@ fn calculate(t: &mut Table<Handler>) {
             cx.apply(Change::DbmOhm(v))?;
             done()
         }),
-        h(|cx, a| {
-            let v = match a.num_opt(0, "", &[])? {
-                Some(Num::Min) => math::DBM_OHM_MIN,
-                Some(Num::Max) => math::DBM_OHM_MAX,
-                Some(Num::Def) => math::DBM_REFERENCE_OHM,
-                _ => cx.snap().dbm_ohm,
-            };
-            text(format::nr3(v))
-        }),
+        h(|cx, a| common::number(a, math::DBM_OHM_MIN, math::DBM_OHM_MAX, math::DBM_REFERENCE_OHM, cx.snap().dbm_ohm)),
     );
     for p in [
         "CALCulate:SCALe:GAIN",

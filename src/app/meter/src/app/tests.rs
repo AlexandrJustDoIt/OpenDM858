@@ -2020,6 +2020,70 @@ fn the_db_reference_and_the_resistance_are_settings() {
     assert!(app.keyboard().is_some(), "the keypad stays, saying why");
 }
 
+/// While dB or dBm is on the limits judge decibels, and that is what they are typed and shown in; an overload has no
+/// sign there: it is over the range, whichever way the volts go.
+#[test]
+fn the_limits_are_decibels_while_db_is_on() {
+    use crate::app::settings;
+    use crate::keyboard::KbTarget;
+    let mut app = App::new();
+    app.set_input(1.0);
+    press(&mut app, Action::Range(2));
+    press(&mut app, Action::LimitToggle);
+    let texts = |app: &App| -> Vec<String> {
+        let typed = |r: settings::Row| match r.kind {
+            settings::Kind::Typed { value, .. } => Some(value),
+            _ => None,
+        };
+        settings::limit_rows(app, false).0.into_iter().filter_map(typed).collect()
+    };
+    assert_eq!(texts(&app), ["0 V", "1 V"]);
+    press(&mut app, Action::Calc(Calculation::Dbm));
+    press(&mut app, Action::KbOpen(KbTarget::LimitHi));
+    assert_eq!(app.keyboard().unwrap().hint(), "-240 dBm to 240 dBm");
+    press(&mut app, Action::KbCancel);
+    type_in(&mut app, KbTarget::LimitHi, "2.3");
+    assert_eq!(texts(&app), ["0 dBm", "2.3 dBm"]);
+    shown_after(&mut app);
+    assert_eq!(app.limit.pass, Some(true), "1 V at 600 ohm is 2.218 dBm");
+    press(&mut app, Action::Calc(Calculation::Db));
+    assert_eq!(texts(&app), ["0 dB", "2.3 dB"]);
+    press(&mut app, Action::Calc(Calculation::Dbm));
+    press(&mut app, Action::Range(0));
+    app.set_input(-0.5);
+    shown_after(&mut app);
+    assert_eq!(app.main_parts(), (" OL".to_string(), "dBm".to_string()));
+    press(&mut app, Action::Calc(Calculation::None));
+    shown_after(&mut app);
+    assert_eq!((app.main_parts().0.as_str(), texts(&app)[1].as_str()), ("-OL", "2.3 V"));
+}
+
+/// A limit takes any value the function reads - power's in watts, below zero where it flows back - and while REL is on
+/// either side of zero, as it judges a difference.
+#[test]
+fn a_limit_takes_what_the_function_reads() {
+    use crate::keyboard::{KbKind, KbTarget, Keyboard};
+    let mut app = App::new();
+    let hint = |app: &App| Keyboard::open(KbTarget::LimitLo, app).hint();
+    for (f, takes) in [
+        (Function::Dcv, "-1200 V to 1200 V"),
+        (Function::Acv, "0 V to 900 V"),
+        (Function::DcPower, "-480 W to 480 W"),
+        (Function::AcPower, "0 W to 480 W"),
+        (Function::Freq, "0 Hz to 1.2 MHz"),
+        (Function::Ohm2, "0 \u{3a9} to 60 M\u{3a9}"),
+    ] {
+        press(&mut app, Action::Function(f));
+        assert_eq!(hint(&app), takes);
+    }
+    app.set_input(100.0);
+    shown_after(&mut app);
+    press(&mut app, Action::Rel);
+    assert!(app.meter.rel());
+    assert_eq!(hint(&app), "-60 M\u{3a9} to 60 M\u{3a9}");
+    assert!(matches!(Keyboard::kind_of(KbTarget::LimitLo, &app), KbKind::Si { negative: true, .. }), "its sign key");
+}
+
 /// The Sensor function's thermistor and 1N4148 on the simulated input: a part from the list, its own B typed, the
 /// diode calibrated at a known temperature and its slope typed - kept with the settings, and back to the defaults by
 /// Reset, with the dB reference and resistance and the warm-up checks.

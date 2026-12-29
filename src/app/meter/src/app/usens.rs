@@ -934,6 +934,32 @@ mod tests {
         assert_eq!(s.curve().unwrap().shape(), Shape::Fit(1));
     }
 
+    /// Its readings are no temperatures: the limits are any numbers, typed and shown in its unit, and the unit of
+    /// temperatures leaves them as they are.
+    #[test]
+    fn the_limits_are_in_the_sensors_own_unit() {
+        use crate::app::{settings, Action};
+        use crate::keyboard::KbTarget;
+        use opendm858_dmm::{core::limits::Limits, settings::TempUnit};
+        let mut app = crate::app::App::new();
+        app.usens.list.push(pressure());
+        app.use_user_sensor(1);
+        app.meter.set_limits(Limits { on: true, lo: 4.0, hi: 6.0 });
+        app.run(Action::KbOpen(KbTarget::LimitHi));
+        let kb = app.keyboard().expect("the keypad");
+        assert_eq!((kb.hint(), kb.unit_word.as_deref()), ("in bar".to_string(), Some("bar")));
+        "5000".chars().for_each(|c| app.run(Action::KbInput(c)));
+        app.run(Action::KbOk);
+        app.run(Action::TempUnitSet(TempUnit::F));
+        assert_eq!((app.meter.limits().lo, app.meter.limits().hi), (4.0, 5000.0));
+        let typed = |r: settings::Row| match r.kind {
+            settings::Kind::Typed { value, .. } => Some(value),
+            _ => None,
+        };
+        let texts: Vec<String> = settings::limit_rows(&app, false).0.into_iter().filter_map(typed).collect();
+        assert_eq!(texts, ["4 bar", "5000 bar"]);
+    }
+
     /// The sensor in use gives the core its unit with its input: the readings carry it - their files' unit column,
     /// SCPI - and a new unit is theirs from the next reading.
     #[test]
