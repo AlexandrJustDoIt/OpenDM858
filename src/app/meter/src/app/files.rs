@@ -186,7 +186,6 @@ impl App {
         Ok(())
     }
 
-    /// Every frame: what the workers finished, a log that ended by itself, and a stick that came or went.
     /// Where a worker of the Files page answers (a delete), and that one is under way.
     pub(super) fn files_tx(&self) -> mpsc::Sender<Done> {
         self.files.tx.clone()
@@ -201,9 +200,13 @@ impl App {
         self.files.log.as_ref().map(|l| l.path.clone())
     }
 
+    /// Every frame: what the workers finished, a log that ended by itself, and a stick that came or went.
     pub(super) fn poll_files(&mut self) {
         while let Ok(done) = self.files.rx.try_recv() {
             self.files.under_way = self.files.under_way.saturating_sub(1);
+            if matches!(done, Done::Ejected(_)) {
+                self.files.ejecting = false;
+            }
             match done {
                 Done::Shot(Ok(name)) => {
                     self.toast = format!("Screenshot saved: {name}");
@@ -215,12 +218,8 @@ impl App {
                     self.note(Severity::Info, "USB stick ejected: it is safe to remove", Some(Pane::Usb));
                 }
                 Done::Ejected(Err(e)) => self.note(Severity::Error, e, Some(Pane::Usb)),
-                Done::Deleted(r) => {
-                    self.files_deleted(r);
-                    continue;
-                }
+                Done::Deleted(r) => self.files_deleted(r),
             }
-            self.files.ejecting = false;
         }
         self.files_refresh(false);
         if let Some(ended) = self.files.log.as_ref().and_then(Logger::ended) {
@@ -248,5 +247,26 @@ impl App {
             }
             self.files.seen = name;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A screenshot that is done while the stick is being ejected ends the eject for nobody: the stick's going is
+    /// still no news of its own.
+    #[test]
+    fn a_screenshot_done_during_an_eject_does_not_end_it() {
+        let mut app = App::new();
+        app.files.seen = Some("KINGSTON".into());
+        app.files.ejecting = true;
+        app.files.tx.send(Done::Shot(Ok("a.png".into()))).unwrap();
+        app.measure();
+        app.files.tx.send(Done::Ejected(Ok(()))).unwrap();
+        app.measure();
+        let texts: Vec<_> = app.messages().iter().map(|m| m.text.clone()).collect();
+        assert_eq!(texts, ["USB stick ejected: it is safe to remove", "Screenshot saved: a.png"]);
+        assert!(!app.files.ejecting);
     }
 }
